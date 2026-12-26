@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 「主题与颜色」分类页 —— 键盘皮肤、主色、跟随应用、面板质感和流光
+ * Ifboard: 「主题与颜色」分类页 —— 主色、键盘皮肤、跟随应用、面板质感和流光
  */
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
@@ -39,11 +39,14 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
     private var beamPrefs: List<Preference> = emptyList()
     private var glassPrefs: List<Preference> = emptyList()
     private var beamCustomPref: Preference? = null
+    private var accentOnKeyboardPref: Preference? = null
+    private var unifiedDarkPref: Preference? = null
     private var resumed = false
 
     private val themeListener = ManagedPreferenceProvider.OnChangeListener { key ->
         if (key.startsWith("ifb_border_beam")) refreshBeam()
         if (key.startsWith("ifb_glass")) refreshGlass()
+        if (key.startsWith("ifb_unified")) refreshUnified()
     }
 
     private val followHost = ThemeManager.prefs.followHostAppearance
@@ -53,7 +56,7 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         if (!resumed) {
             followSwitchPref?.isChecked = v
         }
-        skinPref?.refresh()
+        refreshUnified()
     }
 
     override fun highlightTargetKey(): String? = args.highlightKey
@@ -68,25 +71,29 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
         val themePrefs = ThemeManager.prefs
 
+        screen.addSection("颜色") {
+            addPreference(AccentPreference(context) {
+                activity?.let(AppAccent::applyTo)
+                listView?.adapter?.notifyDataSetChanged()
+            })
+            addManaged(themePrefs, "ifb_unified_color", "ifb_accent_on_keyboard")
+            accentOnKeyboardPref = findPreference("ifb_accent_on_keyboard")
+        }
+
         screen.addSection("键盘皮肤") {
             skinPref = SkinPreference(context) { navigateWithAnim(SettingsRoute.Theme(it)) }.also { addPreference(it) }
-            addManaged(themePrefs, "follow_system_dark_mode")
+            addManaged(themePrefs, "follow_system_dark_mode", "ifb_unified_dark")
+            unifiedDarkPref = findPreference("ifb_unified_dark")
             followSwitchPref = findPreference(followSystemDayNightTheme.key)
             followSwitchPref?.setOnPreferenceChangeListener { _, on ->
                 // 关掉时留住眼前这套皮肤，别突然换成另一套
                 if (on == false) themePrefs.normalModeTheme.setValue(
                     (if (ThemeManager.isSystemDark) themePrefs.darkModeTheme else themePrefs.lightModeTheme).getValue()
                 )
+                if (on == false) themePrefs.unifiedDark.setValue(ThemeManager.isSystemDark)
                 true
             }
-        }
-
-        screen.addSection("按钮和开关的颜色") {
-            addPreference(AccentPreference(context) {
-                activity?.let(AppAccent::applyTo)
-                listView?.adapter?.notifyDataSetChanged()
-            })
-            addManaged(themePrefs, "ifb_accent_on_keyboard")
+            refreshUnified()
         }
 
         screen.addSection("跟随应用") {
@@ -121,7 +128,9 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
     override fun onResume() {
         super.onResume()
         resumed = true
-        skinPref?.refresh()
+        // 从皮肤页回来，「用同一个颜色」可能已经关了
+        (findPreference<Preference>("ifb_unified_color") as? SwitchPreference)?.isChecked = ThemeManager.prefs.unifiedColor.getValue()
+        refreshUnified()
         refreshFollowHost()
         followSwitchPref?.isChecked = followSystemDayNightTheme.getValue()
     }
@@ -146,6 +155,15 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         pref.summary = if (HostColorService.isEnabled(pref.context)) "已开启，键盘会带上页面的色调"
         else if (ExactColorKeeper.isLost(pref.context)) "被系统关掉了，点这里重新打开"
         else "未开启。开启后键盘带上页面的色调，需要无障碍权限"
+    }
+
+    /** 用同一个颜色时，只管分开用的那几项都收起来 */
+    private fun refreshUnified() {
+        val unified = ThemeManager.prefs.unifiedColor.getValue()
+        accentOnKeyboardPref?.isVisible = !unified
+        unifiedDarkPref?.isVisible = unified && !followSystemDayNightTheme.getValue()
+        (unifiedDarkPref as? SwitchPreference)?.isChecked = ThemeManager.prefs.unifiedDark.getValue()
+        listView?.post { listView?.adapter?.notifyDataSetChanged() }
     }
 
     /** 玻璃关着时两项都收起来。自动时滑块留着、变灰（见 ThemePrefs.glassClear） */

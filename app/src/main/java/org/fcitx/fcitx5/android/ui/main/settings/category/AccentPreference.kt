@@ -22,6 +22,7 @@ import com.google.android.flexbox.FlexWrap
 import com.google.android.flexbox.FlexboxLayout
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.ui.common.AppAccent
 import org.fcitx.fcitx5.android.ui.common.Motion
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
@@ -35,9 +36,12 @@ class AccentPreference(context: Context, private val onPicked: () -> Unit) : Pre
         isPersistent = false
         layoutResource = R.layout.ifb_pref_accent
         setTitle(R.string.ifb_accent_title)
-        setSummary(R.string.ifb_accent_scope)
         isSelectable = false
     }
+
+    override fun getSummary(): CharSequence = context.getString(
+        if (ThemeManager.prefs.unifiedColor.getValue()) R.string.ifb_accent_scope_all else R.string.ifb_accent_scope
+    )
 
     override fun onBindViewHolder(holder: PreferenceViewHolder) {
         super.onBindViewHolder(holder)

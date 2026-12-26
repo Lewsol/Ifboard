@@ -28,7 +28,6 @@ import org.fcitx.fcitx5.android.data.theme.ThemePrefs
 import org.fcitx.fcitx5.android.utils.item
 import org.fcitx.fcitx5.android.utils.styledColorCompat
 import splitties.views.dsl.core.withTheme
-import kotlin.math.max
 
 abstract class BaseInputView(
     val service: FcitxInputMethodService,
@@ -116,24 +115,26 @@ abstract class BaseInputView(
         // vivo 横屏的小白条不管导航栏选哪种背景都画在键盘上，照样要让开
         if (!full && !(landscape && vivo)) return 0
         val insets = WindowInsetsCompat.toWindowInsetsCompat(windowInsets)
-        // use navigation bar insets when available
         val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-        // in case navigation bar insets goes wrong (eg. on LineageOS 21+ with gesture navigation)
-        // use mandatory system gesture insets
-        val mandatory = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
-        var insetsBottom = max(navBars.bottom, mandatory.bottom)
-        if (insetsBottom <= 0) {
-            // 若系统隐藏了手势指示条，则仅使用实际 systemGestures 底部高度，避免强行撑出 48dp 空白
-            insetsBottom = insets.getInsets(WindowInsetsCompat.Type.systemGestures()).bottom
-        }
+        val tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom
+        val flush = flushBottom
+        val insetsBottom = org.fcitx.fcitx5.android.input.keyboard.KeyboardLayoutMetrics.systemBottomPx(
+            navBarPx = navBars.bottom,
+            gesturePx = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures()).bottom.takeIf { it > 0 }
+                ?: insets.getInsets(WindowInsetsCompat.Type.systemGestures()).bottom,
+            tappablePx = tappable,
+            misreports = navBarMisreported,
+            flush = flush,
+            systemButtons = { systemDrawsButtons(rootView) }
+        )
         if (!landscape) return insetsBottom
         if (!full && insetsBottom > 0) return 0 // 系统自己留了位置
         return org.fcitx.fcitx5.android.input.keyboard.KeyboardLayoutMetrics.bottomInsetPx(
             reportedPx = insetsBottom,
-            tappablePx = insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom,
+            tappablePx = tappable,
             landscape = true,
             systemButtons = systemDrawsButtons(rootView),
-            overlaidHandle = insetsBottom <= 0 && navBars.left == 0 && navBars.right == 0 && vivo,
+            overlaidHandle = !flush && insetsBottom <= 0 && navBars.left == 0 && navBars.right == 0 && vivo,
             density = resources.displayMetrics.density
         )
     }
@@ -145,6 +146,11 @@ abstract class BaseInputView(
         v is android.view.ViewGroup -> (0 until v.childCount).any { systemDrawsButtons(v.getChildAt(it)) }
         else -> false
     }
+
+    private val flushBottom by org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance().keyboard.flushBottom
+
+    /** LineageOS 21 起，小白条还在，导航条高度却报成 0 */
+    private val navBarMisreported by lazy { context.packageManager.hasSystemFeature("org.lineageos.android") }
 
     /** vivo 横屏手势导航时系统报底部高度为 0，小白条却画在键盘上 */
     private val vivo = Build.MANUFACTURER.equals("vivo", ignoreCase = true)

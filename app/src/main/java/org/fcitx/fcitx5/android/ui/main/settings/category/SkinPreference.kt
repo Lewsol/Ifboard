@@ -16,6 +16,7 @@ import androidx.preference.PreferenceViewHolder
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.data.theme.ThemeMonet
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.main.settings.theme.ThemeThumbnailUi
 
@@ -38,8 +39,8 @@ class SkinPreference(context: Context, private val onOpen: (slot: String?) -> Un
         val prefs = ThemeManager.prefs
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         if (prefs.followSystemDayNightTheme.getValue()) {
-            row.addView(tile("浅色时", prefs.lightModeTheme.getValue(), "light"), cell(end = 6f))
-            row.addView(tile("深色时", prefs.darkModeTheme.getValue(), "dark"), cell(start = 6f))
+            row.addView(tile("浅色时", ThemeManager.skinFor(false), "light"), cell(end = 6f))
+            row.addView(tile("深色时", ThemeManager.skinFor(true), "dark"), cell(start = 6f))
         } else {
             row.addView(tile("一直用这个", ThemeManager.activeTheme, null), cell())
         }
@@ -85,7 +86,10 @@ class SkinPreference(context: Context, private val onOpen: (slot: String?) -> Un
 
         /** 皮肤给人看的名字：动态取色的说人话，自己做的不显示一长串编号 */
         fun nameOf(theme: Theme): String = when (theme) {
-            is Theme.Monet -> "跟随壁纸"
+            is Theme.Monet -> when {
+                ThemeMonet.fromAccent(theme) -> "跟着主色"
+                else -> "跟随壁纸"
+            }
             is Theme.Custom -> "自己做的"
             else -> theme.name.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ")
         }

@@ -107,6 +107,20 @@ object KeyboardLayoutMetrics {
         else -> minOf(reportedPx, Math.round(LANDSCAPE_HANDLE_DP * density))
     }
 
+    /**
+     * 系统占着的底部有多高（px），键盘要让开。
+     * 隐藏了小白条时导航条高度是 0，手势区照样报 32dp 左右；手势区不挡按键，不用为它留空。
+     * @param misreports 小白条还在、导航条却报成 0 的系统，只能照手势区留
+     * @param flush 用户要键盘贴到屏幕最底下。三键导航、系统在底部画了按钮时不能听，会盖住
+     */
+    fun systemBottomPx(
+        navBarPx: Int, gesturePx: Int, tappablePx: Int, misreports: Boolean, flush: Boolean, systemButtons: () -> Boolean
+    ): Int = when {
+        !flush && (navBarPx > 0 || misreports) || tappablePx > 0 -> maxOf(navBarPx, gesturePx)
+        maxOf(navBarPx, gesturePx) > 0 && systemButtons() -> maxOf(navBarPx, gesturePx)
+        else -> 0
+    }
+
     fun resolveKeyMetricsDp(
         containerWidthDp: Float,
         landscape: Boolean,

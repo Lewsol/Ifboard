@@ -42,7 +42,7 @@ class CategorySizeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
             }
         }
         screen.addSection("留白") {
-            addManaged(kb, "keyboard_side_padding", "keyboard_bottom_padding")
+            addManaged(kb, "keyboard_side_padding", "keyboard_bottom_padding", "ifb_flush_bottom")
         }
     }
 

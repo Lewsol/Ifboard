@@ -4,7 +4,11 @@
  */
 package org.fcitx.fcitx5.android.data.theme
 
+import android.annotation.SuppressLint
 import android.os.Build
+import com.google.android.material.color.utilities.Hct
+import com.google.android.material.color.utilities.SchemeNeutral
+import com.google.android.material.color.utilities.SchemeTonalSpot
 import org.fcitx.fcitx5.android.utils.appContext
 
 // Ref:
@@ -16,6 +20,36 @@ import org.fcitx.fcitx5.android.utils.appContext
 // See: https://github.com/XayahSuSuSu/Android-DataBackup/blob/e8b087fb55519c659bebdc46c0217731fe80a0d7/source/core/ui/src/main/kotlin/com/xayah/core/ui/material3/DynamicTonalPalette.kt#L185
 
 object ThemeMonet {
+    private val made = arrayOfNulls<Pair<Int, Theme.Monet>>(2)
+
+    /** 按 [seed] 配一整套，用的是系统从壁纸取色的同一套算法 */
+    @SuppressLint("RestrictedApi")
+    fun of(seed: Int, dark: Boolean): Theme.Monet {
+        val slot = if (dark) 1 else 0
+        made[slot]?.let { (s, theme) -> if (s == seed) return theme }
+        val hct = Hct.fromInt(seed)
+        // 灰色照常规算法会被染成彩色
+        val c = if (isGray(seed)) SchemeNeutral(hct, dark, 0.0) else SchemeTonalSpot(hct, dark, 0.0)
+        return Theme.Monet(
+            isDark = dark,
+            surfaceContainer = c.surfaceContainer,
+            surfaceContainerHigh = if (dark) c.surfaceContainerHigh else c.surfaceContainerHighest,
+            surfaceBright = c.surfaceBright,
+            onSurface = c.onSurface,
+            primary = c.primary,
+            onPrimary = c.onPrimary,
+            secondaryContainer = c.secondaryContainer,
+            onSurfaceVariant = c.onSurfaceVariant,
+            onSecondaryContainer = c.onSecondaryContainer
+        ).copy(name = ACCENT + if (dark) "Dark" else "Light").also { made[slot] = seed to it }
+    }
+
+    /** 跟着主色配出来的，不是用户挑的皮肤 */
+    fun fromAccent(theme: Theme) = theme.name.startsWith(ACCENT)
+
+    private const val ACCENT = "Accent"
+    private fun isGray(c: Int) = listOf(c shr 16 and 0xff, c shr 8 and 0xff, c and 0xff).let { it.max() - it.min() <= 14 }
+
     fun getLight(): Theme.Monet =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) // Real Monet colors
             Theme.Monet(

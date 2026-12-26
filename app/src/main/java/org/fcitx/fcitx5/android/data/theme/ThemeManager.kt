@@ -151,24 +151,33 @@ object ThemeManager {
 
     /** 和面板颜色一样只动壁纸取色主题 */
     private fun Theme.withAccent(): Theme {
-        if (this !is Theme.Monet || !prefs.accentOnKeyboard.getValue()) return this
+        if (this !is Theme.Monet || !unified && !prefs.accentOnKeyboard.getValue()) return this
         val tones = AppAccent.current.tones(FcitxApplication.getInstance(), isDark)
         return copy(genericActiveBackgroundColor = tones.fill, genericActiveForegroundColor = tones.on)
     }
+
+    /** 键盘整套颜色跟着设置里的主色 */
+    private val unified get() = prefs.unifiedColor.getValue()
+
+    private fun accentSkin(dark: Boolean) = AppAccent.current.skin(FcitxApplication.getInstance(), dark)
+
+    /** 跟随系统时，深色或浅色用的皮肤 */
+    fun skinFor(dark: Boolean): Theme =
+        if (unified) accentSkin(dark) else (if (dark) prefs.darkModeTheme else prefs.lightModeTheme).getValue()
 
     private fun pickTheme(): Theme {
         val followHost = prefs.followHostAppearance.getValue()
         val plate = hostLook.plate
         if (followHost && plate != null && prefs.followSystemDayNightTheme.getValue()) {
-            val base = (if (PlateColor.isDark(plate.color, hostLook.dark)) prefs.darkModeTheme else prefs.lightModeTheme).getValue()
+            val base = skinFor(PlateColor.isDark(plate.color, hostLook.dark))
             if (base is Theme.Monet) return base.onPlate(plate, keepKeys)
         }
         return if (prefs.followSystemDayNightTheme.getValue()) {
             val dark = if (followHost) plate?.let { PlateColor.isDark(it.color, hostLook.dark) } ?: hostLook.dark ?: isDarkMode else isDarkMode
-            if (dark) prefs.darkModeTheme else prefs.lightModeTheme
+            skinFor(dark)
         } else {
-            prefs.normalModeTheme
-        }.getValue().withPlate()
+            if (unified) accentSkin(prefs.unifiedDark.getValue()) else prefs.normalModeTheme.getValue()
+        }.withPlate()
     }
 
     /** 只动壁纸取色主题；用户自己挑的预设、自定义主题保持原样 */
@@ -200,6 +209,7 @@ object ThemeManager {
 
     fun init(configuration: Configuration) {
         isDarkMode = configuration.isDarkMode()
+        prefs.keepChosenSkin()
         // fire all `OnThemeChangedListener`s on theme preferences change
         prefs.registerOnChangeListener(onThemePrefsChange)
         AppPrefs.getInstance().advanced.appAccent.registerOnChangeListener(onAccentChange)

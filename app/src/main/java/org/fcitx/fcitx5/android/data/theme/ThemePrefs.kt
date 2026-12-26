@@ -107,10 +107,23 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
         enableUiOn = { followHostAppearance.getValue() }
     )
 
+    // Ifboard: 选一次主色，设置界面和整块键盘一起变；关掉后键盘用自己的皮肤
+    val unifiedColor = switch(
+        R.string.ifb_unified_color, "ifb_unified_color", true,
+        summary = R.string.ifb_unified_color_summary
+    )
+
+    /** 不跟系统深浅色、又跟主色时，键盘用深的还是浅的 */
+    val unifiedDark = switch(
+        R.string.ifb_unified_dark, "ifb_unified_dark", false,
+        enableUiOn = { unifiedColor.getValue() && !followSystemDayNightTheme.getValue() }
+    )
+
     // Ifboard: 菜单里打开的磁贴、开关用设置里选的主色；关掉用键盘主题自己的（默认主题是壁纸取色）
     val accentOnKeyboard = switch(
         R.string.ifb_accent_on_keyboard, "ifb_accent_on_keyboard", true,
-        summary = R.string.ifb_accent_on_keyboard_summary
+        summary = R.string.ifb_accent_on_keyboard_summary,
+        enableUiOn = { !unifiedColor.getValue() }
     )
 
     val keyHorizontalMargin: ManagedPreference.PInt
@@ -271,7 +284,17 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
             followSystemDayNightTheme.getValue()
         })
 
+    /** 从 1.7.4 以前升级上来、自己挑过皮肤的，键盘照旧用那套，不改成跟主色 */
+    fun keepChosenSkin() {
+        if (sharedPreferences.contains(unifiedColor.key)) return
+        val inUse = if (followSystemDayNightTheme.getValue()) listOf(lightModeTheme, darkModeTheme) else listOf(normalModeTheme)
+        unifiedColor.setValue(inUse.all { it.getValue().let { t -> t is Theme.Monet || t.name == it.defaultValue.name } })
+        if (!followSystemDayNightTheme.getValue()) unifiedDark.setValue(normalModeTheme.getValue().isDark)
+    }
+
     val dayNightModePrefNames = setOf(
+        unifiedColor.key,
+        unifiedDark.key,
         followSystemDayNightTheme.key,
         lightModeTheme.key,
         darkModeTheme.key

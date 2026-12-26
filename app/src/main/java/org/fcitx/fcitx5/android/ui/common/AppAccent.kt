@@ -17,6 +17,8 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceEnum
 import org.fcitx.fcitx5.android.data.theme.PlateColor
+import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.data.theme.ThemeMonet
 import timber.log.Timber
 import java.util.WeakHashMap
 
@@ -86,6 +88,15 @@ enum class AppAccent(
             ink = PlateColor.legible(ctx.getColor(ink), WarmPaperUi.palette(dark).cardBg, WarmPaperUi.palette(dark).text)
         )
         else -> tonesOf(seed, dark)
+    }
+
+    /** 键盘跟着主色时的整套配色 */
+    fun skin(ctx: Context, dark: Boolean): Theme.Monet = when {
+        !available -> Coral.skin(ctx, dark)
+        this == Wallpaper -> if (dark) ThemeMonet.getDark() else ThemeMonet.getLight()
+        this in dynamic -> ThemeMonet.of(tones(ctx, dark).fill, dark)
+        this == Custom -> ThemeMonet.of(customColor, dark)
+        else -> ThemeMonet.of(seed, dark)
     }
 
     companion object {

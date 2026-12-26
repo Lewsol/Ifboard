@@ -23,7 +23,7 @@
     <string name="ifb_cat_advanced">Compatibility &amp; logs</string>
     <string name="ifb_cat_about">About &amp; help</string>
     <string name="ifb_accent_title">Accent color</string>
-    <string name="ifb_accent_scope">Only for the settings screens and the switches in the keyboard menu. Key colors come from the keyboard skin above</string>
+    <string name="ifb_accent_scope">Only for the settings screens and the switches in the keyboard menu. Key colors come from the keyboard skin below</string>
     <string name="ifb_accent_coral">Coral</string>
     <string name="ifb_accent_teal">Celadon</string>
     <string name="ifb_accent_green">Pine</string>
@@ -130,4 +130,9 @@
     <string name="ifb_hold_voice_up">Slide up to cancel</string>
     <string name="ifb_hold_voice_cancel">Release to cancel</string>
     <string name="ifb_hold_voice_back">Slide back to continue</string>
+    <string name="ifb_flush_bottom">Flush with the screen bottom</string>
+    <string name="ifb_unified_color">Use one color for the app and the keyboard</string>
+    <string name="ifb_unified_color_summary">Pick the accent once and both change. Turn off to give the keyboard its own skin</string>
+    <string name="ifb_unified_dark">Keep the keyboard dark</string>
+    <string name="ifb_accent_scope_all">For the settings screens and the whole keyboard</string>
 </resources>

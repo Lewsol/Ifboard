@@ -28,6 +28,7 @@ import org.fcitx.fcitx5.android.input.PanelCorners
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.utils.lazyRoute
+import org.fcitx.fcitx5.android.utils.toast
 import splitties.dimensions.dp
 import splitties.views.dsl.constraintlayout.below
 import splitties.views.dsl.constraintlayout.bottomOfParent
@@ -58,11 +59,15 @@ class ThemeFragment : Fragment() {
     /** 正在选的那一格现在用的皮肤 */
     fun current(): Theme = when {
         !follow -> ThemeManager.activeTheme
-        forDark -> prefs.darkModeTheme.getValue()
-        else -> prefs.lightModeTheme.getValue()
+        else -> ThemeManager.skinFor(forDark)
     }
 
     fun pick(theme: Theme) {
+        if (prefs.unifiedColor.getValue()) {
+            // 自己挑了皮肤，就是要和软件分开
+            prefs.unifiedColor.setValue(false)
+            requireContext().toast("键盘改用这套皮肤，不再跟着主色")
+        }
         when {
             !follow -> ThemeManager.setNormalModeTheme(theme)
             forDark -> prefs.darkModeTheme.setValue(theme)

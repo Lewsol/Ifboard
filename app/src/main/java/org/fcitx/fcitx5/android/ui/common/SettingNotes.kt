@@ -89,6 +89,7 @@ object SettingNotes {
         "keyboard_side_padding" to "键盘左右两侧的空白",
         "keyboard_side_padding_landscape" to "横屏时键盘左右两侧留出的空白",
         "keyboard_bottom_padding" to "键盘底部离屏幕下边缘多远",
+        "ifb_flush_bottom" to "上面的边距调到 0，下面还空着一截时打开。小白条会叠在键盘最下面；用三个按键导航的不受影响",
         "keyboard_bottom_padding_landscape" to "横屏时键盘底部与屏幕下边缘的距离",
         "keyboard_height_percent_base" to "「固定高度」在任何手机上都一样高",
         // ---- 候选词

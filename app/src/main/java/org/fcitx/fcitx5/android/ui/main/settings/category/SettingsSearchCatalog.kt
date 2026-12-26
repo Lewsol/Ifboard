@@ -1272,6 +1272,15 @@ object SettingsSearchCatalog {
             keywords = "底部 边距 抬高 留白 bottom padding bj"
         ),
         SearchableSettingItem(
+            id = "look_kb_flush_bottom",
+            category = SettingsCategory.Size,
+            sectionTitle = "留白",
+            title = "贴到屏幕最底下",
+            subtitle = "不给系统的手势区留空",
+            targetKey = "ifb_flush_bottom",
+            keywords = "贴底 底部 空白 小白条 手势条 导航条 留白 缝隙 bottom gap flush td kb"
+        ),
+        SearchableSettingItem(
             id = "look_key_border",
             category = SettingsCategory.KeyStyle,
             sectionTitle = "边框与间距",
@@ -1481,16 +1490,25 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "look_app_accent",
             category = SettingsCategory.Appearance,
-            sectionTitle = "按钮和开关的颜色",
+            sectionTitle = "颜色",
             title = "主色",
-            subtitle = "按钮、开关和图标的颜色，可以动态取色或自己调",
+            subtitle = "设置界面和键盘的颜色，可以动态取色或自己调",
             targetKey = "ifb_app_accent",
             keywords = "主色 强调色 主题色 颜色 壁纸 莫奈 动态取色 自定义 调色 取色器 色盘 accent color monet zs ztys"
         ),
         SearchableSettingItem(
+            id = "look_unified_color",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "颜色",
+            title = "软件和键盘用同一个颜色",
+            subtitle = "选一次主色，两边一起变；关掉后分开选",
+            targetKey = "ifb_unified_color",
+            keywords = "同步 统一 合并 分开 主题色 键盘颜色 软件颜色 主色 皮肤 theme color sync tb zts"
+        ),
+        SearchableSettingItem(
             id = "look_accent_on_keyboard",
             category = SettingsCategory.Appearance,
-            sectionTitle = "按钮和开关的颜色",
+            sectionTitle = "颜色",
             title = "键盘也用这个颜色",
             subtitle = "键盘菜单里打开的磁贴和开关用主色",
             targetKey = "ifb_accent_on_keyboard",

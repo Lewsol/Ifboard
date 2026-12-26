@@ -139,8 +139,9 @@ class FileSendActivity : Activity() {
             Toast.makeText(this, "文字已发送到电脑剪贴板", Toast.LENGTH_SHORT).show()
             return
         }
-        // 除了电脑还有别的手机：打开传输页选发给谁；只有电脑时直接发（读取权限随 Intent 一并转交）
-        if (ClipSync.peers().count() > 1) {
+        // 有别的手机：打开传输页选发给谁；只有电脑时直接发（读取权限随 Intent 一并转交）
+        val peers = ClipSync.peers()
+        if (peers.size > 1 || peers.any { !it.hub }) {
             TransferActivity.open(this, uris)
             return
         }

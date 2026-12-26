@@ -75,7 +75,7 @@
     <string name="ifb_accent_group_cool">冷色</string>
     <string name="ifb_accent_group_neutral">中性</string>
     <string name="ifb_accent_title">主色</string>
-    <string name="ifb_accent_scope">只管設定介面和鍵盤選單裡的開關，不改按鍵。想換按鍵顏色，用上面的「鍵盤皮膚」</string>
+    <string name="ifb_accent_scope">只管設定介面和鍵盤選單裡的開關，不改按鍵。想換按鍵顏色，用下面的「鍵盤皮膚」</string>
     <string name="ifb_accent_coral">珊瑚</string>
     <string name="ifb_accent_teal">青瓷</string>
     <string name="ifb_accent_green">松綠</string>
@@ -123,4 +123,9 @@
     <string name="ifb_hold_voice_up">上滑取消</string>
     <string name="ifb_hold_voice_cancel">放開取消</string>
     <string name="ifb_hold_voice_back">滑回來繼續說</string>
+    <string name="ifb_flush_bottom">貼到螢幕最底下</string>
+    <string name="ifb_unified_color">軟體和鍵盤用同一個顏色</string>
+    <string name="ifb_unified_color_summary">選一次主色，兩邊一起變。關閉後，鍵盤可以單獨選皮膚</string>
+    <string name="ifb_unified_dark">鍵盤一直用深色</string>
+    <string name="ifb_accent_scope_all">設定介面和整塊鍵盤都用它</string>
 </resources>

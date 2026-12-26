@@ -599,6 +599,7 @@ class InputView(
         keyboardSidePaddingLandscape,
         keyboardBottomPadding,
         keyboardBottomPaddingLandscape,
+        keyboardPrefs.flushBottom,
         keyboardHeightPercentBase,
     )
 
@@ -697,6 +698,7 @@ class InputView(
     @Keep
     private val onKeyboardSizeChangeListener = ManagedPreferenceProvider.OnChangeListener { key ->
         if (keyboardSizePrefs.any { it.key == key }) {
+            if (key == keyboardPrefs.flushBottom.key) refreshBottomInset()
             updateKeyboardSize()
         }
     }
@@ -1150,7 +1152,7 @@ class InputView(
 
     /** 系统的底部按钮要等窗口显示后才摆好：显示后再算一次 */
     fun refreshBottomInset() {
-        if (!isLandscape || isFloating) return
+        if (isFloating) return
         val now = getNavBarBottomInset(rootWindowInsets ?: return)
         if (now == navBarBottomInsetPx) return
         navBarBottomInsetPx = now
