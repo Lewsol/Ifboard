@@ -55,14 +55,14 @@ public sealed partial class ClipboardSyncService
     /// 只走云中转、从没在局域网连上过电脑的手机靠它知道电脑的设备号，才能跨网络把文件发过来。
     /// 内容没变时一周才重写一次。名片目录以下划线开头，词库同步会跳过它。
     /// </summary>
-    private async Task PublishDeviceCardAsync()
+    private async Task PublishDeviceCardAsync(string baseUrl)
     {
         try
         {
             using var store = CloudStore.TryCreate();
             if (store == null) return;
             var json = System.Text.Json.JsonSerializer.Serialize(new { id = _deviceId, name = DeviceName, plat = "windows", hub = true });
-            var stamp = CloudStore.Sha256Hex(Encoding.UTF8.GetBytes(json));
+            var stamp = CloudStore.Sha256Hex(Encoding.UTF8.GetBytes(baseUrl + _keys.Room + json));
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var lines = File.Exists(CardStampPath) ? File.ReadAllLines(CardStampPath) : [];
             var fresh = lines.Length >= 2 && lines[0] == stamp && long.TryParse(lines[1], out var t) && now - t < 7L * 24 * 3600 * 1000;
@@ -74,7 +74,7 @@ public sealed partial class ClipboardSyncService
                 Log("device card published");
             }
             // 读回只走云中转的手机的名片：传输窗口里才能选到它们
-            if (now - Interlocked.Read(ref _lastCardReadMs) < 30L * 60 * 1000) return;
+            if (fresh && now - Interlocked.Read(ref _lastCardReadMs) < 30L * 60 * 1000) return;
             Interlocked.Exchange(ref _lastCardReadMs, now);
             foreach (var name in await store.ListNamesAsync("_devices", _cts.Token))
             {
@@ -145,14 +145,16 @@ public sealed partial class ClipboardSyncService
         if (u.Scheme is not ("wss" or "ws")) return null;
         if (string.IsNullOrEmpty(u.Host) || !string.IsNullOrEmpty(u.UserInfo)) return null;
         if (Uri.CheckHostName(u.Host) == UriHostNameType.Unknown) return null;
+        // 自建地址的密钥不完整时不能把它当作 Cloudflare 地址保存。
+        if (u.AbsolutePath.Contains("/ifboard/") && !SyncInvite.IsSelfHosted(s)) return null;
         return s;
     }
 
     private void StartRelay()
     {
         var settings = AppSettingsService.Load();
-        if (!SyncPolicy.IsCloudflareRelayActive(settings)) return;
-        var b = NormalizeRelayUrl(settings.RelayUrl);
+        if (!SyncPolicy.IsRelayActive(settings)) return;
+        var b = NormalizeRelayUrl(SyncPolicy.RelayAddress(settings));
         if (b == null) return;
         _ = Task.Run(() => RelayLoopAsync(b));
     }
@@ -177,7 +179,7 @@ public sealed partial class ClipboardSyncService
                 backoff = TimeSpan.FromSeconds(2);
                 Log("relay connected");
                 KickCf(force: true);
-                _ = Task.Run(PublishDeviceCardAsync);
+                _ = Task.Run(() => PublishDeviceCardAsync(baseUrl));
                 if (_sessions.IsEmpty) SetStatus($"已连接云中转（钥匙 {_keys.Fingerprint}）");
                 var lastRecv = DateTime.UtcNow;
                 _ = Task.Run(async () =>

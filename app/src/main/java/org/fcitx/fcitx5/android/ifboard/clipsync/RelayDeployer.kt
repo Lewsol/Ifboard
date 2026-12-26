@@ -124,10 +124,14 @@ internal class RelayDeployer(
             .build()
     }
 
-    /** 新地址要过一会儿才在全球生效 */
-    fun isUp(url: String): Boolean = runCatching {
-        http.newCall(Request.Builder().url("$url/health").build()).execute().use {
-            it.isSuccessful && it.body?.string().orEmpty().startsWith("ifboard relay ok")
+    /** 自建中继的公开标识和通过密钥验证后的响应不同。 */
+    fun isUp(url: String, serverOnly: Boolean = false): Boolean = runCatching {
+        val endpoint = if (serverOnly) "$url/ifboard/health" else "$url/health"
+        val client = if (serverOnly || SyncInvite.isSelfHosted(url)) http.newBuilder().followRedirects(false).build() else http
+        client.newCall(Request.Builder().url(endpoint).build()).execute().use {
+            if (!it.isSuccessful) return false
+            val body = it.body?.string().orEmpty().trim()
+            if (serverOnly) body == "ifboard relay ready" else body.startsWith("ifboard relay ok")
         }
     }.getOrDefault(false)
 

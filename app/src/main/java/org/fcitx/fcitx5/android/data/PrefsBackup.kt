@@ -15,7 +15,7 @@ import javax.xml.transform.stream.StreamResult
 /** 直接处理 SharedPreferences 的 XML：导入时进程里的设置还是旧的，走 API 写回去会把刚恢复的盖掉 */
 object PrefsBackup {
     private val keys = setOf(
-        "ifb_clip_pair_v3", "ifb_clip_sync_keys", "ifb_clip_sync_id", "ifb_clip_sync_peers",
+        "ifb_self_hosted_url", "ifb_clip_pair_v3", "ifb_clip_sync_keys", "ifb_clip_sync_id", "ifb_clip_sync_peers",
         "ifb_clip_sync_pc_addrs", "ifb_clip_sync_last_pc", "ifb_clip_last_ts",
         "ifb_webdav_password", "ifb_webdav_password_enc",
         "ifb_od_refresh", "ifb_od_account", "ifb_od_cid_used",

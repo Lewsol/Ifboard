@@ -1,0 +1,7 @@
+/.env
+/data/
+/relay.db*
+/relay
+/relay.exe
+/ifboard-relay
+/ifboard-relay.exe

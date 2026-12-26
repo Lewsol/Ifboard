@@ -2148,7 +2148,7 @@ public partial class MainWindow : Window
         var primaryTitle = SyncPolicy.MethodDisplayName(primary);
         if (primaryConfigured)
         {
-            PrimarySyncStatusText.Text = primary == SyncPolicy.MethodCloudflare && ClipboardSyncService.RelayConnected
+            PrimarySyncStatusText.Text = SyncPolicy.IsRelay(primary) && ClipboardSyncService.RelayConnected
                 ? $"{primaryTitle} · 已连接"
                 : $"{primaryTitle} · 已配好";
             PrimarySyncBadge.SetResourceReference(Border.BackgroundProperty, "WpSageSoftBrush");
@@ -2162,7 +2162,10 @@ public partial class MainWindow : Window
         }
 
         // 只显示当前主同步的卡片，其余方式隐藏（规格 A8）
-        SyncCardCloudflare.Visibility = primary == SyncPolicy.MethodCloudflare ? Visibility.Visible : Visibility.Collapsed;
+        SyncCardCloudflare.Visibility = SyncPolicy.IsRelay(primary) ? Visibility.Visible : Visibility.Collapsed;
+        RelayTitle.Text = primaryTitle;
+        RelaySetupButton.Content = primary == SyncPolicy.MethodSelfHosted ? "配置中继地址…" : "一键部署…";
+        RelayUrlBox.Visibility = primary == SyncPolicy.MethodSelfHosted ? Visibility.Collapsed : Visibility.Visible;
         SyncCardWebDav.Visibility = primary == SyncPolicy.MethodWebDav ? Visibility.Visible : Visibility.Collapsed;
         SyncCardOneDrive.Visibility = primary == SyncPolicy.MethodOneDrive ? Visibility.Visible : Visibility.Collapsed;
         SyncCardLan.Visibility = primary == SyncPolicy.MethodLan ? Visibility.Visible : Visibility.Collapsed;
@@ -2211,6 +2214,7 @@ public partial class MainWindow : Window
 
         var alreadyConfigured = ClipboardSyncService.IsPaired
             || !string.IsNullOrWhiteSpace(s.RelayUrl)
+            || !string.IsNullOrWhiteSpace(s.SelfHostedRelayUrl)
             || WebDavService.IsBackupConfigured()
             || OneDriveService.Current != null
             || s.ClipboardSyncEnabled;
@@ -2239,7 +2243,7 @@ public partial class MainWindow : Window
 
     private void OpenSyncWizard_Click(object sender, RoutedEventArgs e) => RunSyncWizard(startAtMethodSelect: true);
 
-    private void QuickDeployRelay_Click(object sender, RoutedEventArgs e) => RunSyncWizard(startAtMethodSelect: false, directMethod: SyncPolicy.MethodCloudflare);
+    private void QuickDeployRelay_Click(object sender, RoutedEventArgs e) => RunSyncWizard(startAtMethodSelect: false, directMethod: SyncPolicy.ResolvePrimaryMethod());
 
     private void FileTransferEnabled_Click(object sender, RoutedEventArgs e)
     {
@@ -2302,8 +2306,9 @@ public partial class MainWindow : Window
 
     private void RefreshRelayUi()
     {
-        var url = AppSettingsService.Load().RelayUrl ?? "";
-        if (!RelayUrlBox.IsKeyboardFocused) RelayUrlBox.Text = url;
+        var settings = AppSettingsService.Load();
+        var url = SyncPolicy.RelayAddress(settings) ?? "";
+        if (!RelayUrlBox.IsKeyboardFocused) RelayUrlBox.Text = settings.RelayUrl ?? "";
         RelayStatusText.Text = url.Length == 0 ? "未设置"
             : ClipboardSyncService.NormalizeRelayUrl(url) == null ? "地址格式不对"
             : ClipboardSyncService.RelayConnected ? "已连接"
@@ -2315,6 +2320,12 @@ public partial class MainWindow : Window
         var settings = AppSettingsService.Load();
         var v = RelayUrlBox.Text.Trim();
         if ((settings.RelayUrl ?? "") == v) return;
+        if (v.Contains("/ifboard/"))
+        {
+            RelayUrlBox.Text = settings.RelayUrl ?? "";
+            ShowToast("请在更换同步方式中选择自建中继服务器");
+            return;
+        }
         settings.RelayUrl = v.Length == 0 ? null : v;
         AppSettingsService.Save(settings);
         if (Features.ConnectionNeeded(settings)) await ClipboardSyncService.StartAsync(Dispatcher);
@@ -2349,7 +2360,7 @@ public partial class MainWindow : Window
         var code = ClipboardSyncService.CurrentPairingCode();
         if (code == null) return;
         var s = AppSettingsService.Load();
-        var relay = SyncPolicy.ResolvePrimaryMethod(s) == SyncPolicy.MethodCloudflare ? s.RelayUrl : null;
+        var relay = SyncPolicy.IsRelay(SyncPolicy.ResolvePrimaryMethod(s)) ? SyncPolicy.RelayAddress(s) : null;
         PairingWindow.ShowCode(this, code, ClipboardSyncService.PairingFingerprint(), relay);
     }
 
@@ -2357,14 +2368,20 @@ public partial class MainWindow : Window
     {
         var parsed = PairingWindow.AskInvite(this);
         if (parsed == null) return;
+        if (parsed.Relay != null && SyncInvite.IsSelfHosted(parsed.Relay) &&
+            !await RelayDeployer.CheckAddressAsync(parsed.Relay))
+        {
+            ShowToast("无法连接自建中继，请检查地址和访问密钥。原配置未更改。");
+            return;
+        }
+
         var fp = ClipboardSyncService.SetPairing(parsed.Code);
         if (fp == null) return;
         var savedRelay = false;
         if (!string.IsNullOrWhiteSpace(parsed.Relay))
         {
             var settings = AppSettingsService.Load();
-            settings.RelayUrl = parsed.Relay;
-            settings.SyncMethod = SyncPolicy.MethodCloudflare;
+            SyncPolicy.SelectRelay(settings, parsed.Relay);
             AppSettingsService.Save(settings);
             savedRelay = true;
         }
@@ -2383,7 +2400,7 @@ public partial class MainWindow : Window
         await RestartClipSyncAfterPairingAsync();
         (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
         var s = AppSettingsService.Load();
-        var relay = SyncPolicy.ResolvePrimaryMethod(s) == SyncPolicy.MethodCloudflare ? s.RelayUrl : null;
+        var relay = SyncPolicy.IsRelay(SyncPolicy.ResolvePrimaryMethod(s)) ? SyncPolicy.RelayAddress(s) : null;
         PairingWindow.ShowCode(this, code, ClipboardSyncService.PairingFingerprint(), relay);
     }
 

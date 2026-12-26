@@ -11,14 +11,14 @@ namespace IfboardWin;
 
 /// <summary>
 /// 同步设置向导（规格 A）：
-/// · 支持主同步四选一：Cloudflare 云中转 / WebDAV / OneDrive / 仅局域网；
+/// · 支持主同步方式：Cloudflare 云中转 / 自建中继服务器 / WebDAV / OneDrive / 仅局域网；
 /// · 换方式绝不删除其他方式已经填好的配置；点进去看一眼直接关闭什么都不变；
 /// · 只有「测试并保存成功 / 部署成功 / 确认保存」时才写入 ifb_sync_method；
 /// · Cloudflare 令牌仅留存内存，部署结束或关窗立即清空。
 /// </summary>
 public sealed class SyncWizardWindow : Window
 {
-    private enum Step { Role, JoinInvite, ChooseMethod, ConfigCloudflare, ConfigWebDav, ConfigOneDrive, Backup, Done }
+    private enum Step { Role, JoinInvite, ChooseMethod, ConfigCloudflare, ConfigSelfHosted, SelfHostedKey, ConfigWebDav, ConfigOneDrive, Backup, Done }
 
     /// <summary>打开同步设置向导；如果用户实际保存了改动返回 true</summary>
     public static bool Run(Window? owner, bool startAtMethodSelect = false, string? directMethod = null)
@@ -36,6 +36,7 @@ public sealed class SyncWizardWindow : Window
 
     private CancellationTokenSource? _opCts;
     private PasswordBox? _activeTokenBox;
+    private string? _verifiedServer;
     private bool _changed;
     private string _selectedPrimary = SyncPolicy.MethodCloudflare;
     private IReadOnlyList<RelayDeployer.Account>? _pendingAccounts;
@@ -101,6 +102,8 @@ public sealed class SyncWizardWindow : Window
 
         if (directMethod == SyncPolicy.MethodCloudflare)
             ShowStep(Step.ConfigCloudflare);
+        else if (directMethod == SyncPolicy.MethodSelfHosted)
+            ShowStep(Step.ConfigSelfHosted);
         else if (directMethod == SyncPolicy.MethodWebDav)
             ShowStep(Step.ConfigWebDav);
         else if (directMethod == SyncPolicy.MethodOneDrive)
@@ -136,6 +139,9 @@ public sealed class SyncWizardWindow : Window
             s.SyncBackup = SyncPolicy.BackupNone;
         extraMutate?.Invoke(s);
         AppSettingsService.Save(s);
+
+        // 保存后立即断开旧连接。即使在备用页关窗，主窗口也会按新配置启动同步。
+        ClipboardSyncService.Stop();
         _selectedPrimary = method;
         _changed = true;
     }
@@ -153,6 +159,15 @@ public sealed class SyncWizardWindow : Window
             case Step.JoinInvite: BuildJoinInviteStep(); break;
             case Step.ChooseMethod: BuildChooseMethodStep(); break;
             case Step.ConfigCloudflare: BuildCloudflareStep(); break;
+            case Step.ConfigSelfHosted:
+                _stepBadge.Text = "主同步 · 自建中继服务器";
+                _titleText.Text = "连接自建中继服务器";
+                _subtitleText.Text = "只填服务器域名，例如 relay.example.com。默认使用 HTTPS，验证通过后再填写访问密钥。";
+                AddRelayAddress(selfHosted: true);
+                AddFooterButton("上一步", primary: false, isCancel: false, onClick: () => ShowStep(Step.ChooseMethod));
+                AddFooterButton("取消", primary: false, isCancel: true, onClick: Close);
+                break;
+            case Step.SelfHostedKey: BuildSelfHostedKeyStep(_verifiedServer!); break;
             case Step.ConfigWebDav: BuildWebDavStep(); break;
             case Step.ConfigOneDrive: BuildOneDriveStep(); break;
             case Step.Backup: BuildBackupStep(); break;
@@ -170,7 +185,7 @@ public sealed class SyncWizardWindow : Window
 
         _body.Children.Add(MakeChoiceCard(
             "选择或更换同步方式",
-            "在 Cloudflare 云中转、WebDAV、OneDrive 或仅局域网之间选择。换方式不会删除其他方式已经填好的账号或地址。",
+            "在 Cloudflare 云中转、自建中继服务器、WebDAV、OneDrive 或仅局域网之间选择。换方式不会删除其他方式已经填好的账号或地址。",
             "选择方式",
             primary: true,
             onClick: () => ShowStep(Step.ChooseMethod)));
@@ -189,7 +204,7 @@ public sealed class SyncWizardWindow : Window
     {
         _stepBadge.Text = "第 1 步 · 加入已有设备";
         _titleText.Text = "粘贴已有设备的配对信息";
-        _subtitleText.Text = "在手机或另一台电脑的「Ifboard → 同步 → 查看配对信息」里复制内容粘贴进来。带中转地址时会自动选为 Cloudflare；只有配对码也认。";
+        _subtitleText.Text = "在手机或另一台电脑的「Ifboard → 同步 → 查看配对信息」里复制内容粘贴进来。带地址时会自动选择对应的中继。只有配对码也认。";
 
         var box = MakeTextBox("", mono: true);
         InputMethod.SetIsInputMethodEnabled(box, false);
@@ -205,7 +220,7 @@ public sealed class SyncWizardWindow : Window
         _body.Children.Add(card);
 
         AddFooterButton("上一步", primary: false, isCancel: false, onClick: () => ShowStep(Step.Role));
-        AddFooterButton("保存并继续", primary: true, isCancel: false, onClick: () =>
+        AddFooterButton("保存并继续", primary: true, isCancel: false, onClick: async () =>
         {
             var parsed = SyncInvite.Parse(box.Text);
             if (parsed == null)
@@ -214,10 +229,27 @@ public sealed class SyncWizardWindow : Window
                 err.Visibility = Visibility.Visible;
                 return;
             }
+            if (parsed.Relay != null && SyncInvite.IsSelfHosted(parsed.Relay))
+            {
+                _opCts?.Cancel();
+                _opCts = new CancellationTokenSource();
+                try
+                {
+                    if (!await RelayDeployer.CheckAddressAsync(parsed.Relay, _opCts.Token))
+                    {
+                        err.Text = "无法连接自建中继，请检查地址和访问密钥。原配置未更改。";
+                        err.Visibility = Visibility.Visible;
+                        return;
+                    }
+                }
+                catch (OperationCanceledException) { return; }
+            }
+
             ClipboardSyncService.SetPairing(parsed.Code);
             if (!string.IsNullOrWhiteSpace(parsed.Relay))
             {
-                CommitPrimaryMethod(SyncPolicy.MethodCloudflare, s => s.RelayUrl = parsed.Relay);
+                var method = SyncInvite.IsSelfHosted(parsed.Relay) ? SyncPolicy.MethodSelfHosted : SyncPolicy.MethodCloudflare;
+                CommitPrimaryMethod(method, s => SyncPolicy.SelectRelay(s, parsed.Relay));
                 ShowStep(Step.Backup);
             }
             else
@@ -230,7 +262,7 @@ public sealed class SyncWizardWindow : Window
         Dispatcher.BeginInvoke(() => box.Focus());
     }
 
-    // ---------------------------------------------------------------- 第 2 步：主同步四选一
+    // ---------------------------------------------------------------- 第 2 步：主同步方式
 
     private void BuildChooseMethodStep()
     {
@@ -240,7 +272,7 @@ public sealed class SyncWizardWindow : Window
         var isPaired = ClipboardSyncService.IsPaired;
         var odReady = OneDriveService.Current != null;
 
-        _stepBadge.Text = "第 2 步 · 选择主同步方式（四选一）";
+        _stepBadge.Text = "第 2 步 · 选择主同步方式";
         _titleText.Text = "选择一种主同步方式";
         _subtitleText.Text = $"当前使用：{SyncPolicy.MethodDisplayName(current)}。更换方式会保留其他方式已经填好的账号和地址，随时可以切回。";
 
@@ -262,6 +294,13 @@ public sealed class SyncWizardWindow : Window
             "配置 Cloudflare",
             primary: current == SyncPolicy.MethodCloudflare,
             onClick: () => ShowStep(Step.ConfigCloudflare)));
+
+        _body.Children.Add(MakeChoiceCard(
+            "自建中继服务器" + StatusTag(SyncPolicy.MethodSelfHosted),
+            "使用自己部署的 Ifboard 中继，跨网络同步剪贴板、词库、设置和文件。",
+            "填写中继地址",
+            primary: current == SyncPolicy.MethodSelfHosted,
+            onClick: () => ShowStep(Step.ConfigSelfHosted)));
 
         _body.Children.Add(MakeChoiceCard(
             "WebDAV" + StatusTag(SyncPolicy.MethodWebDav),
@@ -344,78 +383,7 @@ public sealed class SyncWizardWindow : Window
         deployCard.Child = dCol;
         _body.Children.Add(deployCard);
 
-        // 方式二：填写已有的中转地址（先测试 /health 再保存切换）
-        var manualCard = MakeCard();
-        var mCol = new StackPanel();
-        mCol.Children.Add(MakeSectionHeading("方式二：使用已有的中转地址"));
-        mCol.Children.Add(MakeHint("如果你之前已经部署过中转，直接填网址并测试保存（例如 https://ifboard-relay.xxx.workers.dev）。"));
-        var existingUrl = AppSettingsService.Load().RelayUrl ?? "";
-        var urlRow = new Grid { Margin = new Thickness(0, 8, 0, 0) };
-        urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var urlBox = MakeTextBox(existingUrl, mono: true);
-        InputMethod.SetIsInputMethodEnabled(urlBox, false);
-        var useUrlBtn = MakeButton("测试并保存", primary: false);
-        useUrlBtn.Margin = new Thickness(8, 0, 0, 0);
-        Grid.SetColumn(urlBox, 0);
-        Grid.SetColumn(useUrlBtn, 1);
-        urlRow.Children.Add(urlBox);
-        urlRow.Children.Add(useUrlBtn);
-        var urlStatus = MakeHint("");
-        urlStatus.Visibility = Visibility.Collapsed;
-        mCol.Children.Add(urlRow);
-        mCol.Children.Add(urlStatus);
-        manualCard.Child = mCol;
-        _body.Children.Add(manualCard);
-
-        useUrlBtn.Click += async (_, _) =>
-        {
-            var raw = urlBox.Text.Trim();
-            if (ClipboardSyncService.NormalizeRelayUrl(raw) == null)
-            {
-                urlStatus.Text = "网址格式不对，例如 https://ifboard-relay.xxx.workers.dev";
-                urlStatus.Foreground = (Brush)FindResource("WpErrorBrush");
-                urlStatus.Visibility = Visibility.Visible;
-                return;
-            }
-            var normalizedHttps = raw.Contains("://", StringComparison.Ordinal) ? raw : "https://" + raw;
-            useUrlBtn.IsEnabled = false;
-            deployBtn.IsEnabled = false;
-            urlStatus.Text = "正在测试云中转连接…";
-            urlStatus.Foreground = (Brush)FindResource("WpTextSecondaryBrush");
-            urlStatus.Visibility = Visibility.Visible;
-            _opCts?.Cancel();
-            _opCts = new CancellationTokenSource();
-            try
-            {
-                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-                var probe = new RelayDeployer("", [], http);
-                var ok = await probe.IsUpAsync(normalizedHttps, _opCts.Token);
-                if (!ok)
-                {
-                    urlStatus.Text = "连不上这个地址。请检查网址有没有写错，或者等部署完成再试。";
-                    urlStatus.Foreground = (Brush)FindResource("WpErrorBrush");
-                    return;
-                }
-                EnsurePairedOnCommit();
-                CommitPrimaryMethod(SyncPolicy.MethodCloudflare, s => s.RelayUrl = normalizedHttps);
-                ShowStep(Step.Backup);
-            }
-            catch (OperationCanceledException)
-            {
-                urlStatus.Text = "已取消测试。";
-            }
-            catch (Exception ex)
-            {
-                urlStatus.Text = "连接失败：" + ex.Message;
-                urlStatus.Foreground = (Brush)FindResource("WpErrorBrush");
-            }
-            finally
-            {
-                useUrlBtn.IsEnabled = true;
-                deployBtn.IsEnabled = true;
-            }
-        };
+        var useUrlBtn = AddRelayAddress(selfHosted: false, deployBtn);
 
         deployBtn.Click += async (_, _) =>
         {
@@ -539,6 +507,157 @@ public sealed class SyncWizardWindow : Window
 
         AddFooterButton("上一步", primary: false, isCancel: false, onClick: () => ShowStep(Step.ChooseMethod));
         AddFooterButton("取消", primary: false, isCancel: true, onClick: Close);
+    }
+
+    private Button AddRelayAddress(bool selfHosted, Button? deployBtn = null)
+    {
+        var manualCard = MakeCard();
+        var mCol = new StackPanel();
+        mCol.Children.Add(MakeSectionHeading(selfHosted ? "服务器域名" : "方式二：使用已有的中转地址"));
+        if (!selfHosted) mCol.Children.Add(MakeHint("如果你之前已经部署过中转，直接填网址并测试保存（例如 https://ifboard-relay.xxx.workers.dev）。"));
+        var settings = AppSettingsService.Load();
+        var existingUrl = selfHosted
+            ? _verifiedServer ?? (settings.SelfHostedRelayUrl ?? "").Split("/ifboard/")[0]
+            : settings.RelayUrl ?? "";
+        var urlRow = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+        urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var urlBox = MakeTextBox(existingUrl, mono: true);
+        InputMethod.SetIsInputMethodEnabled(urlBox, false);
+        var useUrlBtn = MakeButton(selfHosted ? "验证服务器" : "测试并保存", primary: selfHosted);
+        useUrlBtn.IsDefault = selfHosted;
+        useUrlBtn.Margin = new Thickness(8, 0, 0, 0);
+        Grid.SetColumn(urlBox, 0);
+        Grid.SetColumn(useUrlBtn, 1);
+        urlRow.Children.Add(urlBox);
+        urlRow.Children.Add(useUrlBtn);
+        var urlStatus = MakeHint("");
+        urlStatus.Visibility = Visibility.Collapsed;
+        mCol.Children.Add(urlRow);
+        mCol.Children.Add(urlStatus);
+        manualCard.Child = mCol;
+        _body.Children.Add(manualCard);
+
+        useUrlBtn.Click += async (_, _) =>
+        {
+            var raw = urlBox.Text.Trim().TrimEnd('/');
+            var url = selfHosted ? SyncInvite.ServerOrigin(raw) : ClipboardSyncService.NormalizeRelayUrl(raw);
+            if (url == null || SyncInvite.IsSelfHosted(url))
+            {
+                urlStatus.Text = selfHosted ? "请只填写服务器域名，可带端口，不要附加路径或密钥。" : "请检查中继地址和所选同步方式。";
+                urlStatus.Foreground = (Brush)FindResource("WpErrorBrush");
+                urlStatus.Visibility = Visibility.Visible;
+                return;
+            }
+            var normalizedHttps = selfHosted ? url : "http" + url[2..];
+            useUrlBtn.IsEnabled = false;
+            urlBox.IsReadOnly = true;
+            if (deployBtn != null) deployBtn.IsEnabled = false;
+            urlStatus.Text = selfHosted ? "正在验证服务器…" : "正在测试云中转连接…";
+            urlStatus.Foreground = (Brush)FindResource("WpTextSecondaryBrush");
+            urlStatus.Visibility = Visibility.Visible;
+            _opCts?.Cancel();
+            _opCts = new CancellationTokenSource();
+            try
+            {
+                var ct = _opCts.Token;
+                var ok = await RelayDeployer.CheckAddressAsync(normalizedHttps, ct, serverOnly: selfHosted);
+                ct.ThrowIfCancellationRequested();
+                if (!ok)
+                {
+                    urlStatus.Text = selfHosted ? "未能验证 Ifboard 中继，请检查域名、网络和服务器版本。" : "连不上这个地址。请检查网址有没有写错，或者等部署完成再试。";
+                    urlStatus.Foreground = (Brush)FindResource("WpErrorBrush");
+                    return;
+                }
+                if (selfHosted)
+                {
+                    _verifiedServer = normalizedHttps;
+                    ShowStep(Step.SelfHostedKey);
+                    return;
+                }
+
+                EnsurePairedOnCommit();
+                CommitPrimaryMethod(SyncPolicy.MethodCloudflare, s => SyncPolicy.SelectRelay(s, normalizedHttps));
+                ShowStep(Step.Backup);
+            }
+            catch (OperationCanceledException)
+            {
+                urlStatus.Text = "已取消测试。";
+            }
+            catch (Exception ex)
+            {
+                urlStatus.Text = "连接失败：" + ex.Message;
+                urlStatus.Foreground = (Brush)FindResource("WpErrorBrush");
+            }
+            finally
+            {
+                useUrlBtn.IsEnabled = true;
+                urlBox.IsReadOnly = false;
+                if (deployBtn != null) deployBtn.IsEnabled = true;
+            }
+        };
+
+        return useUrlBtn;
+    }
+
+    private void BuildSelfHostedKeyStep(string server)
+    {
+        _stepBadge.Text = "主同步 · 自建中继服务器";
+        _titleText.Text = "填写访问密钥";
+        _subtitleText.Text = $"已验证 {server}。请输入服务器上的 IFBOARD_KEY 值，密钥验证通过后才会保存。";
+
+        var saved = (AppSettingsService.Load().SelfHostedRelayUrl ?? "").TrimEnd('/');
+        var prefix = server + "/ifboard/";
+        var savedKey = saved.StartsWith(prefix, StringComparison.Ordinal) ? saved[prefix.Length..] : "";
+        var box = new PasswordBox { Margin = new Thickness(0, 0, 0, 8) };
+        if (TryFindResource("WarmPasswordBoxStyle") is Style style) box.Style = style;
+        InputMethod.SetIsInputMethodEnabled(box, false);
+        _activeTokenBox = box;
+        _body.Children.Add(MakeFieldLabel(savedKey.Length == 0 ? "访问密钥" : "访问密钥（留空使用此服务器已保存的密钥）"));
+        _body.Children.Add(box);
+        var status = MakeHint("", isError: true);
+        _body.Children.Add(status);
+
+        AddFooterButton("上一步", primary: false, isCancel: false, onClick: () => ShowStep(Step.ConfigSelfHosted));
+        AddFooterButton("取消", primary: false, isCancel: true, onClick: Close);
+        var save = AddFooterButton("验证密钥并保存", primary: true, isCancel: false, onClick: () => { });
+        save.Click += async (_, _) =>
+        {
+            var key = box.Password.Trim();
+            var url = SyncInvite.SelfHostedUrl(server, key.Length == 0 ? savedKey : key);
+            if (url == null)
+            {
+                status.Text = "请输入 64 位访问密钥，只包含数字和小写字母 a 到 f。";
+                return;
+            }
+
+            save.IsEnabled = box.IsEnabled = false;
+            status.Text = "正在验证密钥…";
+            status.Foreground = (Brush)FindResource("WpTextSecondaryBrush");
+            _opCts = new CancellationTokenSource();
+            var ct = _opCts.Token;
+            try
+            {
+                var ok = await RelayDeployer.CheckAddressAsync(url, ct);
+                ct.ThrowIfCancellationRequested();
+                if (!ok)
+                {
+                    status.Text = "密钥验证失败，请检查密钥和网络。原配置未更改。";
+                    status.Foreground = (Brush)FindResource("WpErrorBrush");
+                    return;
+                }
+
+                EnsurePairedOnCommit();
+                CommitPrimaryMethod(SyncPolicy.MethodSelfHosted, s => SyncPolicy.SelectRelay(s, url));
+                ShowStep(Step.Backup);
+            }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                save.IsEnabled = box.IsEnabled = true;
+            }
+        };
+        Dispatcher.BeginInvoke(() => box.Focus());
     }
 
     // ---------------------------------------------------------------- 配置：WebDAV
@@ -845,7 +964,7 @@ public sealed class SyncWizardWindow : Window
         var fp = ClipboardSyncService.PairingFingerprint();
         if (code != null)
         {
-            var relayForInvite = primary == SyncPolicy.MethodCloudflare ? settings.RelayUrl : null;
+            var relayForInvite = SyncPolicy.IsRelay(primary) ? SyncPolicy.RelayAddress(settings) : null;
             var invite = SyncInvite.Format(code, relayForInvite);
             var hasRelay = invite.Contains('@');
             var card = MakeCard();

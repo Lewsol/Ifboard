@@ -134,6 +134,8 @@ public sealed class AppSettings
     public string? ClipPairProtected { get; set; }
     /// <summary>Cloudflare 中转地址（自己部署的 cloudflare/relay），留空不用</summary>
     public string? RelayUrl { get; set; }
+    /// <summary>自建中继的地址包含实例访问密钥，只保存在本机。</summary>
+    public string? SelfHostedRelayUrl { get; set; }
     /// <summary>自己注册的 OneDrive 应用 ID（留空用内置的）</summary>
     public string? OneDriveClientId { get; set; }
 

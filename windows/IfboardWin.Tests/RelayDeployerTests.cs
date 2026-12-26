@@ -117,6 +117,37 @@ public class RelayDeployerTests
     }
 
     [Fact]
+    public async Task SelfHostedVerifiesDomainBeforeAccessKey()
+    {
+        const string origin = "https://relay.example.org";
+        var key = new string('a', 64);
+        Assert.Equal(origin, SyncInvite.ServerOrigin(" relay.example.org "));
+        Assert.Equal(origin, SyncInvite.ServerOrigin(origin + "/"));
+        Assert.Equal(origin + ":8443", SyncInvite.ServerOrigin("relay.example.org:8443"));
+        foreach (var value in new[] { "", $"{origin}/ifboard/{key}", origin + "?x=1", "https://name@relay.example.org", origin + "/path" })
+            Assert.Null(SyncInvite.ServerOrigin(value));
+        Assert.Null(SyncInvite.SelfHostedUrl(origin, ""));
+        Assert.Null(SyncInvite.SelfHostedUrl(origin, key[1..]));
+        Assert.Null(SyncInvite.SelfHostedUrl(origin, new string('z', 64)));
+
+        var handler = new FakeHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/ifboard/health") return JsonResp(HttpStatusCode.OK, "ifboard relay ready\n");
+            return path == $"/ifboard/{key}/health" ? JsonResp(HttpStatusCode.OK, "ifboard relay ok\n")
+                : new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var http = new HttpClient(handler);
+        var deployer = new RelayDeployer("", [], http);
+        Assert.True(await deployer.IsUpAsync(origin, serverOnly: true));
+        Assert.Equal("GET /ifboard/health", Assert.Single(handler.Calls).Call);
+        Assert.False(await deployer.IsUpAsync(origin + "/ifboard"));
+        Assert.False(await deployer.IsUpAsync(origin + "/ifboard/" + new string('b', 64)));
+        Assert.True(await deployer.IsUpAsync(SyncInvite.SelfHostedUrl(origin, key)!));
+        Assert.Equal($"GET /ifboard/{key}/health", handler.Calls[^1].Call);
+    }
+
+    [Fact]
     public void EmbeddedRelayScriptIsLinkedFromRepository()
     {
         var bytes = RelayDeployer.LoadEmbeddedScript();

@@ -13,6 +13,7 @@ namespace IfboardWin.Services;
 public static class SyncPolicy
 {
     public const string MethodCloudflare = "cloudflare";
+    public const string MethodSelfHosted = "selfhosted";
     public const string MethodWebDav = "webdav";
     public const string MethodOneDrive = "onedrive";
     public const string MethodLan = "lan";
@@ -27,7 +28,7 @@ public static class SyncPolicy
     public static readonly int[] AllowedIntervalMinutes = [30, 60, 180, 360, 720, 1440, 4320, 10080];
 
     public static bool IsValidMethod(string? value) =>
-        value is MethodCloudflare or MethodWebDav or MethodOneDrive or MethodLan;
+        value is MethodCloudflare or MethodSelfHosted or MethodWebDav or MethodOneDrive or MethodLan;
 
     public static bool IsValidBackup(string? value) =>
         value is BackupNone or BackupWebDav or BackupOneDrive;
@@ -35,6 +36,7 @@ public static class SyncPolicy
     public static string MethodDisplayName(string method) => method switch
     {
         MethodCloudflare => "Cloudflare 云中转",
+        MethodSelfHosted => "自建中继服务器",
         MethodWebDav => "WebDAV",
         MethodOneDrive => "OneDrive",
         MethodLan => "仅局域网",
@@ -128,22 +130,41 @@ public static class SyncPolicy
         return ResolveBackupMethod(settings, dav, ClipboardSyncService.IsPaired, OneDriveService.Current != null);
     }
 
-    /// <summary>中转地址只在同步总开关开启且主同步方式为 cloudflare 时生效</summary>
-    public static bool IsCloudflareRelayActive(
+    public static bool IsRelay(string method) => method is MethodCloudflare or MethodSelfHosted;
+
+    public static string? RelayAddress(AppSettings settings) =>
+        settings.SyncMethod == MethodSelfHosted ? settings.SelfHostedRelayUrl : settings.RelayUrl;
+
+    public static void SelectRelay(AppSettings settings, string url)
+    {
+        if (SyncInvite.IsSelfHosted(url))
+        {
+            settings.SyncMethod = MethodSelfHosted;
+            settings.SelfHostedRelayUrl = url;
+        }
+        else
+        {
+            settings.SyncMethod = MethodCloudflare;
+            settings.RelayUrl = url;
+        }
+    }
+
+    /// <summary>只启用当前主同步方式对应的中继。</summary>
+    public static bool IsRelayActive(
         AppSettings settings,
         WebDavConfig? dav,
         bool isPaired,
         bool oneDriveLoggedIn) =>
         settings.SyncFeatureEnabled &&
-        ResolvePrimaryMethod(settings, dav, isPaired, oneDriveLoggedIn) == MethodCloudflare &&
+        IsRelay(ResolvePrimaryMethod(settings, dav, isPaired, oneDriveLoggedIn)) &&
         isPaired &&
-        ClipboardSyncService.NormalizeRelayUrl(settings.RelayUrl) != null;
+        ClipboardSyncService.NormalizeRelayUrl(RelayAddress(settings)) != null;
 
-    public static bool IsCloudflareRelayActive(AppSettings? settings = null, WebDavConfig? dav = null)
+    public static bool IsRelayActive(AppSettings? settings = null, WebDavConfig? dav = null)
     {
         settings ??= AppSettingsService.Load();
         dav ??= WebDavService.LoadConfig();
-        return IsCloudflareRelayActive(settings, dav, ClipboardSyncService.IsPaired, OneDriveService.Current != null);
+        return IsRelayActive(settings, dav, ClipboardSyncService.IsPaired, OneDriveService.Current != null);
     }
 
     /// <summary>某一种云方式（cloudflare / webdav / onedrive）当前是否已具备可用凭据</summary>
@@ -154,6 +175,7 @@ public static class SyncPolicy
         bool isPaired,
         bool oneDriveLoggedIn) => method switch
     {
+        MethodSelfHosted => isPaired && ClipboardSyncService.NormalizeRelayUrl(settings.SelfHostedRelayUrl) != null,
         MethodCloudflare => isPaired && ClipboardSyncService.NormalizeRelayUrl(settings.RelayUrl) != null,
         MethodWebDav => dav != null && WebDavService.IsBackupConfigured(dav) && ValidateWebDavUrl(dav.Url).IsValid,
         MethodOneDrive => oneDriveLoggedIn,

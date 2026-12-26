@@ -69,8 +69,8 @@ public sealed class CloudXfer
     public static CloudXfer? TryCreate(ClipSyncKeys keys, string dev)
     {
         var settings = AppSettingsService.Load();
-        if (!SyncPolicy.IsCloudflareRelayActive(settings)) return null;
-        var wss = ClipboardSyncService.NormalizeRelayUrl(settings.RelayUrl);
+        if (!SyncPolicy.IsRelayActive(settings)) return null;
+        var wss = ClipboardSyncService.NormalizeRelayUrl(SyncPolicy.RelayAddress(settings));
         if (wss == null) return null;
         var https = wss.StartsWith("wss://", StringComparison.OrdinalIgnoreCase) ? "https://" + wss[6..] : "http://" + wss[5..];
         return new CloudXfer(https, keys.Room, keys.Store, keys.Token, dev);

@@ -1511,7 +1511,7 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Sync,
             sectionTitle = "主同步",
             title = "更换同步方式",
-            subtitle = "Cloudflare、WebDAV、OneDrive 或同一个 Wi-Fi",
+            subtitle = "Cloudflare、自建中继服务器、WebDAV、OneDrive 或同一个 Wi-Fi",
             targetKey = SyncPlan.PREF_METHOD,
             keywords = "同步方式 主同步 cloudflare webdav onedrive 局域网 wifi 更换 tbfs"
         ),
@@ -1528,10 +1528,10 @@ object SettingsSearchCatalog {
             id = "sync_relay_url",
             category = SettingsCategory.Sync,
             sectionTitle = "主同步",
-            title = "Cloudflare 中转地址",
+            title = "中继服务器地址",
             subtitle = "不在同一个 Wi-Fi 也能马上同步",
             targetKey = ClipSync.PREF_RELAY_URL,
-            keywords = "云中转 中转 cloudflare workers relay 外网 跨网络 实时 yzz zz"
+            keywords = "云中转 中转 自建中继服务器 cloudflare workers relay 外网 跨网络 实时 yzz zz"
         ),
         SearchableSettingItem(
             id = "sync_webdav_account",
@@ -2297,7 +2297,7 @@ object SettingsSearchCatalog {
         ClipSync.PREF_SAVE_IMAGES -> ClipSync.canSaveImages && Features.clipSyncAvailable && ClipSync.isEnabled()
         ClipSync.PREF_SHOTS, org.fcitx.fcitx5.android.ifboard.clipsync.PinSync.PREF_ON, "ifb_clip_tiles" ->
             Features.clipSyncAvailable && ClipSync.isEnabled()
-        ClipSync.PREF_RELAY_URL -> syncReady && SyncPlan.method() == SyncPlan.Method.Cloudflare
+        ClipSync.PREF_RELAY_URL -> syncReady && SyncPlan.method().isRelay
         "ifb_webdav_user", "ifb_webdav_test" -> syncReady && SyncPlan.method() == SyncPlan.Method.WebDav
         "ifb_sync_onedrive" -> syncReady && SyncPlan.method() == SyncPlan.Method.OneDrive
         SyncPlan.PREF_AUTO_INTERVAL, SyncPlan.PREF_AUTO_WIFI -> Features.dictSyncAvailable &&
