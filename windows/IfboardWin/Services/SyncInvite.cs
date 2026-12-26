@@ -8,6 +8,29 @@ public static class SyncInvite
 {
     public sealed record Parsed(string Code, string? Relay);
 
+    public static bool IsSelfHosted(string url) =>
+        System.Text.RegularExpressions.Regex.IsMatch(url, "/ifboard/[0-9a-f]{64}/?$");
+
+    public static string? ServerOrigin(string input)
+    {
+        var raw = input.Trim().TrimEnd('/');
+        var scheme = raw.IndexOf("://", StringComparison.Ordinal);
+        var host = scheme < 0 ? raw : raw[(scheme + 3)..];
+        if (host.Length == 0 || host.Any(c => char.IsWhiteSpace(c) || "/\\@?#".Contains(c))) return null;
+
+        var normalized = ClipboardSyncService.NormalizeRelayUrl(raw);
+        if (normalized == null) return null;
+        var uri = new Uri("http" + normalized[2..]);
+        if (uri.Scheme == "http" && !SyncPolicy.IsLanHost(uri.Host)) return null;
+        return uri.GetLeftPart(UriPartial.Authority);
+    }
+
+    public static string? SelfHostedUrl(string origin, string key)
+    {
+        var url = $"{origin}/ifboard/{key}";
+        return key.Length == 64 && IsSelfHosted(url) ? url : null;
+    }
+
     public static string Format(string code, string? relay)
     {
         var host = (relay ?? "").Trim().TrimEnd('/');
@@ -40,6 +63,8 @@ public static class SyncInvite
         if (relay.Contains('@')) return null;
 
         var url = relay.Contains("://", StringComparison.Ordinal) ? relay : $"https://{relay}";
+        if (url.EndsWith("/health", StringComparison.Ordinal) && IsSelfHosted(url[..^7]))
+            url = url[..^7];
         if (ClipboardSyncService.NormalizeRelayUrl(url) == null) return null;
         return new Parsed(code, url);
     }

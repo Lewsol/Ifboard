@@ -101,11 +101,11 @@ object ClipboardSyncBarState {
             return Display(
                 visible = true,
                 active = true,
-                statusText = "$peerPart · Cloudflare"
+                statusText = "$peerPart · ${s.configuredMethod.label}"
             )
         }
         val standby = when (s.configuredMethod) {
-            SyncPlan.Method.Cloudflare -> "Cloudflare 待机"
+            SyncPlan.Method.Cloudflare, SyncPlan.Method.SelfHosted -> "${s.configuredMethod.label} 待机"
             SyncPlan.Method.WebDav -> "WebDAV"
             SyncPlan.Method.OneDrive -> "OneDrive"
             SyncPlan.Method.Lan -> "局域网未连接"

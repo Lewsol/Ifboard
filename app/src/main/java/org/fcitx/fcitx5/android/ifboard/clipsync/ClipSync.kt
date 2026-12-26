@@ -132,6 +132,7 @@ object ClipSync {
     private const val PREF_PEERS = "ifb_clip_sync_peers"
     /** Cloudflare 中转地址（留空 = 不用）；见 cloudflare/relay */
     const val PREF_RELAY_URL = "ifb_relay_url"
+    const val PREF_SELF_HOSTED_URL = "ifb_self_hosted_url"
     /** 本机剪贴板上最新一条的时间（本机复制或收到的）：中转补发的旧内容不能盖掉它 */
     private const val PREF_LAST_CLIP_TS = "ifb_clip_last_ts"
 
@@ -1090,11 +1091,12 @@ object ClipSync {
 
     // ------------------------------------------------------------------ Cloudflare 中转
 
-    /** 选了 Cloudflare 才有；换成别的方式时地址还存着，只是不用 */
-    fun relayUrl(): String? =
-        if (SyncPlan.method() == SyncPlan.Method.Cloudflare) savedRelayUrl() else null
-
-    fun savedRelayUrl(): String? = ClipRelay.normalize(sp.getString(PREF_RELAY_URL, null))
+    /** 两种中继各存各的地址，切换方式后只连接当前选择的服务器。 */
+    fun relayUrl(): String? = when (SyncPlan.method()) {
+        SyncPlan.Method.Cloudflare -> ClipRelay.normalize(sp.getString(PREF_RELAY_URL, null))
+        SyncPlan.Method.SelfHosted -> ClipRelay.normalize(sp.getString(PREF_SELF_HOSTED_URL, null))
+        else -> null
+    }
 
     fun isRelayConnected(): Boolean = relay.isConnected
 
@@ -1110,6 +1112,7 @@ object ClipSync {
 
     /** 设置里改了中转地址 */
     fun onRelayConfigChanged() {
+        lastCardReadMs = 0L
         resetRelayBackoff()
         relay.close()
         if (isEnabled() && relayWanted() && hasInternet()) ensureRelay()
@@ -2888,10 +2891,11 @@ object ClipSync {
             put("plat", kotlinx.serialization.json.JsonPrimitive("android"))
             put("hub", kotlinx.serialization.json.JsonPrimitive(false))
         }.toString()
+        val cardHash = (access.baseUrl + access.room + card).hashCode().toString()
         val stamp = sp.getString(PREF_CARD, null)?.split('|')
-        if (stamp?.getOrNull(0) != card.hashCode().toString() || now - (stamp.getOrNull(1)?.toLongOrNull() ?: 0L) > CARD_REPUBLISH_MS) {
+        if (stamp?.getOrNull(0) != cardHash || now - (stamp.getOrNull(1)?.toLongOrNull() ?: 0L) > CARD_REPUBLISH_MS) {
             store.put("$CARD_DIR/$me.json", card.toByteArray(Charsets.UTF_8), "application/json")
-            sp.edit().putString(PREF_CARD, "${card.hashCode()}|$now").apply()
+            sp.edit().putString(PREF_CARD, "$cardHash|$now").apply()
         }
         val known = peers().map { it.id }.toSet()
         val found = store.list(CARD_DIR).filter { it.endsWith(".json") && it.removeSuffix(".json") != me && it.removeSuffix(".json") !in known }

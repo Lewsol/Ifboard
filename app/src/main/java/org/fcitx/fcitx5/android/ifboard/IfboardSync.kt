@@ -37,6 +37,7 @@ import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.ifboard.clipsync.CloudDrive
 import org.fcitx.fcitx5.android.ifboard.clipsync.OneDriveStore
+import org.fcitx.fcitx5.android.ifboard.clipsync.SyncInvite
 import org.fcitx.fcitx5.android.input.keyboard.TypoCorrector
 import timber.log.Timber
 import java.io.File
@@ -375,7 +376,15 @@ object IfboardSync {
     private fun webdavConfigured(sp: android.content.SharedPreferences) =
         sp.getString("ifb_webdav_user", "").orEmpty().isNotBlank() && WebDavSecret.get(sp).isNotBlank()
 
-    /** 选了 Cloudflare，而且填好地址、配好对 */
+    /** 进度和合并用的词表快照按中继、房间隔离，文件名不含访问密钥。 */
+    internal fun relayState(access: ClipSync.CloudAccess): String {
+        if (!SyncInvite.isSelfHosted(access.baseUrl)) return "ifboard_settings_sync_cf.json"
+
+        val id = CloudStore.sha256Hex("${access.baseUrl}/v1/${access.room}".toByteArray())
+        return "ifboard_settings_sync_self_$id.json"
+    }
+
+    /** 选了中继，而且填好地址、配好对 */
     fun usesCloud(): Boolean = ClipSync.cloudAccess() != null
 
     /** 一个能存词库和设置的地方。[state] 记着上次和它同步到哪里，各存各的，互不影响 */
@@ -385,8 +394,8 @@ object IfboardSync {
         fun state(name: String) = File(ctx.filesDir, name)
         val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
         return when (m) {
-            SyncPlan.Method.Cloudflare -> ClipSync.cloudAccess()?.let {
-                Place("Cloudflare", CLOUD_BASE, state("ifboard_settings_sync_cf.json"), CloudStore(it))
+            SyncPlan.Method.Cloudflare, SyncPlan.Method.SelfHosted -> ClipSync.cloudAccess()?.let {
+                Place(m.label, CLOUD_BASE, state(relayState(it)), CloudStore(it))
             }
             SyncPlan.Method.WebDav -> {
                 val url = sp.getString("ifb_webdav_url", null).orEmpty().trim().ifEmpty { DEFAULT_WEBDAV_URL }
@@ -413,14 +422,14 @@ object IfboardSync {
 
     /** 主同步方式的存储和根目录（剪贴板固定条目放在里面）；只选了「同一个 Wi-Fi」时为 null */
     internal fun primaryStore(ctx: Context, notice: String): Pair<String, SettingsSync.RemoteStore>? {
-        if (SyncPlan.method() == SyncPlan.Method.Cloudflare)
+        if (SyncPlan.method().isRelay)
             return ClipSync.cloudAccess()?.let { CLOUD_BASE to CloudStore(it, notice = notice) }
         return mainPlace(ctx)?.let { it.base to it.store }
     }
 
     /** 能同步词库和设置：主同步或备用同步至少配好了一个 */
     fun configured(ctx: Context): Boolean = when (SyncPlan.method()) {
-        SyncPlan.Method.Cloudflare -> usesCloud() || SyncPlan.backup() != null
+        SyncPlan.Method.Cloudflare, SyncPlan.Method.SelfHosted -> usesCloud() || SyncPlan.backup() != null
         SyncPlan.Method.WebDav -> backupConfigured(ctx)
         SyncPlan.Method.OneDrive -> CloudDrive.isLoggedIn() || SyncPlan.backup() != null
         SyncPlan.Method.Lan -> SyncPlan.backup() != null
@@ -489,7 +498,8 @@ object IfboardSync {
         cloudMutex.withLock {
             val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
             // 第一次：先从 WebDAV 拉旧数据并合并到本机，再整体写进 Cloudflare
-            var migrated = sp.getBoolean(PREF_CF_MIGRATED, false)
+            val selfHosted = SyncInvite.isSelfHosted(access.baseUrl)
+            var migrated = selfHosted || sp.getBoolean(PREF_CF_MIGRATED, false)
             val store = CloudStore(access, quiet)
             // 别的设备已经把设置搬到 Cloudflare 了：不要再让 WebDAV 上的旧内容经本机盖过去
             if (!migrated && SettingsSync.countCloudSettings(store, CLOUD_BASE) > 0) migrated = true
@@ -508,8 +518,8 @@ object IfboardSync {
                 migrated = true
                 rimeSync()
             }
-            val r = syncWith(ctx, store, CLOUD_BASE, id, File(ctx.filesDir, "ifboard_settings_sync_cf.json"))
-            sp.edit().putBoolean(PREF_CF_MIGRATED, migrated).apply()
+            val r = syncWith(ctx, store, CLOUD_BASE, id, File(ctx.filesDir, relayState(access)))
+            if (!selfHosted) sp.edit().putBoolean(PREF_CF_MIGRATED, migrated).apply()
             r
         }
     }
@@ -555,6 +565,7 @@ object IfboardSync {
     /** 粗筛：哪种方式都没填过就不用往下看（只读内存里的设置，不解密、不联网） */
     private fun anyFilled(sp: android.content.SharedPreferences) =
         !sp.getString(ClipSync.PREF_RELAY_URL, null).isNullOrBlank() ||
+            !sp.getString(ClipSync.PREF_SELF_HOSTED_URL, null).isNullOrBlank() ||
             !sp.getString("ifb_webdav_user", null).isNullOrBlank() || CloudDrive.isLoggedIn()
 
     /** 弹键盘时顺便拉一次（最多 10 分钟一次）：熄屏、断网时错过的「文件变了」通知靠这个补上 */

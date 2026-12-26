@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.ifboard
 
 import com.sun.net.httpserver.HttpServer
+import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -351,6 +352,33 @@ class SettingsSyncTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun switching_self_hosted_servers_merges_completions_on_first_sync() {
+        val key = "a".repeat(64)
+        val a = ClipSync.CloudAccess("https://a.example.org/ifboard/$key", "room", byteArrayOf(), "token", "dev")
+        val b = a.copy(baseUrl = "https://b.example.org/ifboard/$key")
+        val stateA = File(tmp.root, IfboardSync.relayState(a))
+        val stateB = File(tmp.root, IfboardSync.relayState(b))
+        assertFalse(stateA.name.contains(key))
+        assertFalse(stateA.name == IfboardSync.relayState(a.copy(room = "other")))
+        assertEquals("ifboard_settings_sync_cf.json", IfboardSync.relayState(a.copy(baseUrl = "https://a.workers.dev")))
+
+        val dir = tmp.newFolder("rime")
+        val file = File(dir, WordLearner.MANUAL_FILE)
+        file.writeText("local = 本机\n")
+        SettingsSync.syncAll(dir, stateA, InMemoryRemoteStore(), "Ifboard", "dev")
+        val previous = stateA.readText()
+
+        val second = InMemoryRemoteStore()
+        val path = "Ifboard/_settings/shared/${file.name}"
+        second.put(path, "remote = 远端\n".toByteArray())
+        SettingsSync.syncAll(dir, stateB, second, "Ifboard", "dev", only = setOf(file.name))
+
+        assertEquals(setOf("local = 本机", "remote = 远端"), file.readLines().toSet())
+        assertArrayEquals(file.readBytes(), second.getWithMeta(path)!!.bytes)
+        assertEquals(previous, stateA.readText())
     }
 
     @Test

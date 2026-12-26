@@ -274,6 +274,46 @@ public class OneDriveAndBackupTests
     }
 
     [Fact]
+    public async Task SwitchingSelfHostedServersMergesCompletionsOnFirstSync()
+    {
+        var root = Directory.CreateTempSubdirectory("ifb-relay-state");
+        try
+        {
+            var key = new string('a', 64);
+            var url = $"https://a.example.org/ifboard/{key}";
+            using var a = new CloudStore(url, "room", [], "token", "dev");
+            using var b = new CloudStore($"https://b.example.org/ifboard/{key}", "room", [], "token", "dev");
+            using var other = new CloudStore(url, "other", [], "token", "dev");
+            using var cf = new CloudStore("https://a.workers.dev", "room", [], "token", "dev");
+            Assert.DoesNotContain(key, a.SettingsStateName);
+            Assert.NotEqual(a.SettingsStateName, other.SettingsStateName);
+            Assert.Equal("settings_sync_state_cf.json", cf.SettingsStateName);
+            Assert.True(BackupService.IsForbiddenBackupPath(a.SettingsStateName));
+
+            var dir = root.CreateSubdirectory("rime").FullName;
+            var file = Path.Combine(dir, LearnLua.CompletionsFile);
+            var stateA = Path.Combine(root.FullName, a.SettingsStateName);
+            var stateB = Path.Combine(root.FullName, b.SettingsStateName);
+            File.WriteAllText(file, "local = 本机\n");
+            await SettingsSyncEngine.SyncAllAsync(dir, stateA, new OneDriveRemoteStore(new FakeOneDriveClient()), "dev");
+            var previous = File.ReadAllText(stateA);
+
+            var second = new OneDriveRemoteStore(new FakeOneDriveClient());
+            var path = $"_settings/shared/{LearnLua.CompletionsFile}";
+            await second.PutAsync(path, "remote = 远端\n"u8.ToArray(), "text/plain", CancellationToken.None);
+            await SettingsSyncEngine.SyncAllAsync(dir, stateB, second, "dev", only: WebDavService.LightFiles);
+
+            Assert.Equal(new[] { "local = 本机", "remote = 远端" }, File.ReadAllLines(file).Order(StringComparer.Ordinal));
+            Assert.Equal(File.ReadAllBytes(file), (await second.GetWithMetaAsync(path, CancellationToken.None))!.Bytes);
+            Assert.Equal(previous, File.ReadAllText(stateA));
+
+            WebDavService.ClearSyncProgress(root.FullName);
+            Assert.Empty(root.GetFiles());
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
     public async Task CompletionsEditedOnTwoComputersAreMergedLineByLine()
     {
         var root = Directory.CreateTempSubdirectory("ifb-merge").FullName;

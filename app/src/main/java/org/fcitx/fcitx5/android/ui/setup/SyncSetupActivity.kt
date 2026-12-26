@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -57,9 +58,9 @@ import kotlin.coroutines.resume
 
 class SyncSetupActivity : AppCompatActivity() {
 
-    private enum class Step { Start, Join, Method, Cloudflare, Address, WebDav, OneDrive, Backup, BackupWebDav, BackupOneDrive, Done }
+    internal enum class Step { Start, Join, Method, Cloudflare, Address, SelfHosted, SelfHostedKey, WebDav, OneDrive, Backup, BackupWebDav, BackupOneDrive, Done }
 
-    private val stack = ArrayList<Step>()
+    private lateinit var stack: ArrayList<Step>
     private lateinit var ui: GuideUi
     private lateinit var column: LinearLayout
     private lateinit var scroll: ScrollView
@@ -72,6 +73,7 @@ class SyncSetupActivity : AppCompatActivity() {
 
     /** 粘贴来的配对码。选好同步方式、连通之后才换上，中途退出时原来的配对不变 */
     private var pendingCode: String? = null
+    private var verifiedServer: String? = null
 
     private val sp by lazy { PreferenceManager.getDefaultSharedPreferences(this) }
     private val http by lazy {
@@ -122,18 +124,13 @@ class SyncSetupActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this) { back() }
 
         // 去浏览器建令牌时本页可能被系统回收，回来要停在原来那一步
-        savedInstanceState?.getStringArrayList(STATE)?.mapTo(stack) { Step.valueOf(it) }
-        // 配对码不写进系统的页面存档；本页被回收过就回到粘贴那一步
-        val join = stack.indexOf(Step.Join)
-        if (join >= 0 && stack.last() in listOf(Step.Method, Step.Cloudflare, Step.Address, Step.WebDav, Step.OneDrive)) {
-            while (stack.size > join + 1) stack.removeAt(stack.lastIndex)
-        }
+        stack = restoreSteps(savedInstanceState?.getStringArrayList(STATE).orEmpty())
         if (stack.isEmpty()) stack += when (intent.getStringExtra(EXTRA_OPEN)) {
             OPEN_METHOD -> Step.Method
             OPEN_BACKUP -> Step.Backup
             OPEN_INVITE -> Step.Done
             OPEN_JOIN -> Step.Join
-            OPEN_ADDRESS -> Step.Address
+            OPEN_ADDRESS -> if (SyncPlan.method() == SyncPlan.Method.SelfHosted) Step.SelfHosted else Step.Address
             OPEN_WEBDAV -> Step.WebDav
             OPEN_ONEDRIVE -> Step.OneDrive
             else -> Step.Start
@@ -182,7 +179,8 @@ class SyncSetupActivity : AppCompatActivity() {
             Step.Join -> join()
             Step.Method -> method()
             Step.Cloudflare -> cloudflare()
-            Step.Address -> address()
+            Step.Address, Step.SelfHosted -> address(stack.last() == Step.SelfHosted)
+            Step.SelfHostedKey -> selfHostedKey(requireNotNull(verifiedServer))
             Step.WebDav -> webDav(backup = false)
             Step.OneDrive -> oneDrive(backup = false)
             Step.Backup -> backup()
@@ -231,7 +229,7 @@ class SyncSetupActivity : AppCompatActivity() {
                     val up = withContext(Dispatchers.IO) { RelayDeployer("", ByteArray(0), http).isUp(relay) }
                     check(up) { "连不上配对信息里的中转地址，什么都没有改。检查网络后再试一次" }
                     pendingCode = info.code
-                    use(SyncPlan.Method.Cloudflare, relay)
+                    use(if (SyncInvite.isSelfHosted(relay)) SyncPlan.Method.SelfHosted else SyncPlan.Method.Cloudflare, relay)
                     go(Step.Backup)
                 } else if (ClipSync.isPaired() && intent.getStringExtra(EXTRA_OPEN) == OPEN_JOIN) {
                     // 从设置页进来只换配对码的，同步方式不用再选一遍
@@ -260,6 +258,10 @@ class SyncSetupActivity : AppCompatActivity() {
             // 以前填过地址的，直接检查那个地址就行
             go(if (SyncPlan.relayFilled()) Step.Address else Step.Cloudflare)
         }
+        option(
+            SyncPlan.Method.SelfHosted, "自建中继服务器",
+            "使用自己部署的 Ifboard 中继，跨网络同步剪贴板、词库、设置和文件"
+        ) { go(Step.SelfHosted) }
         option(
             SyncPlan.Method.OneDrive, "OneDrive",
             "有微软账号就能用，登录一下就好。只能看到 Ifboard 自己的文件夹，剪贴板大约 20 秒到"
@@ -342,29 +344,71 @@ class SyncSetupActivity : AppCompatActivity() {
         return false
     }
 
-    private fun address() {
+    private fun address(selfHosted: Boolean) {
+        val key = if (selfHosted) ClipSync.PREF_SELF_HOSTED_URL else ClipSync.PREF_RELAY_URL
+        val saved = sp.getString(key, null).orEmpty()
         ui.heading(
-            column, "填写中转地址",
-            "填已经部署好的地址，例如 https://ifboard-relay.xxx.workers.dev"
+            column, if (selfHosted) "自建中继服务器" else "填写中转地址",
+            if (selfHosted) "只填服务器域名，例如 relay.example.com。默认使用 HTTPS，验证通过后再填写访问密钥。"
+            else "填已经部署好的地址，例如 https://ifboard-relay.xxx.workers.dev"
         )
-        val filled = SyncPlan.relayFilled()
-        if (filled) ui.label(column, "上次填的地址还留着，点下面的按钮就能接着用。")
-        val edit = ui.edit(column, "https://", sp.getString(ClipSync.PREF_RELAY_URL, null).orEmpty())
+        if (!selfHosted && saved.isNotBlank()) ui.label(column, "上次填的地址还留着，点下面的按钮就能接着用。")
+        val value = if (selfHosted) verifiedServer ?: saved.substringBefore("/ifboard/") else saved
+        val edit = ui.edit(column, if (selfHosted) "服务器域名" else "https://", value)
+        if (selfHosted) pasteButton(edit)
         val status = ui.status(column)
-        ui.button(column, "检查并使用", primary = true) {
+        ui.button(column, if (selfHosted) "验证服务器" else "检查并使用", primary = true) {
             val raw = edit.text.toString().trim().trimEnd('/')
-            val url = ClipRelay.normalize(raw)?.let { ClipRelay.web(it) }
-            if (url == null) {
-                ui.show(status, "地址格式不对", error = true)
+            val url = if (selfHosted) SyncInvite.serverOrigin(raw) else ClipRelay.normalize(raw)?.let { ClipRelay.web(it) }
+            if (url == null || SyncInvite.isSelfHosted(url)) {
+                ui.show(status, if (selfHosted) "请只填写服务器域名，可带端口，不要附加路径或密钥" else "请检查中继地址和所选同步方式", error = true)
             } else run(status) {
                 ui.show(status, "正在检查…")
+                val up = withContext(Dispatchers.IO) { RelayDeployer("", ByteArray(0), http).isUp(url, serverOnly = selfHosted) }
+                if (edit.text.toString().trim().trimEnd('/') != raw) {
+                    ui.show(status, "地址已变更，请重新验证")
+                    return@run
+                }
+                check(up) { if (selfHosted) "未能验证 Ifboard 中继，请检查域名、网络和服务器版本" else "连不上这个地址，或者它不是 Ifboard 的中转" }
+
+                if (selfHosted) {
+                    verifiedServer = url
+                    go(Step.SelfHostedKey)
+                } else {
+                    use(SyncPlan.Method.Cloudflare, url)
+                    go(Step.Backup)
+                }
+            }
+        }
+        if (!selfHosted && saved.isNotBlank()) ui.button(column, "重新开通一个", primary = false) { if (!busy) go(Step.Cloudflare) }
+    }
+
+    private fun selfHostedKey(server: String) {
+        val saved = sp.getString(ClipSync.PREF_SELF_HOSTED_URL, null).orEmpty().trimEnd('/')
+        val savedKey = if (saved.substringBefore("/ifboard/") == server) saved.substringAfter("/ifboard/", "") else ""
+        ui.heading(column, "填写访问密钥", "已验证 $server。请输入服务器上的 IFBOARD_KEY 值，密钥验证通过后才会保存。")
+        val edit = ui.edit(column, if (savedKey.isEmpty()) "访问密钥" else "留空使用此服务器已保存的密钥", secret = true).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSaveEnabled = false
+        }
+        pasteButton(edit)
+        val status = ui.status(column)
+        ui.button(column, "验证密钥并保存", primary = true) {
+            val raw = edit.text.toString().trim()
+            val url = SyncInvite.selfHostedUrl(server, raw.ifEmpty { savedKey })
+            if (url == null) {
+                ui.show(status, "请输入 64 位访问密钥，只包含数字和小写字母 a 到 f", error = true)
+            } else run(status) {
+                ui.show(status, "正在验证密钥…")
                 val up = withContext(Dispatchers.IO) { RelayDeployer("", ByteArray(0), http).isUp(url) }
-                check(up) { "连不上这个地址，或者它不是 Ifboard 的中转" }
-                use(SyncPlan.Method.Cloudflare, url)
+                check(edit.text.toString().trim() == raw) { "密钥已变更，请重新验证" }
+                check(up) { "密钥验证失败，请检查密钥和网络。原配置未更改" }
+
+                edit.text.clear()
+                use(SyncPlan.Method.SelfHosted, url)
                 go(Step.Backup)
             }
         }
-        if (filled) ui.button(column, "重新开通一个", primary = false) { if (!busy) go(Step.Cloudflare) }
     }
 
     private fun backup() {
@@ -535,7 +579,7 @@ class SyncSetupActivity : AppCompatActivity() {
             "主同步：${main.label}\n备用：${backup?.label ?: "没有设置"}"
         )
         ClipSync.pairingCode()?.let { code ->
-            val invite = SyncInvite.format(code, if (main == SyncPlan.Method.Cloudflare) sp.getString(ClipSync.PREF_RELAY_URL, null) else null)
+            val invite = SyncInvite.format(code, ClipSync.relayUrl()?.let { ClipRelay.web(it) })
             ui.label(column, "在其他设备上打开 Ifboard 的同步设置向导，选「我已经在别的设备上设置过」，粘贴下面的配对信息。" +
                 if (main == SyncPlan.Method.WebDav || main == SyncPlan.Method.OneDrive) "然后在那台设备上也选 ${main.label}，登录同一个账号。" else "")
             ui.card(column, "配对信息", invite)
@@ -586,7 +630,9 @@ class SyncSetupActivity : AppCompatActivity() {
         pendingCode?.let { ClipSync.setPairingCode(it) }
         pendingCode = null
         pairIfNeeded()
-        if (relay != null) sp.edit { putString(ClipSync.PREF_RELAY_URL, relay) }
+        if (relay != null) sp.edit {
+            putString(if (m == SyncPlan.Method.SelfHosted) ClipSync.PREF_SELF_HOSTED_URL else ClipSync.PREF_RELAY_URL, relay)
+        }
         SyncPlan.setMethod(m)
         if (!Features.syncEnabled) Features.setSyncEnabled(true)
         ClipSync.onRelayConfigChanged()
@@ -644,6 +690,20 @@ class SyncSetupActivity : AppCompatActivity() {
         const val OPEN_ADDRESS = "address"
         const val OPEN_WEBDAV = "webdav"
         const val OPEN_ONEDRIVE = "onedrive"
+
+        internal fun restoreSteps(saved: List<String>): ArrayList<Step> {
+            // 域名验证结果只保存在内存中，从备用页返回时也要跳过密钥页。
+            val steps = saved.mapTo(ArrayList()) { Step.valueOf(it) }
+            steps.remove(Step.SelfHostedKey)
+
+            // 配对码不写进系统的页面存档，配对尚未完成时回到粘贴那一步。
+            val join = steps.indexOf(Step.Join)
+            if (join >= 0 && steps.last() in listOf(Step.Method, Step.Cloudflare, Step.Address, Step.SelfHosted, Step.WebDav, Step.OneDrive)) {
+                steps.subList(join + 1, steps.size).clear()
+            }
+
+            return steps
+        }
 
         fun intent(ctx: android.content.Context, open: String? = null): Intent =
             Intent(ctx, SyncSetupActivity::class.java).apply { if (open != null) putExtra(EXTRA_OPEN, open) }

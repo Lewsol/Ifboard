@@ -732,14 +732,14 @@
                                 </Grid>
                                 <Border Style="{StaticResource CardStyle}">
                                     <StackPanel>
-                                        <theme:SettingRow x:Name="PrimaryMethodRow" Title="主同步方式" Hint="四选一（Cloudflare / WebDAV / OneDrive / 仅局域网），更换方式不会删除其他方式已经填好的配置。" Keywords="主同步 同步方式 cloudflare webdav onedrive 局域网">
+                                        <theme:SettingRow x:Name="PrimaryMethodRow" Title="主同步方式" Hint="可选 Cloudflare、自建中继服务器、WebDAV、OneDrive 或仅局域网。更换方式不会删除其他方式已经填好的配置。" Keywords="主同步 同步方式 cloudflare 自建中继服务器 webdav onedrive 局域网">
                                             <StackPanel Orientation="Horizontal">
                                                 <Border x:Name="PrimarySyncBadge" Style="{StaticResource BadgeStyle}" Background="{DynamicResource WpGlassBgBrush}">
                                                     <TextBlock x:Name="PrimarySyncStatusText" Text="未配置" FontSize="12" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                 </Border>
                                             </StackPanel>
                                         </theme:SettingRow>
-                                        <theme:SettingRow Title="更换同步方式" Hint="在 Cloudflare 云中转、WebDAV、OneDrive 和仅局域网之间切换，或加入已有设备。" Keywords="更换 切换 向导 引导 一键部署 配对 wizard">
+                                        <theme:SettingRow Title="更换同步方式" Hint="在 Cloudflare 云中转、自建中继服务器、WebDAV、OneDrive 和仅局域网之间切换，或加入已有设备。" Keywords="更换 切换 向导 引导 一键部署 配对 wizard">
                                             <Button x:Name="SyncWizardBtn" Style="{StaticResource GhostButtonStyle}" Content="更换同步方式…" Click="OpenSyncWizard_Click" />
                                         </theme:SettingRow>
                                         <theme:SettingRow x:Name="SyncNowRow" Title="立即同步词库与设置" Hint="手动同步不受自动同步间隔、固定时间或网络类型限制。" Keywords="同步 立即同步 词频 userdb 设置 短语 上传 下载">
@@ -750,9 +750,9 @@
 
                                 <!-- 2. 仅显示当前主同步对应的配置卡片 -->
 
-                                <!-- 2A. Cloudflare 云中转卡片 -->
+                                <!-- 2A. 两种中继共用配对和连接状态 -->
                                 <StackPanel x:Name="SyncCardCloudflare">
-                                    <TextBlock Text="Cloudflare 云中转" Style="{StaticResource SectionTitleStyle}" />
+                                    <TextBlock x:Name="RelayTitle" Text="Cloudflare 云中转" Style="{StaticResource SectionTitleStyle}" />
                                     <Border Style="{StaticResource CardStyle}">
                                         <StackPanel>
                                             <theme:SettingRow Title="配对信息" Hint="所有设备使用同一份配对信息才能互通，内容都在本机加密。包含配对码和中转地址，可一次填好。" Keywords="配对 配对码 配对信息 钥匙 安全 加密 pairing invite" Stacked="True">
@@ -763,11 +763,11 @@
                                                     <Button Content="生成新的" Style="{StaticResource GhostButtonStyle}" Click="PairGenerate_Click" />
                                                 </StackPanel>
                                             </theme:SettingRow>
-                                            <theme:SettingRow Title="云中转地址" Hint="部署在你自己 Cloudflare 账号里的中转网址，例如 https://ifboard-relay.xxx.workers.dev。仅主同步为 Cloudflare 时生效。" Keywords="中转 cloudflare workers relay 实时 跨网络 外网 一键部署" Stacked="True">
+                                            <theme:SettingRow Title="云中转地址" Hint="使用当前所选的中继。自建地址含访问密钥，请保密。" Keywords="中转 cloudflare workers relay 实时 跨网络 外网 一键部署" Stacked="True">
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock x:Name="RelayStatusText" Text="" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                     <TextBox x:Name="RelayUrlBox" Width="340" Style="{StaticResource WarmTextBoxStyle}" FontFamily="{StaticResource WpMonoFont}" FontSize="12" LostFocus="RelayUrlBox_LostFocus" />
-                                                    <Button Content="一键部署…" Style="{StaticResource GhostButtonStyle}" Margin="8,0,0,0" Click="QuickDeployRelay_Click" />
+                                                    <Button x:Name="RelaySetupButton" Content="一键部署…" Style="{StaticResource GhostButtonStyle}" Margin="8,0,0,0" Click="QuickDeployRelay_Click" />
                                                 </StackPanel>
                                             </theme:SettingRow>
                                             <theme:SettingRow x:Name="ClipSyncStatusRow" Title="实时连接状态" Keywords="连接状态">

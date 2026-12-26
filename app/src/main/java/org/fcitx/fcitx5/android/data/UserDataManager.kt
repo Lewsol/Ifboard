@@ -189,6 +189,8 @@ object UserDataManager {
                 File(externalDir, "data/rime/build").deleteRecursively()
                 // 忘掉「上次同步到哪里」：下次同步时逐个文件比新旧，新的留下
                 SYNC_STATES.forEach { File(appContext.filesDir, it).delete() }
+                appContext.filesDir.listFiles { _, name -> name.startsWith("ifboard_settings_sync_self_") }
+                    ?.forEach { it.delete() }
                 // keep importing recently_used for backwords compatibility
                 copyDir(File(tempDir, "recently_used"), recentlyUsedDir)
                 // 设置最后才换：进程里还是旧设置，中间只要有谁保存一次，就会把刚恢复的整份盖掉
