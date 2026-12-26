@@ -19,6 +19,7 @@ public sealed partial class ClipboardSyncService
     private static readonly TimeSpan RelayDead = TimeSpan.FromSeconds(120);
 
     private ClientWebSocket? _relayWs;
+    private string? _relayBase;
     private readonly SemaphoreSlim _relaySendLock = new(1, 1);
     /// <summary>本机剪贴板上最新一条的时间：中转补发的旧内容不能盖掉它</summary>
     private long _lastClipTs = LoadLastClipTs();
@@ -57,6 +58,7 @@ public sealed partial class ClipboardSyncService
     /// </summary>
     private async Task PublishDeviceCardAsync(string baseUrl)
     {
+        var learned = false;
         try
         {
             using var store = CloudStore.TryCreate();
@@ -90,6 +92,7 @@ public sealed partial class ClipboardSyncService
                 if (plat == "windows") continue; // 电脑之间不互传
                 var devName = r.TryGetProperty("name", out var n) ? n.GetString() ?? "手机" : "手机";
                 DeviceRegistry.Upsert(id, devName, plat);
+                learned = true;
                 Log($"device card: learned {plat} device");
             }
         }
@@ -97,6 +100,19 @@ public sealed partial class ClipboardSyncService
         {
             Log("device card: " + e.Message);
         }
+        if (learned) OnDevicesChanged();
+    }
+
+    private static long _lastCardRefreshMs;
+
+    /// <summary>打开传输窗口时马上读一次名片：刚经中转加入的手机不用等到下次定时读取才选得到</summary>
+    public static void RefreshDeviceCards()
+    {
+        if (Current is not { _relayBase: { } baseUrl, _relayWs.State: WebSocketState.Open } svc) return;
+        var now = NowMs();
+        if (now - Interlocked.Exchange(ref _lastCardRefreshMs, now) < 5_000) return;
+        Interlocked.Exchange(ref _lastCardReadMs, 0);
+        _ = Task.Run(() => svc.PublishDeviceCardAsync(baseUrl));
     }
 
     private void MarkRelayDevice(string? dev)
@@ -176,6 +192,7 @@ public sealed partial class ClipboardSyncService
                     await ws.ConnectAsync(uri, connectCts.Token);
                 }
                 _relayWs = ws;
+                _relayBase = baseUrl;
                 backoff = TimeSpan.FromSeconds(2);
                 Log("relay connected");
                 KickCf(force: true);

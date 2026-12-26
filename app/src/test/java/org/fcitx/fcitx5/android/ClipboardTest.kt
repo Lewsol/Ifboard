@@ -3,6 +3,7 @@ package org.fcitx.fcitx5.android
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardSearchQuery
 import org.fcitx.fcitx5.android.data.clipboard.ManualCopyTracker
 import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
+import org.fcitx.fcitx5.android.ifboard.clipsync.JustSent
 import org.fcitx.fcitx5.android.ifboard.clipsync.shouldSuppressClipPublish
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardAdapter
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardImages
@@ -202,6 +203,23 @@ class ClipboardTest {
         tracker.record("failed-write", elapsedMs = 20_000L)
         tracker.clear()
         assertFalse(tracker.consumeIfMatches("failed-write", clipTimestamp = null, nowElapsedMs = 20_100L))
+    }
+
+    @Test
+    fun justSentStopsRewritesOfTheSameClip() {
+        val j = JustSent(10_000L)
+        assertTrue(j.take("x", 1_000L))
+        assertFalse(j.take("x", 1_200L)) // 别的同步软件又写了一遍
+        assertFalse(j.take("x", 11_000L))
+        assertTrue(j.take("x", 11_001L)) // 隔久了算重新复制
+        assertTrue(j.take("y", 11_100L))
+        assertTrue(j.take("x", 11_200L)) // 中间复制过别的
+        j.forget("y")
+        assertFalse(j.take("x", 11_300L))
+        j.forget("x") // 没发出去
+        assertTrue(j.take("x", 11_400L))
+        j.forget() // 收到了别处的内容
+        assertTrue(j.take("x", 11_500L))
     }
 
     @Test

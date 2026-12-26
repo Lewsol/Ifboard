@@ -533,6 +533,7 @@ public sealed class SyncWizardWindow : Window
         urlRow.Children.Add(useUrlBtn);
         var urlStatus = MakeHint("");
         urlStatus.Visibility = Visibility.Collapsed;
+        urlStatus.Margin = new Thickness(0, 8, 0, 0);
         mCol.Children.Add(urlRow);
         mCol.Children.Add(urlStatus);
         manualCard.Child = mCol;
@@ -544,7 +545,7 @@ public sealed class SyncWizardWindow : Window
             var url = selfHosted ? SyncInvite.ServerOrigin(raw) : ClipboardSyncService.NormalizeRelayUrl(raw);
             if (url == null || SyncInvite.IsSelfHosted(url))
             {
-                urlStatus.Text = selfHosted ? "请只填写服务器域名，可带端口，不要附加路径或密钥。" : "请检查中继地址和所选同步方式。";
+                urlStatus.Text = selfHosted ? "请只填写服务器域名，可带端口，不要附加路径或密钥。公网服务器必须用 HTTPS。" : "请检查中继地址和所选同步方式。";
                 urlStatus.Foreground = (Brush)FindResource("WpErrorBrush");
                 urlStatus.Visibility = Visibility.Visible;
                 return;

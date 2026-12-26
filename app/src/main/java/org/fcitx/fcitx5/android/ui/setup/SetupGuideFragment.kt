@@ -105,6 +105,9 @@ class SetupGuideFragment : Fragment() {
     // ---------------------------------------------------------------- 打字方式
 
     private var typingFcitx: FcitxConnection? = null
+
+    /** 每个页面各用各的连接名：引导开着时再点一次图标，旧页面比新页面晚销毁，同名会把新页面的连接也断掉 */
+    private val connectionName = "SetupGuide#${System.identityHashCode(this)}"
     private var typingRefreshImes: (() -> Unit)? = null
     private var typingRefreshSchemas: (() -> Unit)? = null
     private var typingLeft = false
@@ -271,7 +274,7 @@ class SetupGuideFragment : Fragment() {
     /** 英文布局选择与「更多语言和键盘」入口 */
     private fun buildLanguages(column: LinearLayout) {
         val ctx = requireContext()
-        val fcitx = FcitxDaemon.connect(CONNECTION).also { typingFcitx = it }
+        val fcitx = FcitxDaemon.connect(connectionName).also { typingFcitx = it }
 
         ui.label(column, "英文键盘")
         var enabledImeNames: List<String> = listOf("rime", "keyboard-us")
@@ -372,7 +375,7 @@ class SetupGuideFragment : Fragment() {
         habitRefresh.clear()
         if (page == SetupPage.Typing) {
             typingFcitx = null
-            FcitxDaemon.disconnect(CONNECTION)
+            FcitxDaemon.disconnect(connectionName)
         }
         super.onDestroyView()
     }
@@ -705,7 +708,6 @@ class SetupGuideFragment : Fragment() {
     }
 
     companion object {
-        private const val CONNECTION = "SetupGuide"
         private const val GRAMMAR_SIZE = 400L * 1024 * 1024
         /** 剩余空间低于这个数就不推荐装语法模型 */
         private const val MODEL_MIN_FREE = 1024L * 1024 * 1024

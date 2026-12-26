@@ -98,6 +98,7 @@ public partial class TransferWindow : Window
         Drop += OnDrop;
         Rows.CollectionChanged += OnRowsChanged;
         RefreshDevices();
+        ClipboardSyncService.RefreshDeviceCards();
         UpdateStaged();
         UpdateEmptyHint();
         OnStatusChanged(ClipboardSyncService.Status);

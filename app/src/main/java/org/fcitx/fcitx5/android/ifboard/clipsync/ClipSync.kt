@@ -249,6 +249,9 @@ object ClipSync {
         return at in (wroteAt - 1_000L)..(wroteAt + 1_000L)
     }
 
+    /** 刚发出去的那条。手机上别的剪贴板同步软件会把同样的内容再写一遍，不拦住就会来回发个没完 */
+    private val justSent = JustSent()
+
     private fun isSuppressed(hash: String): Boolean {
         val now = android.os.SystemClock.elapsedRealtime()
         suppressed.entries.removeIf { it.value < now }
@@ -526,8 +529,9 @@ object ClipSync {
             val appliedHash = sp.getString(PREF_APPLIED, null)?.substringBefore('|')
             if (appliedHash == hash) sp.edit().remove(PREF_APPLIED).apply()
         }
+        if (!justSent.take(hash, android.os.SystemClock.elapsedRealtime()) && !force) return
         val item = newItem(mime, data, file)
-        scope.launch { deliver(item) }
+        scope.launch { if (deliver(item) == null) justSent.forget(hash) } // 没发出去的，再复制一次要能重发
     }
 
     private fun contentHash(mime: String, data: ByteArray, file: String?) =
@@ -924,6 +928,7 @@ object ClipSync {
         main.post {
             runCatching {
                 suppressed[hash] = android.os.SystemClock.elapsedRealtime() + 10_000L
+                justSent.forget() // 剪贴板已经换成别处来的内容，再复制原来那条要照常发
                 val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.setPrimaryClip(clip)
                 wroteAt = System.currentTimeMillis()
@@ -3057,3 +3062,24 @@ object ClipSync {
  */
 internal fun shouldSuppressClipPublish(force: Boolean, suppressed: Boolean, ownWrite: Boolean): Boolean =
     !force && (suppressed || ownWrite)
+
+/** 记住最近发出去的一条：[windowMs] 内同样的内容再次出现，算是别的软件重写剪贴板，不是新复制 */
+internal class JustSent(private val windowMs: Long = 10_000L) {
+    private var hash: String? = null
+    private var at = 0L
+
+    /** 可以发时记下并返回 true；和刚发过的一样就返回 false */
+    @Synchronized
+    fun take(hash: String, now: Long): Boolean {
+        if (hash == this.hash && now - at in 0..windowMs) return false
+        this.hash = hash
+        at = now
+        return true
+    }
+
+    /** 不传参数时全忘掉；传了就只在记着的是它时忘掉 */
+    @Synchronized
+    fun forget(hash: String? = null) {
+        if (hash == null || hash == this.hash) this.hash = null
+    }
+}

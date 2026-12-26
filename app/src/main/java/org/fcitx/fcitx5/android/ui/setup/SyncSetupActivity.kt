@@ -361,7 +361,7 @@ class SyncSetupActivity : AppCompatActivity() {
             val raw = edit.text.toString().trim().trimEnd('/')
             val url = if (selfHosted) SyncInvite.serverOrigin(raw) else ClipRelay.normalize(raw)?.let { ClipRelay.web(it) }
             if (url == null || SyncInvite.isSelfHosted(url)) {
-                ui.show(status, if (selfHosted) "请只填写服务器域名，可带端口，不要附加路径或密钥" else "请检查中继地址和所选同步方式", error = true)
+                ui.show(status, if (selfHosted) "请只填写服务器域名，可带端口，不要附加路径或密钥。公网服务器必须用 HTTPS" else "请检查中继地址和所选同步方式", error = true)
             } else run(status) {
                 ui.show(status, "正在检查…")
                 val up = withContext(Dispatchers.IO) { RelayDeployer("", ByteArray(0), http).isUp(url, serverOnly = selfHosted) }
