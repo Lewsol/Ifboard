@@ -27,9 +27,12 @@ object SyncPlan {
 
     enum class Method(val key: String, val label: String) {
         Cloudflare("cloudflare", "Cloudflare"),
+        SelfHosted("selfhosted", "自建中继服务器"),
         WebDav("webdav", "WebDAV"),
         OneDrive("onedrive", "OneDrive"),
         Lan("lan", "同一个 Wi-Fi");
+
+        val isRelay get() = this == Cloudflare || this == SelfHosted
 
         companion object {
             fun of(key: String?): Method? = entries.firstOrNull { it.key == key }

@@ -1,3 +1,5 @@
+using System.IO;
+using System.Runtime.CompilerServices;
 using IfboardWin.Models;
 using IfboardWin.Services;
 using Xunit;
@@ -43,16 +45,52 @@ public class SyncPolicyTests
 
         // 切到 WebDAV 后，RelayUrl 仍在设置里保留，但不再作为 Cloudflare 生效
         Assert.Equal(SyncPolicy.MethodWebDav, SyncPolicy.ResolvePrimaryMethod(s, dav, isPaired: true, oneDriveLoggedIn: true));
-        Assert.False(SyncPolicy.IsCloudflareRelayActive(s, dav, isPaired: true, oneDriveLoggedIn: true));
+        Assert.False(SyncPolicy.IsRelayActive(s, dav, isPaired: true, oneDriveLoggedIn: true));
         Assert.Equal("https://relay.example.workers.dev", s.RelayUrl);
 
         // 切回 Cloudflare 后立即恢复生效
         s.SyncMethod = SyncPolicy.MethodCloudflare;
-        Assert.True(SyncPolicy.IsCloudflareRelayActive(s, dav, isPaired: true, oneDriveLoggedIn: true));
+        Assert.True(SyncPolicy.IsRelayActive(s, dav, isPaired: true, oneDriveLoggedIn: true));
 
         // 关掉同步总开关后中转立即失效
         s.SyncFeatureEnabled = false;
-        Assert.False(SyncPolicy.IsCloudflareRelayActive(s, dav, isPaired: true, oneDriveLoggedIn: true));
+        Assert.False(SyncPolicy.IsRelayActive(s, dav, isPaired: true, oneDriveLoggedIn: true));
+    }
+
+    [Fact]
+    public void SelfHostedRelayKeepsCloudflareAddressAndStaysOutOfBackups()
+    {
+        var s = new AppSettings { SyncFeatureEnabled = true, RelayUrl = "https://old.workers.dev" };
+        var url = "https://relay.example.org:8443/ifboard/" + new string('a', 64);
+        var code = PairingCode.Format(PairingCode.Generate());
+        var invite = SyncInvite.Parse(SyncInvite.Format(code, url));
+        Assert.Equal(url, invite!.Relay);
+        Assert.Null(SyncInvite.Parse($"{code}@{url[..^1]}"));
+        Assert.Equal(url, SyncInvite.Parse($"{code}@{url}/health")!.Relay);
+        SyncPolicy.SelectRelay(s, invite.Relay!);
+        Assert.Equal(SyncPolicy.MethodSelfHosted, SyncPolicy.ResolvePrimaryMethod(s, null, true, false));
+        Assert.True(SyncPolicy.IsRelayActive(s, null, true, false));
+        Assert.False(SyncPolicy.IsRelayActive(s, null, false, false));
+        Assert.Equal(url, SyncPolicy.RelayAddress(s));
+        Assert.Null(BackupService.SanitizeSettingsForBackup(s).SelfHostedRelayUrl);
+
+        s.SyncMethod = SyncPolicy.MethodCloudflare;
+        Assert.Equal("https://old.workers.dev", SyncPolicy.RelayAddress(s));
+        Assert.Equal(url, s.SelfHostedRelayUrl);
+    }
+
+    [Fact]
+    public void SavingPrimaryMethodStopsOldConnectionBeforeWizardFinishes()
+    {
+        static string Source(string name, [CallerFilePath] string here = "") =>
+            File.ReadAllText(Path.Combine(Path.GetDirectoryName(here)!, "..", "IfboardWin", name));
+
+        // 备用页直接关窗不会触发「完成」，主窗口刷新时只会启动尚未运行的服务。
+        var wizard = Source("SyncWizardWindow.cs");
+        var commit = wizard[wizard.IndexOf("private void CommitPrimaryMethod(", StringComparison.Ordinal)..
+            wizard.IndexOf("private void ShowStep(", StringComparison.Ordinal)];
+        Assert.Matches(@"AppSettingsService\.Save\(s\);[\s\S]*ClipboardSyncService\.Stop\(\);", commit);
+        Assert.Matches(@"if \(!SyncWizardWindow\.Run\([^;]+return;[^}]*RefreshFeatureEntries\(\);", Source("MainWindow.xaml.cs"));
     }
 
     [Fact]

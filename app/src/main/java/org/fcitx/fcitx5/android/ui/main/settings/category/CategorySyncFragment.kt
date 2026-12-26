@@ -279,7 +279,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
         primarySection?.isVisible = show
         primarySection?.title = "主同步（${main.label}）"
         pairingPref?.summary = pairingSummary()
-        relayPref?.isVisible = main == SyncPlan.Method.Cloudflare
+        relayPref?.isVisible = main.isRelay
         relayPref?.summary = when {
             ClipSync.relayUrl() == null -> "地址格式不对，点这里重新填"
             ClipSync.isRelayConnected() -> "已连接"

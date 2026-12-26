@@ -74,6 +74,7 @@ internal class ClipRelay(
             if (!url.isHttps && !org.fcitx.fcitx5.android.ifboard.IfboardHttp.isLanHost(url.host)) return null
             // 从浏览器复制时常带着 /health：检查页不是地址的一部分
             val path = url.encodedPath.trimEnd('/').removeSuffix("/health").trimEnd('/')
+            if ("/ifboard/" in path && !SyncInvite.isSelfHosted(path)) return null
             val host = if (':' in url.host) "[${url.host}]" else url.host
             val port = if (url.port == okhttp3.HttpUrl.defaultPort(url.scheme)) "" else ":${url.port}"
             return (if (url.isHttps) "wss://" else "ws://") + host + port + path

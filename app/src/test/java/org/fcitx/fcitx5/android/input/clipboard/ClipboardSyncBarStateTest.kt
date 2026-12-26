@@ -30,7 +30,7 @@ class ClipboardSyncBarStateTest {
     }
 
     @Test
-    fun rendersLanPeersAndAllFourChannels() {
+    fun rendersLanPeersAndSyncChannels() {
         val lanOne = ClipboardSyncBarState.render(
             base().copy(connectedHubName = "我的电脑", onlinePeerNames = listOf("我的电脑"))
         )
@@ -46,6 +46,10 @@ class ClipboardSyncBarStateTest {
         val cf = ClipboardSyncBarState.render(base().copy(relayConnected = true))
         assertTrue(cf.active)
         assertEquals("已连接 · Cloudflare", cf.statusText)
+
+        val self = base().copy(configuredMethod = SyncPlan.Method.SelfHosted)
+        assertEquals("自建中继服务器 待机", ClipboardSyncBarState.render(self).statusText)
+        assertEquals("已连接 · 自建中继服务器", ClipboardSyncBarState.render(self.copy(relayConnected = true)).statusText)
 
         val dav = ClipboardSyncBarState.render(base().copy(configuredMethod = SyncPlan.Method.WebDav))
         assertTrue(dav.active)

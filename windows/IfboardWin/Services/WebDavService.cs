@@ -225,7 +225,7 @@ public static class WebDavService
     }
 
     private static string CloudMigratedFlag => Path.Combine(Paths.IfboardDataDir, "cf-store-migrated");
-    internal static string CloudSettingsStateFile => Path.Combine(Paths.IfboardDataDir, "settings_sync_state_cf.json");
+    private static string CloudSettingsStateFile(CloudStore cloud) => Path.Combine(Paths.IfboardDataDir, cloud.SettingsStateName);
     internal static string OneDriveSettingsStateFile => Path.Combine(Paths.IfboardDataDir, "settings_sync_state_od.json");
     internal const long BackupIntervalMs = 7L * 24 * 60 * 60 * 1000;
 
@@ -270,9 +270,10 @@ public static class WebDavService
     public static void ClearSyncProgress(string? dataDir = null)
     {
         var dir = dataDir ?? Paths.IfboardDataDir;
-        foreach (var name in new[] { "settings_sync_state.json", "settings_sync_state_cf.json", "settings_sync_state_od.json" })
+        var names = new[] { "settings_sync_state.json", "settings_sync_state_cf.json", "settings_sync_state_od.json" };
+        foreach (var p in names.Select(name => Path.Combine(dir, name))
+                     .Concat(Directory.EnumerateFiles(dir, "settings_sync_state_self_*")))
         {
-            var p = Path.Combine(dir, name);
             try { if (File.Exists(p)) File.Delete(p); } catch { }
         }
     }
@@ -287,10 +288,11 @@ public static class WebDavService
         switch (method)
         {
             case SyncPolicy.MethodCloudflare:
+            case SyncPolicy.MethodSelfHosted:
             {
                 var cloud = CloudStore.TryCreate();
                 if (cloud == null) return null;
-                return (cloud, cloud, "Cloudflare");
+                return (cloud, cloud, method == SyncPolicy.MethodSelfHosted ? "自建中继服务器" : "Cloudflare");
             }
             case SyncPolicy.MethodWebDav:
             {
@@ -423,6 +425,7 @@ public static class WebDavService
         var primaryLabel = primaryMethod switch
         {
             SyncPolicy.MethodCloudflare => "Cloudflare",
+            SyncPolicy.MethodSelfHosted => "自建中继服务器",
             SyncPolicy.MethodWebDav => "WebDAV",
             SyncPolicy.MethodOneDrive => "OneDrive",
             _ => "WebDAV"
@@ -432,7 +435,7 @@ public static class WebDavService
 
         Task<SyncResult> RunMethod(string method, CancellationToken token, SettingsSyncEngine.ConflictStrategy how) => method switch
         {
-            SyncPolicy.MethodCloudflare => SyncUserDbCloudAsync(cfg, IsBackupConfigured(cfg) && SyncPolicy.ValidateWebDavUrl(cfg.Url).IsValid, progress, token, how),
+            SyncPolicy.MethodCloudflare or SyncPolicy.MethodSelfHosted => SyncUserDbCloudAsync(method, cfg, IsBackupConfigured(cfg) && SyncPolicy.ValidateWebDavUrl(cfg.Url).IsValid, progress, token, how),
             SyncPolicy.MethodWebDav => SyncUserDbWebDavAsync(cfg, progress, token, how),
             SyncPolicy.MethodOneDrive => SyncUserDbOneDriveAsync(progress, token, how),
             _ => throw new InvalidOperationException("当前同步方式不支持云端词库同步。")
@@ -477,6 +480,7 @@ public static class WebDavService
     }
 
     private static async Task<SyncResult> SyncUserDbCloudAsync(
+        string method,
         WebDavConfig cfg,
         bool webDavReady,
         IProgress<string>? progress,
@@ -484,9 +488,10 @@ public static class WebDavService
         SettingsSyncEngine.ConflictStrategy strategy = SettingsSyncEngine.ConflictStrategy.Default)
     {
         using var cloud = CloudStore.TryCreate()
-            ?? throw new InvalidOperationException("请先配置 Cloudflare 中转地址并完成配对。");
+            ?? throw new InvalidOperationException("请先配置中继地址并完成配对。");
 
-        var migrated = File.Exists(CloudMigratedFlag);
+        var selfHosted = method == SyncPolicy.MethodSelfHosted;
+        var migrated = selfHosted || File.Exists(CloudMigratedFlag);
         // 别的设备已经把设置搬到 Cloudflare 了：不要再让 WebDAV 上的旧内容经本机盖过去
         if (!migrated && webDavReady && await SettingsSyncEngine.CountCloudSettingsAsync(cloud, ct) > 0)
             migrated = true;
@@ -512,15 +517,16 @@ public static class WebDavService
             migrated = true;
         }
 
-        var res = await SyncWithStoreAsync(cloud, CloudSettingsStateFile, "Cloudflare", progress, ct, strategy);
-        if (migrated)
+        var label = selfHosted ? "自建中继服务器" : "Cloudflare";
+        var res = await SyncWithStoreAsync(cloud, CloudSettingsStateFile(cloud), label, progress, ct, strategy);
+        if (!selfHosted && migrated)
         {
             Directory.CreateDirectory(Paths.IfboardDataDir);
             File.WriteAllText(CloudMigratedFlag, DateTimeOffset.UtcNow.ToString("O"));
         }
         cfg.LastSyncUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         SaveConfig(cfg);
-        return res with { Via = "Cloudflare" };
+        return res with { Via = label };
     }
 
     public static async Task<SyncResult> SyncUserDbWebDavAsync(
@@ -741,10 +747,11 @@ public static class WebDavService
             switch (method)
             {
                 case SyncPolicy.MethodCloudflare:
+                case SyncPolicy.MethodSelfHosted:
                 {
                     using var cloud = CloudStore.TryCreate()
                         ?? throw new InvalidOperationException("云中转尚未配置");
-                    return await SettingsSyncEngine.SyncAllAsync(Paths.RimeUserDir, CloudSettingsStateFile, cloud, deviceId, token, LightFiles);
+                    return await SettingsSyncEngine.SyncAllAsync(Paths.RimeUserDir, CloudSettingsStateFile(cloud), cloud, deviceId, token, LightFiles);
                 }
                 case SyncPolicy.MethodWebDav:
                 {

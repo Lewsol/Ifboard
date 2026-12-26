@@ -1,0 +1,15 @@
+name: ifboard-relay
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    environment:
+      IFBOARD_KEY: ${IFBOARD_KEY:?请在 .env 中设置 IFBOARD_KEY}
+    ports:
+      - "127.0.0.1:9854:8080"
+    volumes:
+      - type: bind
+        source: ./data
+        target: /data
+        bind:
+          create_host_path: false

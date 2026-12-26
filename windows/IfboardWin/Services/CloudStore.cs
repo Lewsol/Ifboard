@@ -37,9 +37,16 @@ public sealed class CloudStore : SettingsSyncEngine.IRemoteStore, IDisposable
     public long Used { get; private set; }
     public long Quota { get; private set; }
 
-    private CloudStore(string httpsBase, string room, byte[] store, string token, string dev)
+    internal string SettingsStateName { get; }
+
+    internal CloudStore(string httpsBase, string room, byte[] store, string token, string dev)
     {
         _root = $"{httpsBase.TrimEnd('/')}/v1/{room}/f";
+        // 进度和合并用的词表快照按中继、房间隔离，文件名不含访问密钥。
+        SettingsStateName = SyncInvite.IsSelfHosted(httpsBase)
+            ? $"settings_sync_state_self_{Sha256Hex(Encoding.UTF8.GetBytes(_root))}.json"
+            : "settings_sync_state_cf.json";
+
         _store = store;
         _dev = dev;
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
@@ -77,20 +84,20 @@ public sealed class CloudStore : SettingsSyncEngine.IRemoteStore, IDisposable
         if (QuietWrites.Value) req.Headers.Add("X-Ifb-Quiet", "1");
     }
 
-    /// <summary>同步总开关开启、主同步方式为 Cloudflare、填了中转地址并且已配对时返回可用的存储；否则 null</summary>
+    /// <summary>同步总开关开启、主同步方式为云中继、填了中转地址并且已配对时返回可用的存储；否则 null</summary>
     public static CloudStore? TryCreate()
     {
         var settings = AppSettingsService.Load();
-        if (!SyncPolicy.IsCloudflareRelayActive(settings)) return null;
+        if (!SyncPolicy.IsRelayActive(settings)) return null;
         var keys = ClipboardSyncService.LoadKeys();
         if (keys == null) return null;
-        var wss = ClipboardSyncService.NormalizeRelayUrl(settings.RelayUrl);
+        var wss = ClipboardSyncService.NormalizeRelayUrl(SyncPolicy.RelayAddress(settings));
         if (wss == null) return null;
         var https = wss.StartsWith("wss://", StringComparison.OrdinalIgnoreCase) ? "https://" + wss[6..] : "http://" + wss[5..];
         return new CloudStore(https, keys.Room, keys.Store, keys.Token, ClipboardSyncService.EnsureDeviceId());
     }
 
-    public static bool Available => SyncPolicy.IsCloudflareRelayActive();
+    public static bool Available => SyncPolicy.IsRelayActive();
 
     // ---------------------------------------------------------------- 格式
 

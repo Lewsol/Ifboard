@@ -229,15 +229,25 @@ public sealed class RelayDeployer
         return form;
     }
 
-    /// <summary>新地址要过一会儿才在全球生效</summary>
-    public async Task<bool> IsUpAsync(string url, CancellationToken ct = default)
+    public static async Task<bool> CheckAddressAsync(string url, CancellationToken ct = default, bool serverOnly = false)
+    {
+        var handler = new HttpClientHandler { AllowAutoRedirect = !serverOnly && !SyncInvite.IsSelfHosted(url) };
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+        if (url.StartsWith("ws://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("wss://", StringComparison.OrdinalIgnoreCase))
+            url = "http" + url[2..];
+        return await new RelayDeployer("", [], http).IsUpAsync(url, ct, serverOnly);
+    }
+
+    /// <summary>自建中继的公开标识和通过密钥验证后的响应不同。</summary>
+    public async Task<bool> IsUpAsync(string url, CancellationToken ct = default, bool serverOnly = false)
     {
         try
         {
-            using var resp = await _http.GetAsync($"{url.TrimEnd('/')}/health", ct);
+            var path = serverOnly ? "/ifboard/health" : "/health";
+            using var resp = await _http.GetAsync(url.TrimEnd('/') + path, ct);
             if (!resp.IsSuccessStatusCode) return false;
             var body = await resp.Content.ReadAsStringAsync(ct);
-            return body.StartsWith("ifboard relay ok", StringComparison.Ordinal);
+            return serverOnly ? body.Trim() == "ifboard relay ready" : body.StartsWith("ifboard relay ok", StringComparison.Ordinal);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

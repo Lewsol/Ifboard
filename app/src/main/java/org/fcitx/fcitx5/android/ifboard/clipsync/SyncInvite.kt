@@ -8,6 +8,24 @@ package org.fcitx.fcitx5.android.ifboard.clipsync
 object SyncInvite {
     data class Parsed(val code: String, val relay: String?)
 
+    // 自建服务的固定路径随配对信息一起传递，原有 Cloudflare 地址保持原样。
+    private val selfHosted = Regex("/ifboard/[0-9a-f]{64}/?$")
+
+    fun isSelfHosted(url: String) = selfHosted.containsMatchIn(url)
+
+    fun serverOrigin(input: String): String? {
+        val raw = input.trim().trimEnd('/')
+        val host = raw.substringAfter("://")
+        if (host.isEmpty() || host.any { it.isWhitespace() || it in "/\\@?#" }) return null
+
+        return ClipRelay.normalize(raw)?.let { ClipRelay.web(it) }
+    }
+
+    fun selfHostedUrl(origin: String, key: String): String? {
+        val url = "$origin/ifboard/$key"
+        return url.takeIf { key.length == 64 && isSelfHosted(it) }
+    }
+
     fun format(code: String, relay: String?): String {
         val host = relay?.trim()?.trimEnd('/')?.removePrefix("wss://")?.removePrefix("https://").orEmpty()
         return if (host.isEmpty()) code else "$code@$host"

@@ -24,6 +24,9 @@ class RelayDeployerTest {
             val what = ex.requestMethod + " " + ex.requestURI.path
             calls += what to body
             val (code, out) = when {
+                what == "GET /ifboard/health" -> 200 to "ifboard relay ready\n"
+                what == "GET /ifboard/${"a".repeat(64)}/health" -> 200 to "ifboard relay ok\n"
+                what == "GET /health" -> 200 to "ifboard relay ok\n"
                 !tokenOk || ex.requestHeaders.getFirst("Authorization") != "Bearer tok" ->
                     403 to """{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}"""
                 what == "GET /accounts" -> 200 to """{"success":true,"result":[{"id":"acc","name":"Me"}]}"""
@@ -77,6 +80,30 @@ class RelayDeployerTest {
     }
 
     @Test
+    fun self_hosted_verifies_domain_before_access_key() {
+        val origin = "https://relay.example.org"
+        val key = "a".repeat(64)
+        assertEquals(origin, SyncInvite.serverOrigin(" relay.example.org "))
+        assertEquals(origin, SyncInvite.serverOrigin("$origin/"))
+        assertEquals("$origin:8443", SyncInvite.serverOrigin("relay.example.org:8443"))
+        for (value in listOf("", "$origin/ifboard/$key", "$origin?x=1", "https://name@relay.example.org", "$origin/path")) {
+            assertNull(SyncInvite.serverOrigin(value))
+        }
+        assertNull(SyncInvite.selfHostedUrl(origin, ""))
+        assertNull(SyncInvite.selfHostedUrl(origin, key.dropLast(1)))
+        assertNull(SyncInvite.selfHostedUrl(origin, "z".repeat(64)))
+
+        val local = "http://127.0.0.1:${server.address.port}"
+        val d = deployer()
+        assertTrue(d.isUp(local, serverOnly = true))
+        assertEquals("GET /ifboard/health", calls.single().first)
+        assertFalse(d.isUp("$local/ifboard"))
+        assertFalse(d.isUp("$local/ifboard/${"b".repeat(64)}"))
+        assertTrue(d.isUp(SyncInvite.selfHostedUrl(local, key)!!))
+        assertEquals("GET /ifboard/$key/health", calls.last().first)
+    }
+
+    @Test
     fun invite_round_trip() {
         val code = PairingCode.format(PairingCode.generate())
         val s = SyncInvite.format(code, "wss://ifboard-relay.someone.workers.dev/")
@@ -84,5 +111,12 @@ class RelayDeployerTest {
         assertEquals(SyncInvite.Parsed(code, "https://ifboard-relay.someone.workers.dev"), SyncInvite.parse(" $s\n"))
         assertEquals(SyncInvite.Parsed(code, null), SyncInvite.parse(code))
         assertNull(SyncInvite.parse("hello@example.com"))
+
+        val self = "https://relay.example.org:8443/ifboard/" + "ab".repeat(32)
+        assertEquals(SyncInvite.Parsed(code, self), SyncInvite.parse(SyncInvite.format(code, self)))
+        assertTrue(SyncInvite.isSelfHosted(self))
+        assertNull(SyncInvite.parse("$code@${self.dropLast(1)}"))
+        assertEquals(self, SyncInvite.parse("$code@$self/health")?.relay)
+        assertFalse(SyncInvite.isSelfHosted("https://ifboard-relay.someone.workers.dev"))
     }
 }

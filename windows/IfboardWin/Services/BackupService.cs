@@ -75,6 +75,7 @@ public static class BackupService
         var copy = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
         copy.ClipSyncDeviceId = null;
         copy.ClipPairProtected = null;
+        copy.SelfHostedRelayUrl = null;
         copy.LastSyncVia = null;
         copy.LastBackupUnixMs = 0;
         copy.LastSyncUnixMs = 0;
@@ -95,6 +96,7 @@ public static class BackupService
         merged.SyncMethod = localCurrent.SyncMethod;
         merged.SyncBackup = localCurrent.SyncBackup;
         merged.RelayUrl = localCurrent.RelayUrl;
+        merged.SelfHostedRelayUrl = localCurrent.SelfHostedRelayUrl;
         merged.OneDriveClientId = localCurrent.OneDriveClientId;
         merged.SyncWizardPrompted = localCurrent.SyncWizardPrompted;
 
@@ -116,7 +118,8 @@ public static class BackupService
         var fileName = lower.Contains('/') ? lower[(lower.LastIndexOf('/') + 1)..] : lower;
         if (fileName is "installation.yaml" or "webdav.dat" or "onedrive.bin" or "cf-store-migrated"
             or "clip-last-ts.txt" or "relay-devices.txt" or "grammar_meta.json"
-            or "settings_sync_state.json" or "settings_sync_state_cf.json" or "settings_sync_state_od.json")
+            or "settings_sync_state.json" or "settings_sync_state_cf.json" or "settings_sync_state_od.json"
+            || fileName.StartsWith("settings_sync_state_self_", StringComparison.Ordinal))
             return true;
 
         if (fileName.EndsWith(".gram", StringComparison.Ordinal) ||
