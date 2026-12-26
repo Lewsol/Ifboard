@@ -325,7 +325,8 @@
     <string name="space_behavior_move_cursor">上下左右移動游標</string>
     <string name="ifb_remember_number_pad">記住上次用的數字鍵盤</string>
     <string name="ifb_letter_key_shape">字母鍵盤按鍵形狀</string>
-    <string name="ifb_grid_key_shape">九鍵和九宮格數字按鍵形狀</string>
+    <string name="ifb_grid_key_shape">九鍵按鍵形狀</string>
+    <string name="ifb_number_pad_wide_punct">逗號、句號和數字鍵一樣寬</string>
     <string name="ifb_key_shape_gboard">圓角（Gboard 樣式）</string>
     <string name="ifb_key_shape_square">方角</string>
     <string name="ifb_key_shape_round">大圓角</string>
@@ -384,6 +385,9 @@
     <string name="ifb_exact_color_service_desc">鍵盤彈出時截一張圖，只讀鍵盤上緣和螢幕底部那幾行像素的顏色，讓鍵盤和應用更協調。截圖讀完立刻丟掉，不儲存、不上傳。</string>
     <string name="ifb_glass_effect">液態玻璃效果</string>
     <string name="ifb_glass_effect_summary">僅在系統支援跨視窗模糊（Android 12+ 且 ROM 開啟該功能）時，鍵盤背景才會呈現半透明高斯模糊液態玻璃；不支援的系統保持不透明背景並保留彈出視窗毛玻璃。關閉後更省電</string>
+    <string name="ifb_glass_auto">自動調整透明度</string>
+    <string name="ifb_glass_auto_summary">後面是圖片時透一點，顏色合不來時濃一點。關閉就可以自己調</string>
+    <string name="ifb_glass_clear">玻璃透明度</string>
     <string name="clear_all_images">清除所有圖片</string>
     <string name="floating_keyboard">懸浮鍵盤</string>
     <string name="floating_keyboard_summary">切換為可自由拖曳的圓角懸浮視窗（僅系統支援跨視窗模糊時呈現高斯模糊液態玻璃效果）</string>

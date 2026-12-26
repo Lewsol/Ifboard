@@ -11,10 +11,8 @@ package org.fcitx.fcitx5.android.input.keyboard
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
@@ -313,8 +311,10 @@ class T9Keyboard(
             val ink = Rect().also { paint.getTextBounds(label, 0, label.length, it) }
             val shift = (paint.measureText(label) / 2f - ink.exactCenterX()).toInt()
             setPadding(maxOf(0, shift * 2), 0, maxOf(0, -shift * 2), 0)
-            background = RippleDrawable(
-                ColorStateList.valueOf(theme.keyPressHighlightColor), null, null
+            background = PressRipple(
+                theme.keyPressHighlightColor,
+                !AppPrefs.getInstance().advanced.disableAnimation.getValue(),
+                insetRoundShape(0, 0, 0f)
             )
             isClickable = true
             setOnClickListener { v ->

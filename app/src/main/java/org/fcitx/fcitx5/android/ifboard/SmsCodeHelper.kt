@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.ifboard
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -59,6 +60,21 @@ object SmsCodeHelper {
 
     fun hasReadSmsPermission(ctx: Context): Boolean =
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+
+    /** 小米「通知类短信」权限（OP_READ_NOTIFICATION_SMS） */
+    private const val MIUI_OP_NOTIFICATION_SMS = 10018
+
+    /**
+     * 小米把验证码短信另归「通知类短信」。没允许时，收短信的广播不会发给我们，查收件箱也会被滤掉，
+     * 而安卓的短信权限仍显示已允许，所以要单独查。
+     */
+    fun isNotificationSmsBlocked(ctx: Context): Boolean =
+        BackgroundStart.vendor == BackgroundStart.Vendor.Xiaomi &&
+            isBlockedMode(BackgroundStart.miuiOpMode(ctx, MIUI_OP_NOTIFICATION_SMS))
+
+    /** 只有系统明确说不允许才算；查不到（null）或系统没表态（MODE_DEFAULT）都不算，免得误报 */
+    internal fun isBlockedMode(mode: Int?): Boolean =
+        mode != null && mode != AppOpsManager.MODE_ALLOWED && mode != AppOpsManager.MODE_DEFAULT
 
     private val KEYWORD_REGEX = Regex(
         """(验证码|校验码|动态码|确认码|安全码|登录码|注册码|授权码|激活码|动态密码|一次性密码|一次性校验码|verification\s*code|security\s*code|passcode|login\s*code|pin\s*code|one[-\s]*time\s*(?:password|code)|\botp\b|\bcode\b)""",

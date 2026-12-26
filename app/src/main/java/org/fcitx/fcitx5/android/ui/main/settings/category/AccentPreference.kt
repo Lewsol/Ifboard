@@ -35,6 +35,7 @@ class AccentPreference(context: Context, private val onPicked: () -> Unit) : Pre
         isPersistent = false
         layoutResource = R.layout.ifb_pref_accent
         setTitle(R.string.ifb_accent_title)
+        setSummary(R.string.ifb_accent_scope)
         isSelectable = false
     }
 

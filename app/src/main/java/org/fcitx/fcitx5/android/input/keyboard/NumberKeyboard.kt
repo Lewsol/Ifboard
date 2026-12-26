@@ -8,6 +8,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.data.theme.ThemePrefs
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.popup.PopupAction
 import splitties.dimensions.dp
@@ -17,12 +19,16 @@ import splitties.views.imageResource
 class NumberKeyboard(
     context: Context,
     theme: Theme,
-) : BaseKeyboard(context, theme, Layout.also {
+    /** 从九键打开的：按键形状跟九键；否则跟字母键盘，两边放在一起才协调 */
+    private val besideT9: Boolean,
+) : BaseKeyboard(context, theme, layoutFor(ThemeManager.prefs.numberPadWidePunct.getValue()).also {
     KeyMarginOverride.dp = 2.4f
-    val grid = org.fcitx.fcitx5.android.data.theme.ThemeManager.prefs.gridKeyShape.getValue()
-    // 方角时返回、回车也是方的；圆角时保留胶囊
-    KeyMarginOverride.noPill = grid == org.fcitx.fcitx5.android.data.theme.ThemePrefs.GridKeyShape.Square
-    KeyMarginOverride.radiusDp = grid.radiusDp.toFloat()
+    if (besideT9) {
+        val grid = ThemeManager.prefs.gridKeyShape.getValue()
+        // 方角时返回、回车也是方的；圆角时保留胶囊
+        KeyMarginOverride.noPill = grid == ThemePrefs.GridKeyShape.Square
+        KeyMarginOverride.radiusDp = grid.radiusDp.toFloat()
+    }
 }) {
 
     init {
@@ -32,13 +38,51 @@ class NumberKeyboard(
     }
 
     override fun keyRadiusPrefDp(): Float =
-        org.fcitx.fcitx5.android.data.theme.ThemeManager.prefs.gridKeyRadiusDp().toFloat()
-
+        if (besideT9) ThemeManager.prefs.gridKeyRadiusDp().toFloat() else super.keyRadiusPrefDp()
 
     companion object {
         const val Name = "Number"
 
-        val Layout: List<List<KeyDef>> = listOf(
+        /** 左边符号条、右边一列的宽度；中间三列平分剩下的 */
+        private const val LEFT = 0.15f
+        private const val SIDE = 0.18f
+
+        fun layoutFor(widePunct: Boolean) = if (widePunct) WideLayout else ClassicLayout
+
+        /** 逗号、句号和数字键一样宽；退格在右上角，不挨着句号和回车 */
+        val WideLayout: List<List<KeyDef>> = listOf(
+            listOf(
+                SpacerKey(),
+                NumPadKey("1", 0xffb1, 30f, 0f),
+                NumPadKey("2", 0xffb2, 30f, 0f),
+                NumPadKey("3", 0xffb3, 30f, 0f),
+                BackspaceKey(SIDE),
+            ),
+            listOf(
+                SpacerKey(),
+                NumPadKey("4", 0xffb4, 30f, 0f),
+                NumPadKey("5", 0xffb5, 30f, 0f),
+                NumPadKey("6", 0xffb6, 30f, 0f),
+                MiniSpaceKey(SIDE)
+            ),
+            listOf(
+                SpacerKey(),
+                NumPadKey("7", 0xffb7, 30f, 0f),
+                NumPadKey("8", 0xffb8, 30f, 0f),
+                NumPadKey("9", 0xffb9, 30f, 0f),
+                LayoutSwitchKey("!?#", GboardSymbolKeyboard.Page1Name, SIDE, KeyDef.Appearance.Variant.Alternative)
+            ),
+            listOf(
+                LayoutSwitchKey("返回", TextKeyboard.Name, LEFT, KeyDef.Appearance.Variant.Alternative),
+                NumPadKey(",", 0xffac, 30f, 0f),
+                NumPadKey("0", 0xffb0, 30f, 0f),
+                NumPadKey(".", 0xffae, 30f, 0f),
+                ReturnKey(SIDE)
+            )
+        )
+
+        /** Gboard 的排法：底排多放「!?#」和「=」，逗号句号窄一些 */
+        val ClassicLayout: List<List<KeyDef>> = listOf(
             listOf(
                 SpacerKey(),
                 NumPadKey("1", 0xffb1, 30f, 0f),
@@ -61,7 +105,7 @@ class NumberKeyboard(
                 BackspaceKey()
             ),
             listOf(
-                LayoutSwitchKey("返回", TextKeyboard.Name, 0.15f, KeyDef.Appearance.Variant.Alternative),
+                LayoutSwitchKey("返回", TextKeyboard.Name, LEFT, KeyDef.Appearance.Variant.Alternative),
                 NumPadKey(",", 0xffac, 26f, 0.1f, KeyDef.Appearance.Variant.Alternative),
                 LayoutSwitchKey("!?#", GboardSymbolKeyboard.Page1Name, 0.13333f, KeyDef.Appearance.Variant.AltForeground),
                 NumPadKey("0", 0xffb0, 30f, 0.23334f),
@@ -85,7 +129,7 @@ class NumberKeyboard(
         Appearance.Text(
             displayText = "",
             textSize = 1f,
-            percentWidth = 0.15f,
+            percentWidth = LEFT,
             variant = Appearance.Variant.Alternative,
             border = Appearance.Border.Off
         ),
@@ -93,10 +137,10 @@ class NumberKeyboard(
     )
 
     // ---- Gboard style scrollable operator strip on the left (spans 3 rows) ----
-    private val stripSymbols = listOf("+", "−", "*", "/", "(", ")", ",", ":", "=", "#", "^", "~", "!", "×", "÷")
+    private val stripSymbols = listOf("+", "−", "*", "/", "%", "=", "(", ")", ",", ":", "#", "^", "~", "!", "×", "÷")
 
     private val strip by lazy {
-        val radius = dp(org.fcitx.fcitx5.android.data.theme.ThemeManager.prefs.gridKeyRadiusDp()).toFloat()
+        val radius = dp(keyRadiusPrefDp())
         val column = android.widget.LinearLayout(context).apply {
             orientation = android.widget.LinearLayout.VERTICAL
         }
@@ -132,8 +176,10 @@ class NumberKeyboard(
                 gravity = android.view.Gravity.CENTER
                 setTextColor(theme.altKeyTextColor)
                 GboardFont.get(context)?.let { typeface = it }
-                background = android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(theme.keyPressHighlightColor), null, null
+                background = PressRipple(
+                    theme.keyPressHighlightColor,
+                    !org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance().advanced.disableAnimation.getValue(),
+                    insetRoundShape(0, 0, 0f)
                 )
                 isClickable = true
                 setOnClickListener { v ->

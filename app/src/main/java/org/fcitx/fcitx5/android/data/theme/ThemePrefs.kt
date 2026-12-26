@@ -57,6 +57,19 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
         summary = R.string.ifb_glass_effect_summary
     )
 
+    // Ifboard: 玻璃多透。默认按后面的画面自动调（见 HostAppearance.glassAlpha），关掉才用下面的滑块
+    val glassAuto = switch(
+        R.string.ifb_glass_auto, "ifb_glass_auto", true,
+        summary = R.string.ifb_glass_auto_summary,
+        enableUiOn = { glassEffect.getValue() }
+    )
+
+    /** 越大越透。30 就是自动时最常见的样子 */
+    val glassClear = int(
+        R.string.ifb_glass_clear, "ifb_glass_clear", 30, 0, 50, "%", 5,
+        enableUiOn = { glassEffect.getValue() && !glassAuto.getValue() }
+    )
+
     // Ifboard: 键盘弹出时边缘走一圈光（见 BorderBeam）
     val borderBeam = switch(
         R.string.ifb_border_beam, "ifb_border_beam", false,
@@ -148,7 +161,7 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
         Custom(R.string.ifb_key_shape_custom, null, null);
     }
 
-    /** 九键、九宫格数字这类格子键盘的形状（默认方角） */
+    /** 九键的形状（默认方角）。九宫格数字键盘从九键打开时跟它，从字母键盘打开时跟字母键盘 */
     enum class GridKeyShape(override val stringRes: Int, val radiusDp: Int) : ManagedPreferenceEnum {
         Square(R.string.ifb_key_shape_square, 0),
         Rounded(R.string.ifb_key_shape_rounded, 7),
@@ -158,6 +171,9 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
     val letterKeyShape = enumList(R.string.ifb_letter_key_shape, "ifb_letter_key_shape", KeyShape.Gboard)
 
     val gridKeyShape = enumList(R.string.ifb_grid_key_shape, "ifb_grid_key_shape", GridKeyShape.Square)
+
+    /** 九宫格数字键盘：逗号、句号和数字键一样宽。关掉是 Gboard 的排法 */
+    val numberPadWidePunct = switch(R.string.ifb_number_pad_wide_punct, "ifb_number_pad_wide_punct", true)
 
     val keyRadius = int(
         R.string.key_radius, "key_radius", 7, 0, 48, "dp",
@@ -176,7 +192,7 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
     /** 回车、?123 是否画成胶囊 */
     fun letterKeyPill(): Boolean = letterKeyShape.getValue().pill ?: keyPillShape.getValue()
 
-    /** 九键、九宫格数字实际用的圆角 */
+    /** 九键实际用的圆角 */
     fun gridKeyRadiusDp(): Int = gridKeyShape.getValue().radiusDp
 
     val keyFont = enumList(R.string.ifb_key_font, "ifb_key_font", GboardFont.Choice.BuiltIn)

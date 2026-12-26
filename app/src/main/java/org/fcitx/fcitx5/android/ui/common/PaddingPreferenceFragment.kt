@@ -275,8 +275,10 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
         val ctx = view.context
         val p = WarmPaperUi.palette(ctx)
 
-        // 行会复用，先复原再决定要不要变灰。分组标题在系统里永远算「禁用」，不能跟着变灰
-        view.alpha = if (item == null || item is PreferenceCategory || item.isEnabled) 1f else 0.45f
+        // 行会复用，先复原再决定要不要变灰。分组标题在系统里永远算「禁用」，不能跟着变灰。
+        // 灰在里面的内容上：整行的透明度归列表动画管，收起再展开时动画会把它改回 1
+        val shade = if (item == null || item is PreferenceCategory || item.isEnabled) 1f else 0.45f
+        (view as? ViewGroup)?.let { row -> for (i in 0 until row.childCount) row.getChildAt(i).alpha = shade }
 
         if (item is PreferenceCategory) {
             view.background = null

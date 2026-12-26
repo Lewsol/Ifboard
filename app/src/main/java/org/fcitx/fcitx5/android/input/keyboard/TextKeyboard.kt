@@ -91,7 +91,7 @@ class TextKeyboard(
                 val latin = ime.subMode.name.let { isRimeStatusText(it) && it.isNotBlank() && it != "\u231B" }
                 return when {
                     shape != null -> if (latin && ShapeKeyboards.hidesLetters(shape)) "keyboard-us" else shape
-                    isT9Schema(mode) -> "rime:t9"
+                    isT9Schema(mode) -> T9_LAYOUT
                     is14KeySchema(mode) -> "rime:14"
                     is18KeySchema(mode) -> "rime:18"
                     else -> "keyboard-us"
@@ -100,6 +100,8 @@ class TextKeyboard(
             if (ime.uniqueName == ShapeKeyboards.HANGUL) return ShapeKeyboards.HANGUL
             return KeyboardCatalog.findLayout(ime.uniqueName)?.uniqueName ?: "keyboard-us"
         }
+
+        const val T9_LAYOUT = "rime:t9"
 
         internal fun isT9Schema(schema: String): Boolean =
             schema.contains("九键") || schema.contains("九鍵") || schema.contains("t9", ignoreCase = true)
@@ -200,7 +202,7 @@ class TextKeyboard(
         }
 
         fun createForLayoutKey(context: Context, theme: Theme, key: String): BaseKeyboard = when (key) {
-            "rime:t9" -> T9Keyboard(context, theme)
+            T9_LAYOUT -> T9Keyboard(context, theme)
             "rime:14" -> TextKeyboard(context, theme, customKeys = buildPinyin14Keys(), fixedLayoutId = key)
             "rime:18" -> TextKeyboard(context, theme, customKeys = buildPinyin18Keys(), fixedLayoutId = key)
             ShapeKeyboards.ZHUYIN, ShapeKeyboards.CANGJIE, ShapeKeyboards.WUBI, ShapeKeyboards.STROKE,

@@ -75,6 +75,7 @@
     <string name="ifb_accent_group_cool">冷色</string>
     <string name="ifb_accent_group_neutral">中性</string>
     <string name="ifb_accent_title">主色</string>
+    <string name="ifb_accent_scope">只管設定介面和鍵盤選單裡的開關，不改按鍵。想換按鍵顏色，用上面的「鍵盤皮膚」</string>
     <string name="ifb_accent_coral">珊瑚</string>
     <string name="ifb_accent_teal">青瓷</string>
     <string name="ifb_accent_green">松綠</string>

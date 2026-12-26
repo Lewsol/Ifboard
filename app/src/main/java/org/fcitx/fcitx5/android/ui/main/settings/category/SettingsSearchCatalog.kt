@@ -312,7 +312,7 @@ object SettingsSearchCatalog {
             title = "短信验证码自动复制",
             subtitle = "收到验证码短信后自动提取并在工具栏一键粘贴",
             targetKey = "ifb_sms_otp_ctrl",
-            keywords = "短信 验证码 自动复制 otp sms yzm dx"
+            keywords = "短信 验证码 自动复制 通知类短信 小米 otp sms yzm dx"
         ),
         SearchableSettingItem(
             id = "translate_source",
@@ -382,9 +382,9 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Voice,
             sectionTitle = "语音输入时",
             title = "首选语音输入法",
-            subtitle = "无系统语音识别服务时使用的备用语音输入法",
+            subtitle = "点麦克风时用自带的语音，或切到别的语音输入法",
             targetKey = "preferred_voice_input",
-            keywords = "语音输入法 首选语音 识别 voice recognizer yy"
+            keywords = "语音输入法 首选语音 识别 说点啥 第三方 voice recognizer yy"
         ),
         SearchableSettingItem(
             id = "handwriting_model",
@@ -1344,6 +1344,15 @@ object SettingsSearchCatalog {
             keywords = "液态玻璃 毛玻璃 模糊 透明 glass blur ytbl bl"
         ),
         SearchableSettingItem(
+            id = "look_glass_clear",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "面板质感",
+            title = "玻璃透明度",
+            subtitle = "默认自动，也可以自己调",
+            targetKey = "ifb_glass_auto",
+            keywords = "液态玻璃 透明度 通透 浓淡 半透明 glass opacity alpha tmd bl"
+        ),
+        SearchableSettingItem(
             id = "look_key_text_scale",
             category = SettingsCategory.KeyStyle,
             sectionTitle = "按键上的字",
@@ -1392,10 +1401,19 @@ object SettingsSearchCatalog {
             id = "look_grid_key_shape",
             category = SettingsCategory.KeyStyle,
             sectionTitle = "形状",
-            title = "九键和九宫格数字按键形状",
+            title = "九键按键形状",
             subtitle = "默认方角，可换成圆角或大圆角",
             targetKey = "ifb_grid_key_shape",
             keywords = "九键 九宫格 数字 形状 预设 方角 圆角 大圆角 t9 jj xz fj yj"
+        ),
+        SearchableSettingItem(
+            id = "look_number_pad_wide_punct",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "数字键盘",
+            title = "逗号、句号和数字键一样宽",
+            subtitle = "九宫格数字键盘的排法，关掉就窄一些",
+            targetKey = "ifb_number_pad_wide_punct",
+            keywords = "数字键盘 九宫格 小键盘 逗号 句号 小数点 宽 大 退格 布局 排列 sz szjp dh jh"
         ),
         SearchableSettingItem(
             id = "look_key_radius",

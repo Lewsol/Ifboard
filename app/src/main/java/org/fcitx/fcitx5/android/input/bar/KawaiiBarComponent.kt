@@ -403,9 +403,14 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     private var voiceInputSubtype: Pair<String, InputMethodSubtype>? = null
 
-    private val switchToVoiceInputCallback = View.OnClickListener {
-        val (id, subtype) = voiceInputSubtype ?: return@OnClickListener
-        InputMethodUtil.switchInputMethod(service, id, subtype)
+    /** 该切到别的语音输入法去；false 表示用键盘自带的语音 */
+    private fun voiceGoesOut() = VoiceRoute.goesOut(preferredVoiceInput, voiceInputSubtype?.first, builtinVoiceCached == true)
+
+    /** 切到别的语音输入法。那边刚被停用或卸载时切不过去，返回 false */
+    private fun switchToVoiceInput(): Boolean {
+        val (id, subtype) = voiceInputSubtype ?: return false
+        return runCatching { InputMethodUtil.switchInputMethod(service, id, subtype) }
+            .onFailure { timber.log.Timber.w(it, "cannot switch to $id") }.isSuccess
     }
 
     private fun launchTranslate() {
@@ -935,10 +940,8 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 val builtin = VoiceBar.isAvailable(service)
                 val subtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    val changed = builtin != builtinVoiceCached || (subtype == null) != (voiceInputSubtype == null)
                     builtinVoiceCached = builtin
                     voiceInputSubtype = subtype
-                    if (changed) lastCapFlags?.let { applyVoiceButton(it) }
                 }
             }
         }
@@ -965,34 +968,30 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     /** 不靠麦克风按钮，直接开始语音输入。密码框里不开，返回 false */
     fun startVoice(): Boolean {
         if (lastCapFlags?.has(CapabilityFlag.Password) == true) return false
-        if (builtinVoiceCached == null) refreshVoiceAvailabilityNow()
-        if (builtinVoiceCached == true || voiceInputSubtype == null) inputView.voiceBar.start()
-        else switchToVoiceInputCallback.onClick(view)
+        checkVoiceRoute()
+        if (!voiceGoesOut() || !switchToVoiceInput()) inputView.voiceBar.start()
         return true
     }
 
     /** 按住空格或麦克风说话。@return 真的开始听了；换成别的语音输入法时松手就管不着了 */
     fun startHeldVoice(): Boolean {
         if (lastCapFlags?.has(CapabilityFlag.Password) == true) return false
-        if (builtinVoiceCached == null) refreshVoiceAvailabilityNow()
-        if (builtinVoiceCached == true || voiceInputSubtype == null) return inputView.voiceBar.startHeld()
-        switchToVoiceInputCallback.onClick(view)
-        return false
+        checkVoiceRoute()
+        if (voiceGoesOut() && switchToVoiceInput()) return false
+        return inputView.voiceBar.startHeld()
+    }
+
+    /** 要切出去之前现查一遍：选的那个可能刚被卸载或停用 */
+    private fun checkVoiceRoute() {
+        if (builtinVoiceCached == null || voicePicked != preferredVoiceInput || voiceGoesOut()) refreshVoiceAvailabilityNow()
     }
 
     private fun applyVoiceButton(capFlags: CapabilityFlags) {
-        // Gboard style: voice typing inside the keyboard via system SpeechRecognizer;
-        // fall back to switching to a voice IME when no recognition service exists
         // Gboard always shows the mic; when this phone has no usable recognizer the voice bar says so
-        val builtinVoice = builtinVoiceCached == true
         val shouldShowVoiceInput = toolbarEndButton == ToolbarEndButton.Voice && !capFlags.has(CapabilityFlag.Password)
         idleUi.setHideKeyboardIsVoiceInput(
             shouldShowVoiceInput,
-            when {
-                !shouldShowVoiceInput -> hideKeyboardCallback
-                builtinVoice || voiceInputSubtype == null -> View.OnClickListener { inputView.voiceBar.start() }
-                else -> switchToVoiceInputCallback
-            }
+            if (shouldShowVoiceInput) View.OnClickListener { startVoice() } else hideKeyboardCallback
         )
         // 换成「收起键盘」时没有长按
         idleUi.hideKeyboardButton.longPressEnabled = shouldShowVoiceInput

@@ -81,11 +81,13 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
     private val keyboards: HashMap<String, BaseKeyboard> by lazy {
         hashMapOf(
-            NumberKeyboard.Name to NumberKeyboard(context, theme),
             GboardSymbolKeyboard.Page1Name to GboardSymbolKeyboard(context, theme, 1),
             GboardSymbolKeyboard.Page2Name to GboardSymbolKeyboard(context, theme, 2)
         )
     }
+    /** 九宫格数字键盘：从九键打开的和从字母键盘打开的，按键形状可以不一样 */
+    private val numberPads = HashMap<Boolean, NumberKeyboard>()
+    private var numberPad: NumberKeyboard? = null
     private var currentKeyboardName = ""
     private var lastSymbolType: String by AppPrefs.getInstance().internal.lastSymbolLayout
 
@@ -103,7 +105,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private val currentKeyboard: BaseKeyboard?
         get() = if (currentKeyboardName == TextKeyboard.Name) {
             textKeyboards.getOrPut(textLayout) { TextKeyboard.createForLayoutKey(context, theme, textLayout) }
-        } else keyboards[currentKeyboardName]
+        } else if (currentKeyboardName == NumberKeyboard.Name) numberPad else keyboards[currentKeyboardName]
 
     /** 正在用的九键键盘，别的键盘时是 null */
     val t9Keyboard: T9Keyboard? get() = currentKeyboard as? T9Keyboard
@@ -346,6 +348,10 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         val ime = fcitx.runImmediately { inputMethodEntryCached }
         currentKeyboardName = target
         if (target == TextKeyboard.Name) textLayout = textLayoutFor(ime)
+        if (target == NumberKeyboard.Name) {
+            val besideT9 = textLayoutFor(ime) == TextKeyboard.T9_LAYOUT
+            numberPad = numberPads.getOrPut(besideT9) { NumberKeyboard(context, theme, besideT9) }
+        }
         currentKeyboard?.let {
             it.keyActionListener = keyActionListener
             it.onCursorPad = service::setCursorPad
@@ -381,7 +387,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
                 else if (target in symbolPages && currentKeyboardName == NumberKeyboard.Name)
                     internalPrefs.lastNumberLayout.setValue(GboardSymbolKeyboard.Page1Name)
             }
-            if (target == TextKeyboard.Name || keyboards.containsKey(target)) {
+            if (target == TextKeyboard.Name || target == NumberKeyboard.Name || keyboards.containsKey(target)) {
                 if (remember && target != TextKeyboard.Name) {
                     lastSymbolType = target
                 }

@@ -23,6 +23,7 @@
     <string name="ifb_cat_advanced">Compatibility &amp; logs</string>
     <string name="ifb_cat_about">About &amp; help</string>
     <string name="ifb_accent_title">Accent color</string>
+    <string name="ifb_accent_scope">Only for the settings screens and the switches in the keyboard menu. Key colors come from the keyboard skin above</string>
     <string name="ifb_accent_coral">Coral</string>
     <string name="ifb_accent_teal">Celadon</string>
     <string name="ifb_accent_green">Pine</string>

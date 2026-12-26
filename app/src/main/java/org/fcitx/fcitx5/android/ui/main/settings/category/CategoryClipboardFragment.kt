@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.ifboard.BackgroundStart
 import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.ifboard.SmsCodeHelper
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
@@ -37,6 +38,7 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
     private val args by lazyRoute<SettingsRoute.CategoryClipboard>()
 
     private var smsOtpPref: SwitchPreferenceCompat? = null
+    private var smsXiaomiPref: androidx.preference.Preference? = null
     private var historySection: PreferenceCategory? = null
     private var syncSection: PreferenceCategory? = null
     private var syncPref: SwitchPreferenceCompat? = null
@@ -211,6 +213,14 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
                     true
                 }
             }.also { addPreference(it) }
+            smsXiaomiPref = addKeyedPreference(
+                key = "ifb_sms_otp_xiaomi",
+                title = "去打开「通知类短信」权限",
+                summary = "小米把验证码归在「通知类短信」里，没允许就收不到。" +
+                    "位置：权限管理 → 其他权限 → 设置相关 → 通知类短信"
+            ) {
+                BackgroundStart.openPermissionPage(requireActivity())
+            }
         }
 
         refreshSmsSummary()
@@ -283,10 +293,14 @@ class CategoryClipboardFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
     private fun refreshSmsSummary() {
         val ctx = context ?: return
         val enabled = SmsCodeHelper.isEnabled(ctx)
+        val granted = SmsCodeHelper.hasSmsPermission(ctx)
+        val xiaomiBlocked = enabled && granted && SmsCodeHelper.isNotificationSmsBlocked(ctx)
+        smsXiaomiPref?.isVisible = xiaomiBlocked
         smsOtpPref?.isChecked = enabled
         smsOtpPref?.summary = when {
             !enabled -> "已关闭；开启后可自动提取短信验证码并显示在工具栏"
-            SmsCodeHelper.hasSmsPermission(ctx) -> "已就绪 · 收到验证码短信将自动复制并在工具栏一键粘贴"
+            xiaomiBlocked -> "还收不到验证码 · 要再打开小米的「通知类短信」权限"
+            granted -> "已就绪 · 收到验证码短信将自动复制并在工具栏一键粘贴"
             else -> "已开启，等待授予「读取/接收短信」权限（重新开关一次或前往系统权限页授权）"
         }
     }

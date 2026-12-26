@@ -37,11 +37,13 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
     private var exactColorPref: Preference? = null
     private var keepKeyColorPref: Preference? = null
     private var beamPrefs: List<Preference> = emptyList()
+    private var glassPrefs: List<Preference> = emptyList()
     private var beamCustomPref: Preference? = null
     private var resumed = false
 
     private val themeListener = ManagedPreferenceProvider.OnChangeListener { key ->
         if (key.startsWith("ifb_border_beam")) refreshBeam()
+        if (key.startsWith("ifb_glass")) refreshGlass()
     }
 
     private val followHost = ThemeManager.prefs.followHostAppearance
@@ -97,7 +99,9 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         }
 
         screen.addSection("面板质感") {
-            addManaged(themePrefs, "ifb_panel_corners", "ifb_glass_effect", "navbar_background")
+            addManaged(themePrefs, "ifb_panel_corners", "ifb_glass_effect", "ifb_glass_auto", "ifb_glass_clear", "navbar_background")
+            glassPrefs = listOf("ifb_glass_auto", "ifb_glass_clear").mapNotNull { findPreference(it) }
+            refreshGlass()
         }
 
         screen.addSection("流光和动画") {
@@ -142,6 +146,12 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         pref.summary = if (HostColorService.isEnabled(pref.context)) "已开启，键盘会带上页面的色调"
         else if (ExactColorKeeper.isLost(pref.context)) "被系统关掉了，点这里重新打开"
         else "未开启。开启后键盘带上页面的色调，需要无障碍权限"
+    }
+
+    /** 玻璃关着时两项都收起来。自动时滑块留着、变灰（见 ThemePrefs.glassClear） */
+    private fun refreshGlass() {
+        val on = ThemeManager.prefs.glassEffect.getValue()
+        glassPrefs.forEach { it.isVisible = on }
     }
 
     private fun refreshBeam() {

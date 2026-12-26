@@ -135,6 +135,11 @@ class MainFragment : Fragment() {
         }
     }
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        currentQuery = savedInstanceState?.getString(STATE_QUERY).orEmpty()
+    }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -216,12 +221,11 @@ class MainFragment : Fragment() {
 
         attachInsets(ctx)
 
-        savedInstanceState?.getString(STATE_QUERY)?.let { saved ->
-            if (saved.isNotEmpty()) {
-                currentQuery = saved
-                searchInput.setText(saved)
-                searchInput.setSelection(saved.length)
-            }
+        // 进了子页面再回来，输入框是新建的，要把搜索词填回去，否则框是空的、下面还留着搜索结果
+        val query = currentQuery
+        if (query.isNotEmpty()) {
+            searchInput.setText(query)
+            searchInput.setSelection(query.length)
         }
 
         return rootContainer

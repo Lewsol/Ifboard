@@ -8,16 +8,17 @@ package org.fcitx.fcitx5.android.input.editing
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import androidx.annotation.DrawableRes
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
+import org.fcitx.fcitx5.android.input.keyboard.PressRipple
+import org.fcitx.fcitx5.android.input.keyboard.insetRoundShape
 import org.fcitx.fcitx5.android.input.keyboard.shadowedKeyBackgroundDrawable
 import org.fcitx.fcitx5.android.input.keyboard.insetRadiusDrawable
 import org.fcitx.fcitx5.android.utils.borderDrawable
 import org.fcitx.fcitx5.android.utils.pressHighlightDrawable
-import org.fcitx.fcitx5.android.utils.rippleDrawable
 import splitties.dimensions.dp
 import splitties.views.dsl.core.add
 import splitties.views.dsl.core.imageView
@@ -54,9 +55,10 @@ class TextEditingButton(
                 radius, shadowWidth, hInset, vInset
             )
             foreground = if (rippled) {
-                RippleDrawable(
-                    ColorStateList.valueOf(theme.keyPressHighlightColor), null,
-                    insetRadiusDrawable(hInset, vInset, radius)
+                PressRipple(
+                    theme.keyPressHighlightColor,
+                    !AppPrefs.getInstance().advanced.disableAnimation.getValue(),
+                    insetRoundShape(hInset, vInset, radius)
                 )
             } else {
                 StateListDrawable().apply {
@@ -69,7 +71,11 @@ class TextEditingButton(
         } else {
             background = borderDrawable(lineWidth, theme.dividerColor)
             foreground =
-                if (rippled) rippleDrawable(theme.keyPressHighlightColor)
+                if (rippled) PressRipple(
+                    theme.keyPressHighlightColor,
+                    !AppPrefs.getInstance().advanced.disableAnimation.getValue(),
+                    insetRoundShape(0, 0, 0f)
+                )
                 else pressHighlightDrawable(theme.keyPressHighlightColor)
         }
     }

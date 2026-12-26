@@ -216,7 +216,8 @@
     <string name="inline_suggestions">显示内嵌自动填充建议</string>
     <string name="ifb_remember_number_pad">记住上次用的数字键盘</string>
     <string name="ifb_letter_key_shape">字母键盘按键形状</string>
-    <string name="ifb_grid_key_shape">九键和九宫格数字按键形状</string>
+    <string name="ifb_grid_key_shape">九键按键形状</string>
+    <string name="ifb_number_pad_wide_punct">逗号、句号和数字键一样宽</string>
     <string name="ifb_key_shape_gboard">圆角（Gboard 样式）</string>
     <string name="ifb_key_shape_square">方角</string>
     <string name="ifb_key_shape_round">大圆角</string>
@@ -383,6 +384,9 @@
     <string name="ifb_exact_color_service_desc">键盘弹出时截一张屏，只读键盘上沿和屏幕底部那几行像素的颜色，让键盘和应用更协调。截图读完立刻丢掉，不保存、不上传。</string>
     <string name="ifb_glass_effect">液态玻璃效果</string>
     <string name="ifb_glass_effect_summary">背景半透明带模糊，系统不支持时保持不透明。关掉更省电</string>
+    <string name="ifb_glass_auto">自动调透明度</string>
+    <string name="ifb_glass_auto_summary">后面是图片时透一点，颜色合不来时浓一点。关掉就可以自己调</string>
+    <string name="ifb_glass_clear">玻璃透明度</string>
     <string name="clear_all_images">清空所有图片</string>
     <string name="floating_keyboard">悬浮键盘</string>
     <string name="floating_keyboard_summary">变成一个可以随意拖动的小窗口</string>

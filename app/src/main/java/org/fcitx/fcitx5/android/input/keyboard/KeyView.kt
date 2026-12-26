@@ -9,12 +9,12 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.InsetDrawable
-import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.util.TypedValue
 import android.view.View
@@ -201,12 +201,13 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
 
     protected open fun onMarginsUpdated() {}
 
-    private fun setupPressHighlight(mask: Drawable? = null) {
+    /** @param shape 高亮的形状，和键面一致；不传就按这个键的边距和圆角 */
+    private fun setupPressHighlight(mask: Drawable? = null, shape: ((Path, Rect) -> Unit)? = null) {
         appearanceView.foreground = if (rippled) {
-            RippleDrawable(
-                ColorStateList.valueOf(theme.keyPressHighlightColor), null,
-                // ripple should be masked with an opaque color
-                mask ?: highlightMaskDrawable(Color.WHITE)
+            PressRipple(
+                theme.keyPressHighlightColor,
+                !AppPrefs.getInstance().advanced.disableAnimation.getValue(),
+                shape ?: highlightShape()
             )
         } else if (bordered && borderStroke && def.frame == null) {
             StateListDrawable().apply {
@@ -233,6 +234,16 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
         dp(f.left).roundToInt(), dp(f.top).roundToInt(), dp(f.right).roundToInt(), dp(f.bottom).roundToInt(),
         radius, f.corners, color
     )
+
+    private fun highlightShape(): (Path, Rect) -> Unit {
+        val r = radius
+        val f = def.frame ?: return insetRoundShape(hMargin, vMargin, if (bordered) r else 0f)
+        val l = dp(f.left).roundToInt()
+        val t = dp(f.top).roundToInt()
+        val rt = dp(f.right).roundToInt()
+        val bt = dp(f.bottom).roundToInt()
+        return { path, b -> path.addRound(b.left + l, b.top + t, b.right - rt, b.bottom - bt, r, f.corners) }
+    }
 
     private fun highlightMaskDrawable(@ColorInt color: Int): Drawable {
         def.frame?.let { return frameDrawable(it, color) }
@@ -290,10 +301,8 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
                 appearanceView.padding = 0
                 // apply press highlight for background area
                 setupPressHighlight(
-                    insetRadiusDrawable(
-                        hInset, vInset, bkgRadius,
-                        if (rippled) Color.WHITE else theme.keyPressHighlightColor
-                    )
+                    insetRadiusDrawable(hInset, vInset, bkgRadius, theme.keyPressHighlightColor),
+                    insetRoundShape(hInset, vInset, bkgRadius)
                 )
             }
             R.id.button_return -> {
@@ -305,10 +314,13 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
                 )
                 appearanceView.padding = 0
                 setupPressHighlight(
-                    insetOvalDrawable(
-                        hInset, vInset, if (rippled) Color.WHITE else theme.keyPressHighlightColor
+                    insetOvalDrawable(hInset, vInset, theme.keyPressHighlightColor)
+                ) { path, b ->
+                    path.addOval(
+                        (b.left + hInset).toFloat(), (b.top + vInset).toFloat(),
+                        (b.right - hInset).toFloat(), (b.bottom - vInset).toFloat(), Path.Direction.CW
                     )
-                )
+                }
             }
         }
     }

@@ -6,6 +6,8 @@
 package org.fcitx.fcitx5.android.input.keyboard
 
 import android.graphics.Color
+import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
@@ -40,6 +42,21 @@ fun frameDrawable(l: Int, t: Int, r: Int, b: Int, radius: Float, corners: Int, @
         },
         l, t, r, b
     )
+
+/** 和 [insetRadiusDrawable] 一样的形状 */
+fun insetRoundShape(hInset: Int, vInset: Int, r: Float): (Path, Rect) -> Unit = { path, b ->
+    path.addRound(b.left + hInset, b.top + vInset, b.right - hInset, b.bottom - vInset, r, KeyFrame.ALL)
+}
+
+/** 和 [frameDrawable] 一样：[corners] 里没有的角是直的，圆角最大到短边的一半 */
+fun Path.addRound(left: Int, top: Int, right: Int, bottom: Int, radius: Float, corners: Int) {
+    if (right <= left || bottom <= top) return
+    val r = radius.coerceAtMost(minOf(right - left, bottom - top) / 2f)
+    addRoundRect(
+        left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat(),
+        FloatArray(8) { if (corners and (1 shl (it / 2)) != 0) r else 0f }, Path.Direction.CW
+    )
+}
 
 fun insetOvalDrawable(
     hInset: Int,

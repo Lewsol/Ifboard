@@ -5,7 +5,9 @@
 package org.fcitx.fcitx5.android.ifboard
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SmsCodeHelperTest {
@@ -37,5 +39,15 @@ class SmsCodeHelperTest {
             "592841",
             SmsCodeHelper.extractCode("【测试平台】2026年11月14日您正在登录，验证码：592841，如有疑问致电10086。")
         )
+    }
+
+    @Test
+    fun xiaomiNotificationSmsOnlyCountsWhenExplicitlyDenied() {
+        assertFalse(SmsCodeHelper.isBlockedMode(null)) // 查不到
+        assertFalse(SmsCodeHelper.isBlockedMode(0)) // MODE_ALLOWED
+        assertFalse(SmsCodeHelper.isBlockedMode(3)) // MODE_DEFAULT
+        assertTrue(SmsCodeHelper.isBlockedMode(1)) // MODE_IGNORED
+        assertTrue(SmsCodeHelper.isBlockedMode(2)) // MODE_ERRORED
+        assertTrue(SmsCodeHelper.isBlockedMode(5)) // 小米的「询问」
     }
 }

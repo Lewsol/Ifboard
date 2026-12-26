@@ -71,16 +71,19 @@ object BackgroundStart {
                 else c.getInt(c.getColumnIndexOrThrow("currentstate")) == 0
             }
         }.getOrNull() ?: blockedFallback(ctx)
-        Vendor.Xiaomi -> runCatching {
-            val ops = ctx.getSystemService(AppOpsManager::class.java)
-            val m = AppOpsManager::class.java.getMethod(
-                "checkOpNoThrow", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java
-            )
-            // 10021 = OP_BACKGROUND_START_ACTIVITY on MIUI / HyperOS
-            (m.invoke(ops, 10021, Process.myUid(), ctx.packageName) as Int) == AppOpsManager.MODE_ALLOWED
-        }.getOrNull() ?: blockedFallback(ctx)
+        // 10021 = OP_BACKGROUND_START_ACTIVITY on MIUI / HyperOS
+        Vendor.Xiaomi -> miuiOpMode(ctx, 10021)?.let { it == AppOpsManager.MODE_ALLOWED } ?: blockedFallback(ctx)
         Vendor.Other -> true
     }
+
+    /** 小米自己加的权限（编号 10000 以上）现在的状态；查不到时是 null */
+    fun miuiOpMode(ctx: Context, op: Int): Int? = runCatching {
+        val ops = ctx.getSystemService(AppOpsManager::class.java)
+        val m = AppOpsManager::class.java.getMethod(
+            "checkOpNoThrow", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java
+        )
+        m.invoke(ops, op, Process.myUid(), ctx.packageName) as Int
+    }.getOrNull()
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 

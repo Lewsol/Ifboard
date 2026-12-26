@@ -6,14 +6,17 @@
 package org.fcitx.fcitx5.android.input
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.ColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.View
 import android.view.WindowManager
@@ -23,6 +26,7 @@ import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import timber.log.Timber
 import java.lang.reflect.Method
+import java.nio.ByteBuffer
 import java.util.function.Consumer
 
 object Glass {
@@ -65,6 +69,12 @@ object Glass {
 
     /** 后面垫的颜色和面板差得太多时，最浓到这里 */
     const val ALPHA_MAX = 0.98f
+
+    /** 用户自己调时最透到这里：再透，浅色页面上深色键盘的图标就看不清了 */
+    const val ALPHA_MIN = 0.50f
+
+    /** 「透明度」设成 [percent] 时面板颜色盖多浓 */
+    fun manualAlpha(percent: Int) = (1f - percent / 100f).coerceIn(ALPHA_MIN, 1f)
 
     /** translucent version of a surface color (template "standard" glass: ~70% opacity) */
     @ColorInt
@@ -175,22 +185,51 @@ object Glass {
         (if (dark) SHEEN_DARK else SHEEN_LIGHT) shl 24 or 0xffffff, panel
     )
 
+    /** 一条渐变色带，颜色不变、透明度按 [alphas] 走。掺色见 [SmoothRamp]，直接用系统的渐变会有一道道横纹 */
+    private class Band(@ColorInt private val color: Int, private val alphas: IntArray, private val horizontal: Boolean = false) {
+        private val area = Rect()
+        private val paint = Paint()
+
+        fun setBounds(l: Int, t: Int, r: Int, b: Int) {
+            if (area.left == l && area.top == t && area.right == r && area.bottom == b) return
+            val length = if (horizontal) area.width() else area.height()
+            area.set(l, t, r, b)
+            if (area.isEmpty) {
+                paint.shader = null
+                return
+            }
+            val now = if (horizontal) area.width() else area.height()
+            val shader = paint.shader.takeIf { now == length } ?: BitmapShader(
+                Bitmap.createBitmap(
+                    if (horizontal) now else SmoothRamp.TILE, if (horizontal) SmoothRamp.TILE else now, Bitmap.Config.ARGB_8888
+                ).also { it.copyPixelsFromBuffer(ByteBuffer.wrap(SmoothRamp.pixels(color, alphas, now, horizontal))) },
+                if (horizontal) Shader.TileMode.CLAMP else Shader.TileMode.REPEAT,
+                if (horizontal) Shader.TileMode.REPEAT else Shader.TileMode.CLAMP
+            )
+            shader.setLocalMatrix(Matrix().apply { setTranslate(l.toFloat(), t.toFloat()) })
+            paint.shader = shader
+        }
+
+        fun draw(canvas: Canvas) {
+            if (!area.isEmpty) canvas.drawRect(area, paint)
+        }
+
+        fun setAlpha(alpha: Int) {
+            paint.alpha = alpha
+        }
+
+        fun setColorFilter(filter: ColorFilter?) {
+            paint.colorFilter = filter
+        }
+    }
+
     /**
      * 上沿一层高光；下沿再垫一层面板颜色。不少应用给导航条画了黑底，模糊以后会在键盘最底下透出一条灰雾。
      * 横屏时很多应用让开摄像头，那一侧露出黑边，也这样垫
      */
     class Sheen(@ColorInt highlight: Int, @ColorInt panel: Int) : Drawable() {
-        private val glow = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(highlight, 0x00ffffff, 0x00ffffff)
-        )
-        private val foot = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(
-                ColorUtils.setAlphaComponent(panel, 0),
-                ColorUtils.setAlphaComponent(panel, 0xC8),
-                ColorUtils.setAlphaComponent(panel, 0xF0)
-            )
-        )
+        private val glow = Band(highlight, intArrayOf(highlight ushr 24, 0, 0))
+        private val foot = Band(panel, intArrayOf(0, 0xC8, 0xF0))
 
         /** 下沿那一层有多高；0 表示不画 */
         var footPx = 0
@@ -201,11 +240,8 @@ object Glass {
                 invalidateSelf()
             }
 
-        private val side = intArrayOf(
-            ColorUtils.setAlphaComponent(panel, 0xF0), ColorUtils.setAlphaComponent(panel, 0xD8), ColorUtils.setAlphaComponent(panel, 0)
-        )
-        private val left = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, side)
-        private val right = GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT, side)
+        private val left = Band(panel, intArrayOf(0xF0, 0xD8, 0), horizontal = true)
+        private val right = Band(panel, intArrayOf(0, 0xD8, 0xF0), horizontal = true)
         private var leftPx = 0
         private var rightPx = 0
 
@@ -225,7 +261,7 @@ object Glass {
         }
 
         override fun onBoundsChange(bounds: Rect) {
-            glow.bounds = bounds
+            glow.setBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)
             place()
         }
 
@@ -237,17 +273,13 @@ object Glass {
         }
 
         override fun setAlpha(alpha: Int) {
-            glow.alpha = alpha
-            foot.alpha = alpha
-            left.alpha = alpha
-            right.alpha = alpha
+            for (band in arrayOf(glow, foot, left, right)) band.setAlpha(alpha)
+            invalidateSelf()
         }
 
         override fun setColorFilter(filter: ColorFilter?) {
-            glow.colorFilter = filter
-            foot.colorFilter = filter
-            left.colorFilter = filter
-            right.colorFilter = filter
+            for (band in arrayOf(glow, foot, left, right)) band.setColorFilter(filter)
+            invalidateSelf()
         }
 
         @Deprecated("Deprecated in Java")

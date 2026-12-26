@@ -659,6 +659,8 @@ object HostAppearance {
      * 能截图但还没量过的应用先盖浓，量完合适再变透：后面的颜色合得来，变透时看不出变化；反过来会先看到一下脏灰
      */
     fun glassAlpha(@ColorInt panel: Int): Float {
+        val prefs = ThemeManager.prefs
+        if (!prefs.glassAuto.getValue()) return Glass.manualAlpha(prefs.glassClear.getValue())
         if (!ThemeManager.prefs.followHostAppearance.getValue()) return Glass.ALPHA
         val pkg = currentPkg
         if (pkg == null || ThemeManager.hostLook.plate == null)

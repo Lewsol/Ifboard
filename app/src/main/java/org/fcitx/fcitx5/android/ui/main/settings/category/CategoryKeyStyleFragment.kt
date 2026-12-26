@@ -20,6 +20,9 @@ class CategoryKeyStyleFragment : CategoryPreferenceFragment(ThemeManager.prefs) 
         screen.addSection("形状") {
             addManaged(theme, "ifb_letter_key_shape", "ifb_grid_key_shape", "key_radius", "ifb_key_pill_shape")
         }
+        screen.addSection("数字键盘") {
+            addManaged(theme, "ifb_number_pad_wide_punct")
+        }
         screen.addSection("边框与间距") {
             addManaged(theme, "key_border", "key_border_stroke", "key_horizontal_margin", "key_vertical_margin")
         }
