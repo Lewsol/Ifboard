@@ -10,12 +10,15 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.widget.TextView
 import androidx.annotation.Keep
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentContainerView
 import androidx.lifecycle.lifecycleScope
@@ -48,6 +51,8 @@ class ThemeFragment : Fragment() {
 
     private lateinit var tabLayout: TabLayout
 
+    private lateinit var followNote: TextView
+
     private val args by lazyRoute<SettingsRoute.Theme>()
 
     private val prefs get() = ThemeManager.prefs
@@ -66,6 +71,7 @@ class ThemeFragment : Fragment() {
         if (prefs.unifiedColor.getValue()) {
             // 自己挑了皮肤，就是要和软件分开
             prefs.unifiedColor.setValue(false)
+            followNote.isVisible = false
             requireContext().toast("键盘改用这套皮肤，不再跟着主色")
         }
         when {
@@ -135,6 +141,14 @@ class ThemeFragment : Fragment() {
             tabLayout.visibility = View.GONE
         }
 
+        followNote = TextView(this).apply {
+            text = "键盘现在跟着主色。在这里选一套，就改成单独的皮肤"
+            setTextColor(p.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(20), dp(12), dp(20), 0)
+            this.isVisible = prefs.unifiedColor.getValue()
+        }
+
         val list = FragmentContainerView(this).apply { id = R.id.ifb_theme_list }
 
         val previewWrapper = constraintLayout {
@@ -165,8 +179,13 @@ class ThemeFragment : Fragment() {
                 startOfParent()
                 endOfParent()
             })
-            add(list, lParams {
+            add(followNote, lParams(height = wrapContent) {
                 below(previewWrapper)
+                startOfParent()
+                endOfParent()
+            })
+            add(list, lParams {
+                below(followNote)
                 startOfParent()
                 endOfParent()
                 bottomOfParent()

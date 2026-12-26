@@ -1197,7 +1197,7 @@ object SettingsSearchCatalog {
             title = "皮肤",
             subtitle = "换皮肤、用自己的图片做皮肤，点加号可以导入和导出",
             targetKey = "ifb_look_theme_gallery",
-            keywords = "皮肤 主题 导入 导出 分享 import export 配色 颜色 种子色 背景 图片 自定义主题 monet 陶土 暖橙 theme skin color pf zt ps ys pifu zhuti"
+            keywords = "皮肤 主题 简洁 现代 素净 纯黑 壁纸 导入 导出 分享 import export 配色 颜色 种子色 背景 图片 自定义主题 monet 陶土 暖橙 theme skin color pf zt ps ys pifu zhuti"
         ),
         SearchableSettingItem(
             id = "look_follow_dark",
@@ -1419,8 +1419,8 @@ object SettingsSearchCatalog {
             id = "look_number_pad_wide_punct",
             category = SettingsCategory.KeyStyle,
             sectionTitle = "数字键盘",
-            title = "逗号、句号和数字键一样宽",
-            subtitle = "九宫格数字键盘的排法，关掉就窄一些",
+            title = "九宫格数字键盘：逗号、句号加宽",
+            subtitle = "打数字的九宫格，逗号、句号和数字键一样宽，默认关",
             targetKey = "ifb_number_pad_wide_punct",
             keywords = "数字键盘 九宫格 小键盘 逗号 句号 小数点 宽 大 退格 布局 排列 sz szjp dh jh"
         ),
@@ -1501,15 +1501,15 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Appearance,
             sectionTitle = "颜色",
             title = "软件和键盘用同一个颜色",
-            subtitle = "选一次主色，两边一起变；关掉后分开选",
+            subtitle = "换主色，键盘跟着变；关掉后键盘单独选皮肤",
             targetKey = "ifb_unified_color",
             keywords = "同步 统一 合并 分开 主题色 键盘颜色 软件颜色 主色 皮肤 theme color sync tb zts"
         ),
         SearchableSettingItem(
             id = "look_accent_on_keyboard",
             category = SettingsCategory.Appearance,
-            sectionTitle = "颜色",
-            title = "键盘也用这个颜色",
+            sectionTitle = "键盘皮肤",
+            title = "键盘菜单用主色",
             subtitle = "键盘菜单里打开的磁贴和开关用主色",
             targetKey = "ifb_accent_on_keyboard",
             keywords = "磁贴 开启颜色 主色 强调色 菜单 面板 动态取色 tile accent ct"

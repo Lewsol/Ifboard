@@ -23,7 +23,7 @@
     <string name="ifb_cat_advanced">兼容与排查</string>
     <string name="ifb_cat_about">关于与帮助</string>
     <string name="ifb_accent_title">主色</string>
-    <string name="ifb_accent_scope">只管设置界面和键盘菜单里的开关，不改按键。想换按键颜色，用下面的「键盘皮肤」</string>
+    <string name="ifb_accent_scope">设置界面用的颜色。键盘的颜色在下面的「键盘皮肤」里换</string>
     <string name="ifb_accent_coral">珊瑚</string>
     <string name="ifb_accent_teal">青瓷</string>
     <string name="ifb_accent_green">松绿</string>
@@ -65,8 +65,8 @@
     <string name="ifb_keep_7d">7 天</string>
     <string name="ifb_keep_30d">30 天</string>
     <string name="ifb_keep_forever">一直保留</string>
-    <string name="ifb_accent_on_keyboard">键盘也用这个颜色</string>
-    <string name="ifb_accent_on_keyboard_summary">键盘菜单里打开的磁贴和开关。关掉就用键盘皮肤自己的颜色</string>
+    <string name="ifb_accent_on_keyboard">键盘菜单用主色</string>
+    <string name="ifb_accent_on_keyboard_summary">菜单里打开的磁贴和开关用主色；关掉就用皮肤自己的颜色</string>
     <string name="ifb_keep_key_color">功能键保留主题色</string>
     <string name="ifb_keep_key_color_summary">功能键和回车键用键盘主题的颜色。关掉后整块键盘都用页面的色调</string>
     <string name="ifb_accent_wallpaper">壁纸主色</string>
@@ -132,7 +132,7 @@
     <string name="ifb_hold_voice_back">滑回来接着说</string>
     <string name="ifb_flush_bottom">贴到屏幕最底下</string>
     <string name="ifb_unified_color">软件和键盘用同一个颜色</string>
-    <string name="ifb_unified_color_summary">选一次主色，两边一起变。关掉后，键盘可以单独选皮肤</string>
+    <string name="ifb_unified_color_summary">打开：换主色，键盘跟着变。关掉：键盘用下面选的皮肤</string>
     <string name="ifb_unified_dark">键盘一直用深色</string>
     <string name="ifb_accent_scope_all">设置界面和整块键盘都用它</string>
 </resources>

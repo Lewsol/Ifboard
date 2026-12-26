@@ -76,13 +76,13 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
                 activity?.let(AppAccent::applyTo)
                 listView?.adapter?.notifyDataSetChanged()
             })
-            addManaged(themePrefs, "ifb_unified_color", "ifb_accent_on_keyboard")
-            accentOnKeyboardPref = findPreference("ifb_accent_on_keyboard")
+            addManaged(themePrefs, "ifb_unified_color")
         }
 
         screen.addSection("键盘皮肤") {
-            skinPref = SkinPreference(context) { navigateWithAnim(SettingsRoute.Theme(it)) }.also { addPreference(it) }
-            addManaged(themePrefs, "follow_system_dark_mode", "ifb_unified_dark")
+            skinPref = SkinPreference(context, ::openSkins).also { addPreference(it) }
+            addManaged(themePrefs, "ifb_accent_on_keyboard", "follow_system_dark_mode", "ifb_unified_dark")
+            accentOnKeyboardPref = findPreference("ifb_accent_on_keyboard")
             unifiedDarkPref = findPreference("ifb_unified_dark")
             followSwitchPref = findPreference(followSystemDayNightTheme.key)
             followSwitchPref?.setOnPreferenceChangeListener { _, on ->
@@ -157,8 +157,25 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         else "未开启。开启后键盘带上页面的色调，需要无障碍权限"
     }
 
+    /** 跟着主色时皮肤只是预览；要挑皮肤得先和主色分开，问一句，不让两边打架 */
+    private fun openSkins(slot: String?) {
+        val unified = ThemeManager.prefs.unifiedColor
+        if (!unified.getValue()) return navigateWithAnim(SettingsRoute.Theme(slot))
+        AlertDialog.Builder(requireContext())
+            .setTitle("给键盘单独选皮肤？")
+            .setMessage("键盘现在跟着主色。单独选皮肤会关掉「软件和键盘用同一个颜色」，以后换主色，键盘不会跟着变。")
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton("单独选") { _, _ ->
+                unified.setValue(false)
+                navigateWithAnim(SettingsRoute.Theme(slot))
+            }
+            .create()
+            .showWarm()
+    }
+
     /** 用同一个颜色时，只管分开用的那几项都收起来 */
     private fun refreshUnified() {
+        skinPref?.refresh()
         val unified = ThemeManager.prefs.unifiedColor.getValue()
         accentOnKeyboardPref?.isVisible = !unified
         unifiedDarkPref?.isVisible = unified && !followSystemDayNightTheme.getValue()

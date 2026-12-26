@@ -32,6 +32,10 @@ class SkinPreference(context: Context, private val onOpen: (slot: String?) -> Un
 
     fun refresh() = notifyChanged()
 
+    private val unified get() = ThemeManager.prefs.unifiedColor.getValue()
+
+    override fun getSummary(): CharSequence = if (unified) "跟着主色，下面是预览" else "点一张换皮肤，也能用自己的图片"
+
     override fun onBindViewHolder(holder: PreferenceViewHolder) {
         super.onBindViewHolder(holder)
         val box = holder.findViewById(R.id.ifb_accent_box) as LinearLayout
@@ -63,7 +67,7 @@ class SkinPreference(context: Context, private val onOpen: (slot: String?) -> Un
         }.root
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            contentDescription = "$label，${nameOf(theme)}，点按更换"
+            contentDescription = "$label，${nameOf(theme)}，${if (unified) "预览" else "点按更换"}"
             addView(thumb, LinearLayout.LayoutParams(-1, dp(88f)))
             addView(line(label, 15f, p.text, WarmPaperUi.MEDIUM), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8f) })
             addView(line(nameOf(theme), 13f, p.muted), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(1f) })
@@ -84,6 +88,17 @@ class SkinPreference(context: Context, private val onOpen: (slot: String?) -> Un
     companion object {
         const val KEY = "ifb_look_theme_gallery"
 
+        private val names = mapOf(
+            "PlainLight" to "简洁浅色", "PlainDark" to "简洁深色",
+            "MaterialLight" to "青灰浅色", "MaterialDark" to "青灰深色",
+            "PixelLight" to "蓝白浅色", "PixelDark" to "蓝黑深色",
+            "NordLight" to "北欧浅色", "NordDark" to "北欧深色",
+            "DeepBlue" to "深蓝", "AMOLEDBlack" to "纯黑"
+        )
+
+        /** 皮肤列表里的名字：浅色和深色挨在一起，要分得开 */
+        fun listNameOf(theme: Theme) = if (theme is Theme.Monet) nameOf(theme) + if (theme.isDark) "（深）" else "（浅）" else nameOf(theme)
+
         /** 皮肤给人看的名字：动态取色的说人话，自己做的不显示一长串编号 */
         fun nameOf(theme: Theme): String = when (theme) {
             is Theme.Monet -> when {
@@ -91,7 +106,7 @@ class SkinPreference(context: Context, private val onOpen: (slot: String?) -> Un
                 else -> "跟随壁纸"
             }
             is Theme.Custom -> "自己做的"
-            else -> theme.name.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ")
+            else -> names[theme.name] ?: theme.name
         }
     }
 }

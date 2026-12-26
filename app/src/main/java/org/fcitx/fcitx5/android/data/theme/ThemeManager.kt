@@ -207,9 +207,9 @@ object ThemeManager {
         activeTheme = evaluateActiveTheme()
     }
 
-    fun init(configuration: Configuration) {
+    fun init(configuration: Configuration, usedBefore: Boolean) {
         isDarkMode = configuration.isDarkMode()
-        prefs.keepChosenSkin()
+        prefs.decideUnifiedColor(usedBefore)
         // fire all `OnThemeChangedListener`s on theme preferences change
         prefs.registerOnChangeListener(onThemePrefsChange)
         AppPrefs.getInstance().advanced.appAccent.registerOnChangeListener(onAccentChange)

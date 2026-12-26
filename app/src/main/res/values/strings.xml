@@ -218,7 +218,7 @@
     <string name="ifb_remember_number_pad">Remember last number pad</string>
     <string name="ifb_letter_key_shape">Letter key shape</string>
     <string name="ifb_grid_key_shape">T9 key shape</string>
-    <string name="ifb_number_pad_wide_punct">Comma and period as wide as digits</string>
+    <string name="ifb_number_pad_wide_punct">Number pad: wide comma and period</string>
     <string name="ifb_key_shape_gboard">Rounded (Gboard)</string>
     <string name="ifb_key_shape_square">Square</string>
     <string name="ifb_key_shape_round">Extra round</string>

@@ -132,7 +132,7 @@ object SettingNotes {
         "key_vertical_margin_landscape" to "横屏时按键之间的上下间距",
         "ifb_letter_key_shape" to "想自己调圆角就选「自定义」",
         "ifb_grid_key_shape" to "数字键盘从九键打开时用这个，从字母键盘打开时和字母键盘一样",
-        "ifb_number_pad_wide_punct" to "好按，不容易按错；退格在右上角。关掉就是窄一些的逗号、句号，底排多放「!?#」和「=」",
+        "ifb_number_pad_wide_punct" to "只管打数字的 1–9 九宫格，不影响九键拼音。打开后逗号、句号和数字键一样宽，退格移到右上角",
         "key_radius" to "形状选「自定义」时生效，0 是方角",
         "ifb_key_pill_shape" to "形状选「自定义」时生效",
         "text_editing_button_radius" to "「文本编辑」面板里按钮的圆角",

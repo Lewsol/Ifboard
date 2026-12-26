@@ -8,12 +8,12 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import org.fcitx.fcitx5.android.data.theme.Theme
-import splitties.views.dsl.core.Ui
+import org.fcitx.fcitx5.android.ui.main.settings.category.SkinPreference
 
 open class SimpleThemeListAdapter<T : Theme>(private val entries: List<T>) :
     RecyclerView.Adapter<SimpleThemeListAdapter.ViewHolder>() {
 
-    class ViewHolder(val ui: Ui) : RecyclerView.ViewHolder(ui.root)
+    class ViewHolder(val ui: CaptionedUi<ThemeThumbnailUi>) : RecyclerView.ViewHolder(ui.root)
 
     var selected = -1
         set(value) {
@@ -29,11 +29,12 @@ open class SimpleThemeListAdapter<T : Theme>(private val entries: List<T>) :
         get() = selected.takeIf { it != -1 }?.let { entries[it] }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder =
-        ViewHolder(ThemeThumbnailUi(parent.context))
+        ViewHolder(CaptionedUi(parent.context, ThemeThumbnailUi(parent.context)))
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        (holder.ui as ThemeThumbnailUi).apply {
+        holder.ui.thumb.apply {
             val theme = entries[position]
+            holder.ui.setCaption(SkinPreference.listNameOf(theme))
             setTheme(theme)
             editButton.visibility = View.GONE
             setChecked(position == selected)

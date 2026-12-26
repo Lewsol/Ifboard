@@ -23,7 +23,7 @@
     <string name="ifb_cat_advanced">Compatibility &amp; logs</string>
     <string name="ifb_cat_about">About &amp; help</string>
     <string name="ifb_accent_title">Accent color</string>
-    <string name="ifb_accent_scope">Only for the settings screens and the switches in the keyboard menu. Key colors come from the keyboard skin below</string>
+    <string name="ifb_accent_scope">For the settings screens. Change the keyboard below, under keyboard skin</string>
     <string name="ifb_accent_coral">Coral</string>
     <string name="ifb_accent_teal">Celadon</string>
     <string name="ifb_accent_green">Pine</string>
@@ -65,7 +65,7 @@
     <string name="ifb_keep_7d">7 days</string>
     <string name="ifb_keep_30d">30 days</string>
     <string name="ifb_keep_forever">Forever</string>
-    <string name="ifb_accent_on_keyboard">Use it on the keyboard too</string>
+    <string name="ifb_accent_on_keyboard">Accent color in the keyboard menu</string>
     <string name="ifb_accent_on_keyboard_summary">Active tiles and switches in the keyboard menu. Turn off to use the keyboard theme\'s own color</string>
     <string name="ifb_keep_key_color">Keep theme color on function keys</string>
     <string name="ifb_keep_key_color_summary">Function and enter keys keep the keyboard theme\'s color. Off: the whole keyboard takes the page\'s tone</string>
@@ -132,7 +132,7 @@
     <string name="ifb_hold_voice_back">Slide back to continue</string>
     <string name="ifb_flush_bottom">Flush with the screen bottom</string>
     <string name="ifb_unified_color">Use one color for the app and the keyboard</string>
-    <string name="ifb_unified_color_summary">Pick the accent once and both change. Turn off to give the keyboard its own skin</string>
+    <string name="ifb_unified_color_summary">On: the keyboard follows the accent. Off: it uses the skin chosen below</string>
     <string name="ifb_unified_dark">Keep the keyboard dark</string>
     <string name="ifb_accent_scope_all">For the settings screens and the whole keyboard</string>
 </resources>

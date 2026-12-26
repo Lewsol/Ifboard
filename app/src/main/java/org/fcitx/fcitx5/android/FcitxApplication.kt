@@ -126,6 +126,8 @@ class FcitxApplication : Application() {
         instance = this
         // we don't have AppPrefs available yet
         val sharedPrefs = PreferenceManager.getDefaultSharedPreferences(ctx)
+        // 要在下面往里写东西之前看：空的就是刚装好第一次打开
+        val usedBefore = sharedPrefs.all.isNotEmpty()
         Timber.setupForest(verbose = sharedPrefs.getBoolean("verbose_log", false))
 
         Timber.d("isDirectBootMode=$isDirectBootMode")
@@ -161,7 +163,7 @@ class FcitxApplication : Application() {
             // 以前导入过、但在雾凇和双拼里打不出来的词库，更新后自动补上
             org.fcitx.fcitx5.android.ifboard.UserDicts.sync(this, quiet = true)
         }, 3000)
-        ThemeManager.init(resources.configuration)
+        ThemeManager.init(resources.configuration, usedBefore)
         if (!isDirectBootMode) {
             org.fcitx.fcitx5.android.input.keyboard.KeyboardLayoutMetrics.migrateLegacyDefaultsIfNeeded(
                 AppPrefs.getInstance(),

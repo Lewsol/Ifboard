@@ -10,12 +10,18 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.ShapeDrawable
 import android.graphics.drawable.shapes.OvalShape
 import android.os.Build
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.view.isVisible
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.utils.rippleDrawable
 import splitties.dimensions.dp
 import splitties.views.backgroundColor
@@ -43,6 +49,28 @@ internal fun View.roundThumbnail() {
     outlineProvider = object : ViewOutlineProvider() {
         override fun getOutline(v: View, o: android.graphics.Outline) =
             o.setRoundRect(0, 0, v.width, v.height, v.resources.displayMetrics.density * 16f)
+    }
+}
+
+/** 列表里的一格：上面缩略图，下面名字 */
+class CaptionedUi<T : Ui>(override val ctx: Context, val thumb: T) : Ui {
+    private val caption = TextView(ctx).apply {
+        gravity = Gravity.CENTER
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTextColor(WarmPaperUi.palette(ctx).muted)
+    }
+
+    override val root = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(thumb.root, LinearLayout.LayoutParams(-1, ctx.dp(92)))
+        addView(caption, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(6) })
+    }
+
+    fun setCaption(text: String) {
+        caption.text = text
+        thumb.root.contentDescription = text
     }
 }
 

@@ -7,11 +7,11 @@ package org.fcitx.fcitx5.android.ui.main.settings.theme
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import org.fcitx.fcitx5.android.data.theme.Theme
-import splitties.views.dsl.core.Ui
+import org.fcitx.fcitx5.android.ui.main.settings.category.SkinPreference
 import kotlin.math.sign
 
 abstract class ThemeListAdapter : RecyclerView.Adapter<ThemeListAdapter.ViewHolder>() {
-    class ViewHolder(val ui: Ui) : RecyclerView.ViewHolder(ui.root)
+    class ViewHolder(val ui: CaptionedUi<*>) : RecyclerView.ViewHolder(ui.root)
 
     val entries = mutableListOf<Theme>()
 
@@ -100,17 +100,18 @@ abstract class ThemeListAdapter : RecyclerView.Adapter<ThemeListAdapter.ViewHold
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
         ViewHolder(
             when (viewType) {
-                ADD_THEME -> NewThemeEntryUi(parent.context)
-                THEME -> ThemeThumbnailUi(parent.context)
+                ADD_THEME -> CaptionedUi(parent.context, NewThemeEntryUi(parent.context))
+                THEME -> CaptionedUi(parent.context, ThemeThumbnailUi(parent.context))
                 else -> throw IllegalArgumentException(INVALID_TYPE + viewType)
             }
         )
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         when (val it = getItemViewType(position)) {
-            ADD_THEME -> holder.ui.root.setOnClickListener { onAddNewTheme() }
-            THEME -> (holder.ui as ThemeThumbnailUi).apply {
+            ADD_THEME -> holder.ui.thumb.root.setOnClickListener { onAddNewTheme() }
+            THEME -> (holder.ui.thumb as ThemeThumbnailUi).apply {
                 val theme = entryAt(position)!!
+                holder.ui.setCaption(SkinPreference.listNameOf(theme))
                 setTheme(theme)
                 setChecked(
                     when (position) {

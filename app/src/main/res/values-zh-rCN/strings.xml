@@ -217,7 +217,7 @@
     <string name="ifb_remember_number_pad">记住上次用的数字键盘</string>
     <string name="ifb_letter_key_shape">字母键盘按键形状</string>
     <string name="ifb_grid_key_shape">九键按键形状</string>
-    <string name="ifb_number_pad_wide_punct">逗号、句号和数字键一样宽</string>
+    <string name="ifb_number_pad_wide_punct">九宫格数字键盘：逗号、句号加宽</string>
     <string name="ifb_key_shape_gboard">圆角（Gboard 样式）</string>
     <string name="ifb_key_shape_square">方角</string>
     <string name="ifb_key_shape_round">大圆角</string>

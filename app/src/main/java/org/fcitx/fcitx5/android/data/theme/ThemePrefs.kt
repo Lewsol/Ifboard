@@ -185,8 +185,8 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
 
     val gridKeyShape = enumList(R.string.ifb_grid_key_shape, "ifb_grid_key_shape", GridKeyShape.Square)
 
-    /** 九宫格数字键盘：逗号、句号和数字键一样宽。关掉是 Gboard 的排法 */
-    val numberPadWidePunct = switch(R.string.ifb_number_pad_wide_punct, "ifb_number_pad_wide_punct", true)
+    /** 九宫格数字键盘：逗号、句号和数字键一样宽。默认关，是 Gboard 的排法；只给需要的人开 */
+    val numberPadWidePunct = switch(R.string.ifb_number_pad_wide_punct, "ifb_number_pad_wide_punct", false)
 
     val keyRadius = int(
         R.string.key_radius, "key_radius", 7, 0, 48, "dp",
@@ -284,11 +284,13 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
             followSystemDayNightTheme.getValue()
         })
 
-    /** 从 1.7.4 以前升级上来、自己挑过皮肤的，键盘照旧用那套，不改成跟主色 */
-    fun keepChosenSkin() {
+    /**
+     * 新装的默认跟主色；从 1.7.4 以前更新上来、或者恢复了旧备份的，键盘颜色一点都不变，想用的自己打开。
+     * @param usedBefore 这次启动之前就存过设置
+     */
+    fun decideUnifiedColor(usedBefore: Boolean) {
         if (sharedPreferences.contains(unifiedColor.key)) return
-        val inUse = if (followSystemDayNightTheme.getValue()) listOf(lightModeTheme, darkModeTheme) else listOf(normalModeTheme)
-        unifiedColor.setValue(inUse.all { it.getValue().let { t -> t is Theme.Monet || t.name == it.defaultValue.name } })
+        unifiedColor.setValue(!usedBefore)
         if (!followSystemDayNightTheme.getValue()) unifiedDark.setValue(normalModeTheme.getValue().isDark)
     }
 
