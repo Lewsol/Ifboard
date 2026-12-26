@@ -65,7 +65,11 @@ public static class SyncInvite
         var url = relay.Contains("://", StringComparison.Ordinal) ? relay : $"https://{relay}";
         if (url.EndsWith("/health", StringComparison.Ordinal) && IsSelfHosted(url[..^7]))
             url = url[..^7];
-        if (ClipboardSyncService.NormalizeRelayUrl(url) == null) return null;
+        var normalized = ClipboardSyncService.NormalizeRelayUrl(url);
+        if (normalized == null) return null;
+        // 不加密的地址只许是局域网里的，和安卓端 ClipRelay.normalize 一致
+        var uri = new Uri(normalized);
+        if (uri.Scheme == "ws" && !SyncPolicy.IsLanHost(uri.Host)) return null;
         return new Parsed(code, url);
     }
 }

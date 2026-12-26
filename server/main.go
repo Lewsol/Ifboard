@@ -98,7 +98,7 @@ func (s *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store(w, r, parts[1:]); err != nil {
-		log.Print("存储操作失败", err)
+		log.Print("存储操作失败：", err)
 		w.WriteHeader(500)
 	}
 }
@@ -131,7 +131,7 @@ func main() {
 	go func() {
 		for now := range time.Tick(time.Minute) {
 			if err := s.cleanup(now); err != nil {
-				log.Print("清理过期数据失败", err)
+				log.Print("清理过期数据失败：", err)
 			}
 		}
 	}()

@@ -75,6 +75,29 @@ public class SyncInviteTests
     }
 
     [Theory]
+    [InlineData("http://relay.example.com", false)]
+    [InlineData("HTTP://relay.example.com:8080", false)]
+    [InlineData("ws://relay.example.com", false)]
+    [InlineData("http://203.0.113.5:9854", false)]
+    [InlineData("http://192.168.1.20:9854", true)]
+    [InlineData("ws://10.0.0.8:9854", true)]
+    [InlineData("http://nas.local:9854", true)]
+    [InlineData("http://nas:9854", true)]
+    [InlineData("http://100.100.1.2:9854", true)]
+    [InlineData("http://3405803781:9854", false)]
+    [InlineData("http://[fd00::8]:9854", true)]
+    [InlineData("https://relay.example.com", true)]
+    [InlineData("relay.example.com", true)]
+    public void PlainAddressesAreOnlyAcceptedOnTheLan(string relay, bool accepted)
+    {
+        const string code = "0CA2-ADJ7-B1MQ-N2WW-NPZC-ZR7H";
+        Assert.NotNull(SyncInvite.Parse(code));
+        Assert.Equal(accepted, SyncInvite.Parse($"{code}@{relay}") != null);
+        var selfHosted = $"{relay}/ifboard/{new string('a', 64)}";
+        Assert.Equal(accepted, SyncInvite.Parse($"{code}@{selfHosted}") != null);
+    }
+
+    [Theory]
     [InlineData("296d8a6a-0000-4cb8-839d-000000000000", true)]
     [InlineData(" 296D8A6A-0000-4CB8-839D-000000000000 ", true)]
     [InlineData("ABCD-EFGH-JKMN-PQRS-TVWX-YZ01", false)]

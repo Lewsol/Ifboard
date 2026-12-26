@@ -220,7 +220,9 @@ public static class SyncPolicy
             h.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
             h.EndsWith(".lan", StringComparison.OrdinalIgnoreCase) ||
             h.EndsWith(".home", StringComparison.OrdinalIgnoreCase) ||
-            h.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+            h.EndsWith(".internal", StringComparison.OrdinalIgnoreCase) ||
+            h.EndsWith(".home.arpa", StringComparison.OrdinalIgnoreCase) ||
+            (char.IsLetter(h[0]) && h.All(c => char.IsLetterOrDigit(c) || c == '-'))) // 不带点的本地主机名，安卓端同
         {
             return true;
         }
