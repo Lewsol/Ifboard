@@ -37,6 +37,8 @@ internal class ClipRelay(
     /** 中转发来文本 "pins"：别的设备改了剪贴板固定条目 */
     private val onPinsChanged: () -> Unit,
     private val onStateChanged: (connected: Boolean, unexpected: Boolean) -> Unit,
+    /** 别的设备留下的内容都补完了：可以把本机没发出去的补发出去 */
+    private val onReplayed: () -> Unit = {},
     private val isForeground: () -> Boolean = { true }
 ) {
     companion object {
@@ -50,6 +52,8 @@ internal class ClipRelay(
         private const val CONNECT_TIMEOUT_MS = 5_000L
         /** 发出 "sync" 后这么久没收到 "replayed"，说明连接已死（熄屏、切网后常见）：断开重连 */
         private const val SYNC_TIMEOUT_MS = 4_000L
+        /** 发出内容后等中转应答的时间：基数，另按每秒 50 KB 加上传完的时间 */
+        private const val CONFIRM_TIMEOUT_MS = 8_000L
 
         private val http by lazy {
             IfboardHttp.shared.newBuilder()
@@ -93,6 +97,31 @@ internal class ClipRelay(
         var syncCheck: Job? = null
         val opened = CompletableDeferred<Boolean>()
         var pinger: Job? = null
+
+        private var pings = 0L
+        private var pongs = 0L
+        private val waiting = ArrayList<Pair<Long, CompletableDeferred<Boolean>>>()
+
+        /** 发一个 ping；返回的等到它的 pong 才完成 */
+        @Synchronized
+        fun ping(): CompletableDeferred<Boolean> {
+            val d = CompletableDeferred<Boolean>()
+            if (ws?.send("ping") != true) return d.apply { complete(false) }
+            waiting += ++pings to d
+            return d
+        }
+
+        @Synchronized
+        fun pong() {
+            pongs++
+            waiting.removeAll { (n, d) -> (n <= pongs).also { if (it) d.complete(true) } }
+        }
+
+        @Synchronized
+        fun gone() {
+            waiting.forEach { it.second.complete(false) }
+            waiting.clear()
+        }
     }
 
     @Volatile
@@ -139,7 +168,7 @@ internal class ClipRelay(
                                 webSocket.cancel()
                                 break
                             }
-                            webSocket.send("ping")
+                            c.ping()
                         }
                     }
                 }
@@ -155,9 +184,12 @@ internal class ClipRelay(
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 c.lastRecvMs = System.currentTimeMillis()
-                if (text == "replayed") {
+                if (text == "pong") {
+                    c.pong()
+                } else if (text == "replayed") {
                     c.replaying = false
                     c.syncCheck?.cancel()
+                    runCatching(onReplayed).onFailure { Timber.w(it, "clip relay: replayed callback failed") }
                 } else if (text == "files") {
                     runCatching(onFilesChanged).onFailure { Timber.w(it, "clip relay: files callback failed") }
                 } else if (text == "pins") {
@@ -189,6 +221,7 @@ internal class ClipRelay(
             c.pinger?.cancel()
             c.syncCheck?.cancel()
             c.opened.complete(false)
+            c.gone()
             if (wasCurrent) conn = null
             notifyUnexpected = wasCurrent
         }
@@ -226,12 +259,21 @@ internal class ClipRelay(
         return withTimeoutOrNull(CONNECT_TIMEOUT_MS) { c.opened.await() } == true
     }
 
-    /** 发送一条密文；未连上或超过上限返回 false */
-    fun send(sealed: ByteArray): Boolean {
+    /**
+     * 发送一条密文，等到中转应答才算送达；未连上、超过上限或连接其实已断都返回 false。
+     * 只看 send 的返回值不行：刚切网、刚亮屏时连接早断了，写进去也不报错，内容就悄悄丢了。
+     */
+    suspend fun send(sealed: ByteArray): Boolean {
         if (sealed.size > MAX_MSG) return false
         val c = conn ?: return false
         if (!c.open) return false
-        return c.ws?.send(sealed.toByteString()) == true
+        if (c.ws?.send(sealed.toByteString()) != true) return false
+        val ok = withTimeoutOrNull(CONFIRM_TIMEOUT_MS + sealed.size / 50) { c.ping().await() }
+        if (ok == null) {
+            Timber.i("clip relay: no answer after send, reconnect")
+            c.ws?.cancel()
+        }
+        return ok == true
     }
 
     @Synchronized
@@ -248,6 +290,7 @@ internal class ClipRelay(
         c.pinger?.cancel()
         c.syncCheck?.cancel()
         c.opened.complete(false)
+        c.gone()
         runCatching { c.ws?.close(1000, null) }
         if (wasOpen) onStateChanged(false, false)
     }

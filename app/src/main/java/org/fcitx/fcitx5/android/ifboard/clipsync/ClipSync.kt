@@ -118,6 +118,9 @@ object ClipSync {
             historyBytes -= history.removeFirst().data.size
         }
     }
+    /** 没发出去的最新一条，连上以后补发（见 [flushOutbox]） */
+    private val outbox = ClipOutbox<HistItem>({ it.ts }, FRESH_MS)
+
     /** 局域网找不到电脑后，同一网络下这段时间内不再重复尝试（省电，弹键盘不再白等约 1.5 秒） */
     private const val LAN_RETRY_MS = 10_000L
     /** 「我不在局域网」标记最多 10 分钟写一次网盘 */
@@ -163,6 +166,7 @@ object ClipSync {
                 }
                 main.post { notifyPeers() }
             },
+            onReplayed = { if (!outbox.isEmpty) scope.launch { flushOutbox() } },
             isForeground = { keyboardVisible || activeTransfers.get() > 0 }
         )
     }
@@ -208,6 +212,9 @@ object ClipSync {
     ) {
         @Volatile
         var alive = true
+
+        /** 连上时电脑补来的内容都收完了 */
+        val caughtUp = CompletableDeferred<Unit>()
 
         /** 对方认得「只进历史」的内容 / 对方的固定条目摘要（旧版没有） */
         @Volatile
@@ -323,6 +330,7 @@ object ClipSync {
             resetRelayBackoff()
             davPutJob?.cancel()
             davPutJob = null
+            outbox.clear()
             unregisterNetworkCallback()
             closeSession()
             relay.close()
@@ -358,6 +366,7 @@ object ClipSync {
         // 旧钥匙下的连接 / 网盘缓存全部作废
         session?.let { dropSession(it, byUser = true) }
         davEtags.clear()
+        outbox.clear()
         lastLanFailMs = 0L
         bgLanFails = 0
         sp.edit().remove(PREF_PC_ADDRS).apply()
@@ -403,6 +412,7 @@ object ClipSync {
             } else if (online && SyncPlan.oneDriveOn() && System.currentTimeMillis() - lastCloudPoll > 30_000L) {
                 cloudPoll(force = false)
             }
+            flushOutbox()
         }
     }
 
@@ -546,9 +556,51 @@ object ClipSync {
     }
 
     /** 发给别的设备；返回经哪里送出去的，都不行时返回 null */
-    private suspend fun deliver(item: HistItem): String? = deliverOnce(item)?.also {
+    private suspend fun deliver(item: HistItem): String? = deliverOnce(item).also {
         // WebDAV 只是排上队，真传上去了才算（见 scheduleDavPut）
-        if (it != VIA_DAV) markKnown(item)
+        if (it != null && it != VIA_DAV) markDelivered(item)
+        // 截图另有自己的补发（见 sendScreenshots）
+        else if (!item.hist) outbox.put(item, lastClipTs(), System.currentTimeMillis())?.let { wait ->
+            scope.launch {
+                delay(wait)
+                flushOutbox(due = true)
+            }
+        }
+    }
+
+    private fun markDelivered(item: HistItem) {
+        markKnown(item)
+        if (!item.hist) outbox.delivered(item)
+    }
+
+    private val flushMutex = Mutex()
+
+    /**
+     * 补发没发出去的最新一条。先把别处的内容收完再决定发不发：别的设备有更新的，旧的就不能盖过去。
+     * [due] = 只在到了重试时间时才试（刚连上、换了网络时不用等）
+     */
+    private suspend fun flushOutbox(due: Boolean = false) {
+        fun next(due: Boolean = false) = outbox.take(lastClipTs(), System.currentTimeMillis(), due)
+        // 正在手动同步时由它负责
+        if (outbox.isEmpty || !isEnabled() || PrivateMode.active || fetch != null) return
+        if (!flushMutex.tryLock()) return
+        try {
+            next(due) ?: return
+            val online = hasInternet()
+            if (!online && !lanLikely()) return
+            val s = ensureSession()
+            if (s != null) withTimeoutOrNull(3_000L) { s.caughtUp.await() }
+            val up = online && ensureRelay() && relay.awaitOpen()
+            if (up) {
+                withTimeoutOrNull(4_000L) { while (relay.isReplaying) delay(50) } ?: return
+            } else if (s == null && online) pullDav(force = true)
+            val item = next() ?: return
+            Timber.i("clip sync: resend pending %s %dB", item.mime, item.data.size)
+            deliver(item)
+        } finally {
+            flushMutex.unlock()
+            if (!relayWanted()) scheduleRelayClose()
+        }
     }
 
     private const val VIA_DAV = "WebDAV"
@@ -577,7 +629,7 @@ object ClipSync {
         }
         if (item.hist && s != null && s.alive) return null
         if (!hasInternet()) {
-            setStatus("没有网络，${what.ifEmpty { "刚才复制的" }}还没同步")
+            setStatus(if (item.hist) "没有网络，截图还没同步" else "没有网络，刚才复制的等连上后补发")
             return null
         }
         if (SyncPlan.oneDriveOn()) {
@@ -1224,8 +1276,10 @@ object ClipSync {
         applyRemote(m, "云中转")
     }
 
+    private fun lastClipTs() = sp.getLong(PREF_LAST_CLIP_TS, 0L)
+
     private fun noteClipTs(ts: Long) {
-        if (ts > sp.getLong(PREF_LAST_CLIP_TS, 0L)) sp.edit().putLong(PREF_LAST_CLIP_TS, ts).apply()
+        if (ts > lastClipTs()) sp.edit().putLong(PREF_LAST_CLIP_TS, ts).apply()
     }
 
     // ------------------------------------------------------------------ LAN session
@@ -1335,6 +1389,10 @@ object ClipSync {
         if (keyboardVisible) scope.launch {
             if (ensureSession() == null && online) pullDav(force = true)
         }
+        if (!outbox.isEmpty) scope.launch {
+            delay(1_500L) // 刚换网时地址常常还没拿到
+            flushOutbox()
+        }
     }
 
     /** 当前网络的标识（换了 Wi-Fi / 切到移动数据时立即重新尝试局域网） */
@@ -1419,6 +1477,8 @@ object ClipSync {
             setStatus("已连接 ${session.peerName}（局域网）")
             startReader(session)
             startKeepAlive(session)
+            // 电脑先发完补给这边的内容，才会读到这个 ping：等到 pong 就说明收完了
+            send(session, ClipMessage.of("ping", "s" to s, "c" to c))
             if (pins != null && session.peerPins != null && session.peerPins != pins) scope.launch {
                 send(session, ClipMessage.of("pins", "s" to s, "c" to c, body = PinSync.encoded()))
             }
@@ -1480,6 +1540,7 @@ object ClipSync {
                     "ack" -> m.str("id")?.let { pendingAcks[it]?.complete(Unit) }
                     "peers" -> onPeers(s, m.body)
                     "syncreq" -> resendRecent(s)
+                    "pong" -> if (s.caughtUp.complete(Unit) && !outbox.isEmpty) scope.launch { flushOutbox() }
                     else -> handleXfer(s, m)
                 }
             }
@@ -1792,7 +1853,7 @@ object ClipSync {
                     val dav = IfboardSync.Dav(c.url, c.user, c.pass)
                     putWithFallback(dav, c, "clip-${deviceId()}.dat", sealed)
                     Timber.i("clip sync: dav put ok %s %dB", mimeOut, dataOut.size)
-                    markKnown(item)
+                    markDelivered(item)
                     recent.forEach { markKnown(it) }
                     setStatus("已通过 WebDAV 同步（未找到电脑）")
                 }.onFailure {
@@ -2944,9 +3005,12 @@ object ClipSync {
             pruneExpiredHistoryLocked(cutoff)
             history.filter { it.ts >= cutoff }
         }
+        // 已经有更新的内容（例如电脑上刚复制的）：旧的只进电脑的剪贴板面板，不盖掉正在用的
+        val stale = s.peerHist && items.none { !it.hist && it.ts >= lastClipTs() }
         for (it in items) {
             if (it.hist && !s.peerHist) continue
-            if (!send(s, clipMessage(s, it))) break
+            val out = if (stale && !it.hist) HistItem(it.id, it.mime, it.ts, it.data, it.file, hist = true) else it
+            if (!send(s, clipMessage(s, out))) break
             markKnown(it)
             delay(60)
         }

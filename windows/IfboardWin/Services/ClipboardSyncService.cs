@@ -654,14 +654,13 @@ public sealed partial class ClipboardSyncService : IDisposable
     {
         NoteClipTs(item.Ts);
         // 局域网和云中转同时发，各设备按 id 去重
-        var viaRelay = RelaySendAsync(item);
+        var viaRelay = RelayOrKeepAsync(item);
         var sent = await SendToSessionsAsync(item, excludeDevice: null);
         var relayed = await viaRelay;
         // 有设备不在局域网：经 OneDrive（已登录时）送过去；旧版手机写了「不在局域网」标记的仍走 WebDAV
         // 中转已送达的设备不再经网盘重复传；只为收不到中转的设备（旧版、没填地址）走网盘
         var cloud = CloudReady && OfflineWithoutRelay(relayed);
-        if (cloud)
-            await CloudPutClipAsync(item);
+        if (cloud && !await CloudPutClipAsync(item)) KeepForRetry(item);
         if (PhoneAwayWithoutRelay(relayed))
             ScheduleDavPut(item);
         if (sent > 0)
@@ -669,7 +668,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         else if (relayed)
             SetStatus("已通过云中转同步");
         else if (!PhoneAwayWithoutRelay(relayed) && !cloud)
-            SetStatus("已复制；手机弹出键盘时会通过局域网取回");
+            SetStatus(_relayWanted ? "云中转没连上，连上后会自动补发" : "已复制；手机弹出键盘时会通过局域网取回");
     }
 
     /// <summary>
@@ -894,17 +893,17 @@ public sealed partial class ClipboardSyncService : IDisposable
             if (n > 0) Log($"relayed {mime} {body.Length}B to {n} device(s)");
             // 有手机在外面：经网盘中转。内容本来就来自网盘时，其他手机可直接读原文件，不再重复上传
             // 经局域网或网盘收到的也转进云中转（没设中转的手机发来的内容，iPhone 等也能收到）；已在中转里的不再转
-            var relayed = viaRelay || await RelaySendAsync(relay);
+            var relayed = viaRelay || await RelayOrKeepAsync(relay);
             if (!viaDav && PhoneAwayWithoutRelay(relayed)) ScheduleDavPut(relay);
-            if (!viaDav && CloudReady && OfflineWithoutRelay(relayed, exclude: from))
-                await CloudPutClipAsync(relay);
+            if (!viaDav && CloudReady && OfflineWithoutRelay(relayed, exclude: from) && !await CloudPutClipAsync(relay))
+                KeepForRetry(relay);
         });
 
         if (hist)
         {
             // 手机截图：只进剪贴板面板，不换掉正在用的内容
             Log($"history only {mime} {body.Length}B from {peer}");
-            SetStatus($"已收到{peer}的截图，在剪贴板面板里");
+            SetStatus($"已收到{peer}的{(mime.StartsWith("image/", StringComparison.Ordinal) ? "截图" : "内容")}，在剪贴板面板里");
             return;
         }
 
@@ -1444,8 +1443,11 @@ public sealed partial class ClipboardSyncService : IDisposable
         return null;
     }
 
-    private void OnNetworkChanged(object? sender, EventArgs e) =>
+    private void OnNetworkChanged(object? sender, EventArgs e)
+    {
         _peerTimer?.Change(TimeSpan.FromSeconds(20), PeerRefresh);
+        _ = NudgeRelayAsync();
+    }
 
     /// <summary>把本机局域网地址加密写进网盘，供在另一层路由器后面、收不到广播的手机直连</summary>
     private async Task PublishPeerAsync()

@@ -71,10 +71,10 @@ public sealed partial class ClipboardSyncService
 
     // ---------------------------------------------------------------- 剪贴板
 
-    private async Task CloudPutClipAsync(ClipItem item)
+    private async Task<bool> CloudPutClipAsync(ClipItem item)
     {
         var od = OneDriveService.Current;
-        if (od == null) return;
+        if (od == null) return false;
         try
         {
             var m = ClipMessage.Of(item.Op,
@@ -82,12 +82,15 @@ public sealed partial class ClipboardSyncService
                 item.Data);
             await od.UploadAsync("ev/" + EventName(NowMs(), _deviceId, item.Id), ClipSyncCrypto.Seal(_keys.Enc, m.Encode()), _cts.Token);
             Log($"cloud put {item.Mime} {item.Data.Length}B");
+            _cloudPutId = item.Id;
             SetStatus("已经 OneDrive 同步给不在局域网的设备");
+            return true;
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             Log("cloud put failed " + Err(e));
             SetStatus("OneDrive 同步失败：" + e.Message);
+            return false;
         }
     }
 
