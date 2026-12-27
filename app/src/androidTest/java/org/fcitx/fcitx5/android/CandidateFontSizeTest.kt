@@ -102,8 +102,8 @@ class CandidateFontSizeTest {
                 bar.showGlideAlternates("good", listOf("food")) {}
                 bar.view.checkCandidate("good")
                 bar.view.checkCandidate("food")
-                bar.showCompletions(listOf("wang0326")) {}
-                bar.view.checkCandidate("wang0326")
+                bar.showCompletions(listOf("demo123")) {}
+                bar.view.checkCandidate("demo123")
 
                 assertEquals(floating, prefs.candidates.fontSize.getValue())
             }

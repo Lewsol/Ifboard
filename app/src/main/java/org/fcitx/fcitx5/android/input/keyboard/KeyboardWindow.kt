@@ -189,7 +189,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     }
 
     // ---------------------------------------------------------------- 数字 / 符号后的词条补全
-    // 打「wang0326」时，引擎遇到数字就把 wang 上屏、候选清空；这里改看光标前的整串，接着给出词条
+    // 打「demo123」时，引擎遇到数字就把 demo 上屏、候选清空；这里改看光标前的整串，接着给出词条
 
     private var tokenShown: String? = null
     private val tokenRunnable = Runnable { updateTokenCompletion() }
