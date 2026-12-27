@@ -410,6 +410,10 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
 
         /** 「?123」拆成「符」和「123」：一个去符号页，一个去九宫格数字 */
         val splitSymbolKey = switch(R.string.ifb_split_symbol_key, "ifb_split_symbol_key", false)
+        val numberKeyFirst = switch(R.string.ifb_number_key_first, "ifb_number_key_first", false) {
+            splitSymbolKey.getValue()
+        }
+
         val returnLongPress = enumList(
             R.string.ifb_return_long_press, "ifb_return_long_press",
             org.fcitx.fcitx5.android.input.keyboard.ReturnLongPress.Newline

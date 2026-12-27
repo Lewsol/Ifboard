@@ -946,6 +946,15 @@ object SettingsSearchCatalog {
             keywords = "符号 数字 九宫格 分开 拆开 ?123 fh sz fk"
         ),
         SearchableSettingItem(
+            id = "number_key_first",
+            category = SettingsCategory.Keys,
+            sectionTitle = "最下面一排",
+            title = "交换符号键和数字键的位置",
+            subtitle = "分成两个键后，左下角放「123」，右边放「符」",
+            targetKey = "ifb_number_key_first",
+            keywords = "符号 数字 分离 互换 顺序 左下角 123 fh sz jh"
+        ),
+        SearchableSettingItem(
             id = "return_long_press",
             category = SettingsCategory.Keys,
             sectionTitle = "最下面一排",

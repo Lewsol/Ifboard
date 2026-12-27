@@ -11,10 +11,20 @@ object BottomRow {
     /** 按下「符」一定去符号页，不管上次停在九宫格数字 */
     const val Symbols = "Symbols"
 
-    data class Options(val split: Boolean = false, val langRight: Boolean = false)
+    data class Options(
+        val split: Boolean = false,
+        val langRight: Boolean = false,
+        val numberFirst: Boolean = false
+    )
 
     fun current() = with(AppPrefs.getInstance().keyboard) {
-        Options(splitSymbolKey.getValue(), langKeyRight.getValue() && showLangSwitchKey.getValue())
+        val split = splitSymbolKey.getValue()
+
+        Options(
+            split = split,
+            langRight = langKeyRight.getValue() && showLangSwitchKey.getValue(),
+            numberFirst = split && numberKeyFirst.getValue()
+        )
     }
 
     /** 只动有「?123」的那一排，别的排原样 */
@@ -32,8 +42,11 @@ object BottomRow {
         for (d in row) when {
             !o.split || d.appearance.frame != null -> out += d
             isSymbolSwitch(d) -> {
-                out += LayoutSwitchKey("符", Symbols, if (five) 0.12f else 0.13f)
-                out += LayoutSwitchKey("123", NumberKeyboard.Name, if (five) 0.11f else 0.13f)
+                val symbols = LayoutSwitchKey("符", Symbols, if (five) 0.12f else 0.13f)
+                val numbers = LayoutSwitchKey("123", NumberKeyboard.Name, if (five) 0.11f else 0.13f)
+
+                out += if (o.numberFirst) numbers else symbols
+                out += if (o.numberFirst) symbols else numbers
             }
             five && d is ReturnKey && d.appearance.percentWidth > 0.13f -> out += ReturnKey(0.13f)
             else -> out += d

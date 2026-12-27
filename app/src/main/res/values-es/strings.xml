@@ -124,4 +124,5 @@
     <string name="i_do_not_need_it">No lo necesito</string>
     <string name="grant_permission">Otorgar permiso</string>
     <string name="update_table">Actualizar tabla</string>
+    <string name="ifb_number_key_first">Intercambiar las teclas de símbolos y números</string>
     </resources>

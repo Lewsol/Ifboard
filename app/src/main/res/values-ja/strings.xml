@@ -254,4 +254,5 @@
     <string name="flip_horizontally">左右反転</string>
     <string name="flip_vertically">上下反転</string>
     <string name="crop">切り取り</string>
+    <string name="ifb_number_key_first">記号キーと数字キーの位置を入れ替える</string>
     </resources>

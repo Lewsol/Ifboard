@@ -115,6 +115,7 @@
     <string name="ifb_lang_key_right">地球鍵放到右邊</string>
     <string name="ifb_lang_key_words">地球鍵顯示「中/英」</string>
     <string name="ifb_split_symbol_key">符號和數字分成兩個鍵</string>
+    <string name="ifb_number_key_first">交換符號鍵和數字鍵的位置</string>
     <string name="ifb_return_long_press">長按 Enter</string>
     <string name="ifb_return_newline">換行</string>
     <string name="ifb_return_floating">開關懸浮鍵盤</string>
