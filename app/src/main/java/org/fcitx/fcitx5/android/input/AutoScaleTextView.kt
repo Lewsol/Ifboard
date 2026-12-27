@@ -39,7 +39,10 @@ class AutoScaleTextView @JvmOverloads constructor(
         /**
          * scale both in X and Y axis, align center vertically
          */
-        Proportional
+        Proportional,
+
+        /** 候选词按行高和可用宽度等比缩小 */
+        Fit
     }
 
     var scaleMode = Mode.None
@@ -56,6 +59,19 @@ class AutoScaleTextView @JvmOverloads constructor(
     private var baselineY = 0.0f
     private var textScaleX = 1.0f
     private var textScaleY = 1.0f
+
+    override fun setTextSize(unit: Int, size: Float) {
+        val oldSize = textSize
+        super.setTextSize(unit, size)
+
+        // 手写候选格复用时，文字可能没变，字号变了也要重新测量
+        if (scaleMode == Mode.Fit && oldSize != textSize) {
+            needsMeasureText = true
+            needsCalculateTransform = true
+            requestLayout()
+            invalidate()
+        }
+    }
 
     override fun setText(charSequence: CharSequence?, bufferType: BufferType) {
         if (charSequence == null || !text.contentEquals(charSequence)) {
@@ -79,12 +95,16 @@ class AutoScaleTextView @JvmOverloads constructor(
         val widthSize = MeasureSpec.getSize(widthMeasureSpec)
         val heightMode = MeasureSpec.getMode(heightMeasureSpec)
         val heightSize = MeasureSpec.getSize(heightMeasureSpec)
-        val width = measureTextBounds().width() + paddingLeft + paddingRight
+        val textWidth = measureTextBounds().width()
+        val width = if (scaleMode == Mode.Fit && heightMode != MeasureSpec.UNSPECIFIED) {
+            ceil(textWidth * heightScale(heightSize - paddingTop - paddingBottom)).toInt()
+        } else textWidth
+        val paddedWidth = width + paddingLeft + paddingRight
         val height = ceil(fontMetrics.bottom - fontMetrics.top + paddingTop + paddingBottom).toInt()
         val maxHeight = if (maxHeight >= 0) maxHeight else Int.MAX_VALUE
         val maxWidth = if (maxWidth >= 0) maxWidth else Int.MAX_VALUE
         setMeasuredDimension(
-            measure(widthMode, widthSize, min(max(width, minimumWidth), maxWidth)),
+            measure(widthMode, widthSize, min(max(paddedWidth, minimumWidth), maxWidth)),
             measure(heightMode, heightSize, min(max(height, minimumHeight), maxHeight))
         )
     }
@@ -124,6 +144,12 @@ class AutoScaleTextView @JvmOverloads constructor(
         }
     }
 
+    // 按字体的上下界计算，同一行的字号不随具体字形变化
+    private fun heightScale(contentHeight: Int): Float {
+        val fontHeight = fontMetrics.bottom - fontMetrics.top
+        return if (fontHeight > contentHeight) contentHeight / fontHeight else 1f
+    }
+
     private fun calculateTransform(viewWidth: Int, viewHeight: Int) {
         val contentWidth: Int = viewWidth - paddingLeft - paddingRight
         val contentHeight: Int = viewHeight - paddingTop - paddingBottom
@@ -132,26 +158,15 @@ class AutoScaleTextView @JvmOverloads constructor(
         val textWidth: Float = textBounds.width().toFloat()
         val textTop: Float = fontMetrics.top
         val textHeight: Float = fontMetrics.bottom - fontMetrics.top
-        if (textWidth > contentWidth) {
-            when (scaleMode) {
-                Mode.None -> {
-                    textScaleX = 1.0f
-                    textScaleY = 1.0f
-                }
-                Mode.Horizontal -> {
-                    textScaleX = contentWidth / textWidth
-                    textScaleY = 1.0f
-                }
-                Mode.Proportional -> {
-                    val scale = contentWidth / textWidth
-                    textScaleX = scale
-                    textScaleY = scale
-                }
-            }
-        } else {
-            textScaleX = 1.0f
-            textScaleY = 1.0f
+
+        val widthScale = if (textWidth > contentWidth) contentWidth / textWidth else 1f
+        textScaleX = when (scaleMode) {
+            Mode.None -> 1f
+            Mode.Horizontal, Mode.Proportional -> widthScale
+            Mode.Fit -> min(widthScale, heightScale(contentHeight))
         }
+        textScaleY = if (scaleMode == Mode.Horizontal) 1f else textScaleX
+
         baselineX = calculateBaselineX(paddingLeft, contentWidth, textLeft, textWidth, textScaleX)
         baselineY = calculateBaselineY(paddingTop, contentHeight, textTop, textHeight, textScaleY)
     }

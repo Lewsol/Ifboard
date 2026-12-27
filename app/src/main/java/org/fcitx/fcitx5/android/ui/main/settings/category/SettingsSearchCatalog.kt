@@ -1055,6 +1055,15 @@ object SettingsSearchCatalog {
             keywords = "候选栏 横向 候选条 排列 candidate horizontal hx hxl"
         ),
         SearchableSettingItem(
+            id = "cand_font_size",
+            category = SettingsCategory.Candidates,
+            sectionTitle = "候选栏",
+            title = "候选词字体大小",
+            subtitle = "调整软键盘候选栏和展开面板的字号",
+            targetKey = "ifb_candidate_font_size",
+            keywords = "候选字号 候选字大小 候选词大小 候选栏字号 candidate font size hxzh ztdx"
+        ),
+        SearchableSettingItem(
             id = "cand_show_pinyin",
             category = SettingsCategory.Candidates,
             sectionTitle = "候选栏",

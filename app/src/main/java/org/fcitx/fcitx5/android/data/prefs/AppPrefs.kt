@@ -483,6 +483,9 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         /** 不给系统的手势区留空（见 KeyboardLayoutMetrics.systemBottomPx） */
         val flushBottom = switch(R.string.ifb_flush_bottom, "ifb_flush_bottom", false)
 
+        val candidateFontSize =
+            int(R.string.candidates_font_size, "ifb_candidate_font_size", 20, 12, 28, "sp")
+
         /** 候选词后面显示拼音（九键等方案会把拼音写在词后面）；默认关，关着时只藏拼音，其他提示照常显示 */
         val candidateShowPinyin =
             switch(R.string.ifb_candidate_show_pinyin, "ifb_candidate_show_pinyin", false)
