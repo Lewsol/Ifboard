@@ -39,6 +39,7 @@ object SettingNotes {
         "ifb_lang_key_right" to "放在句号和回车中间，右手拇指更好按",
         "ifb_lang_key_words" to "现在打的那种字大一些，看一眼就知道是中文还是英文",
         "ifb_split_symbol_key" to "「?123」变成「符」和「123」，各去各的键盘",
+        "ifb_number_key_first" to "分成两个键后，左下角放「123」，右边放「符」",
         "ifb_return_long_press" to "按住回车再松手就做这件事，往旁边滑能选另一个。回车是「发送」时，用它换行",
         "preferred_voice_input" to "系统默认是用键盘自带的语音。选了别的语音输入法，点麦克风、按住空格都会切过去；列表里没有的，先到系统的输入法设置里打开它",
         "expand_keypress_area" to "每行两端的空白也算最边上的键",

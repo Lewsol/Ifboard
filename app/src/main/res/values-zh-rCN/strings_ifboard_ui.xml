@@ -122,6 +122,7 @@
     <string name="ifb_lang_key_right">地球键放到右边</string>
     <string name="ifb_lang_key_words">地球键显示「中/英」</string>
     <string name="ifb_split_symbol_key">符号和数字分成两个键</string>
+    <string name="ifb_number_key_first">交换符号键和数字键的位置</string>
     <string name="ifb_return_long_press">长按回车</string>
     <string name="ifb_return_newline">换行</string>
     <string name="ifb_return_floating">开关悬浮键盘</string>

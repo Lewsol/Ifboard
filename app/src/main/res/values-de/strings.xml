@@ -161,4 +161,5 @@
     <string name="following_system_settings">Wie Systemeinstellungen</string>
     <string name="button_sound">Ton bei Tastendruck</string>
     <string name="button_sound_volume">Ton Tastendruck Lautstärke</string>
+    <string name="ifb_number_key_first">Symbol- und Zifferntaste vertauschen</string>
     </resources>

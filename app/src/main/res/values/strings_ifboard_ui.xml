@@ -122,6 +122,7 @@
     <string name="ifb_lang_key_right">Language key next to Return</string>
     <string name="ifb_lang_key_words">Show 中/英 on the language key</string>
     <string name="ifb_split_symbol_key">Separate symbol and number keys</string>
+    <string name="ifb_number_key_first">Swap the symbol and number keys</string>
     <string name="ifb_return_long_press">Long-press Return</string>
     <string name="ifb_return_newline">New line</string>
     <string name="ifb_return_floating">Toggle floating keyboard</string>

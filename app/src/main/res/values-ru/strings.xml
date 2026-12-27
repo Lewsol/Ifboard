@@ -318,4 +318,5 @@
     <string name="key_border_stroke">Включить обводку для границы клавиши</string>
     <string name="preferred_voice_input">Предпочтительный голосовой ввод</string>
     <string name="edit_text_playground">Тестовое поле EditText</string>
+    <string name="ifb_number_key_first">Поменять местами клавиши символов и цифр</string>
     </resources>

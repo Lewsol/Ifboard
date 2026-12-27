@@ -27,6 +27,23 @@ class BottomRowTest {
     }
 
     @Test
+    fun numberFirstSwapsBothLabelsAndTargets() {
+        val options = BottomRow.Options(split = true, numberFirst = true)
+
+        for (layout in listOf(text, T9Keyboard.Layout)) {
+            val keys = BottomRow.apply(layout, options).last().take(2)
+
+            assertEquals(listOf("123", "符"), keys.map { (it.appearance as KeyDef.Appearance.Text).displayText })
+            assertEquals(listOf(NumberKeyboard.Name, BottomRow.Symbols), targets(keys))
+        }
+    }
+
+    @Test
+    fun numberFirstKeepsCombinedKeyWhenSplitIsOff() {
+        assertEquals(text.last(), last(BottomRow.Options(numberFirst = true)))
+    }
+
+    @Test
     fun languageKeyMovesBetweenPeriodAndReturn() {
         val row = last(BottomRow.Options(langRight = true))
         assertEquals(1, row.count { it is LanguageKey })
