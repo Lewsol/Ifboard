@@ -1,6 +1,6 @@
 # Ifboard 自建中继
 
-在一台 Linux 主机上部署一个实例。Android 和 Windows 共用原有配对与加密协议。中继只接收消息和文件密文，能看到房间标识、设备号、时间和大小。它不会自动迁移 Cloudflare 上的数据。
+在一台 Linux 主机上部署一个实例。Android、Windows 和 iPhone / iPad 共用原有配对与加密协议。中继只接收消息和文件密文，能看到房间标识、设备号、时间和大小。它不会自动迁移 Cloudflare 上的数据。
 
 ## 启动
 

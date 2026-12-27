@@ -28,7 +28,7 @@
 - **纠错与滑行**：按偏时根据前后文纠正，手机上中英文都能滑行输入。
 - **词库**：雾凇拼音或万象词库，可选语法模型。学到的词可以查看和删除；安卓可以打开自动联想，接着猜下一个词。
 - **候选**：电脑上按 ↓ 可以展开更多候选词，用方向键或数字键选。
-- **外观**：键盘颜色可跟随当前应用，主色可调；横屏可左右分开，或加一块数字键（安卓）。皮肤可以导入和导出（安卓）；iPad 使用和系统键盘相近的排法。
+- **外观**：主色可调，键盘可以和软件用同一个颜色，也可以跟随当前应用；横屏可左右分开，或加一块数字键（安卓）。皮肤可以导入和导出（安卓）；iPad 使用和系统键盘相近的排法。
 - **语音、手写和翻译**（安卓）：语音可离线识别，也可以按住空格说话；手写支持手指和手写笔；翻译可在线、离线，或使用自己的接口。
 - **多设备同步**：剪贴板、截图、文件、词库和设置，发出前加密。
 - **隐私**：安卓可以打开隐私模式，不记词、不记剪贴板，也不同步。打字、学词、离线语音、离线翻译和手写认字都在本机完成。只有同步、下载、翻译、检查更新等功能会联网。
@@ -58,7 +58,7 @@
 | 方式 | 说明 |
 |---|---|
 | **Cloudflare**（推荐） | 速度最快，使用自己的免费账号，由向导部署 |
-| **[自建中继服务器](server/README.md)** | 1.7.4 起支持。Android 和 Windows 使用自己的服务器同步剪贴板、词库、设置和文件 |
+| **[自建中继服务器](server/README.md)** | 使用自己的服务器，同步剪贴板、词库、设置和文件。需要 1.7.4 或更新的版本 |
 | **OneDrive** | 登录微软账号即可 |
 | **WebDAV** | Koofr、坚果云或自建服务器 |
 | **同一个 Wi-Fi** | 不用账号，只同步剪贴板和文件 |
@@ -101,6 +101,7 @@
 
 安卓版基于 [Fcitx5 for Android（小企鹅输入法）](https://github.com/fcitx5-android/fcitx5-android) 0.1.3 开发，Windows 版的输入引擎由 [小狼毫](https://github.com/rime/weasel) 修改而来（GPL-3.0，源码在 [`windows-engine` 分支](https://github.com/Wlaina/Ifboard/tree/windows-engine)），iPhone 版使用 Rime 引擎。感谢这些开源项目。
 
+- 自建中继服务器由 [@Lewsol](https://github.com/Lewsol) 贡献。
 - 源代码使用 [LGPL-2.1-or-later](LICENSE) 协议（与原项目相同）。
 - [fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)、[librime-xcframework](https://github.com/ghostflyby/librime-xcframework)（iOS 版使用）、[fcitx5-rime](https://github.com/fcitx/fcitx5-rime)、[librime](https://github.com/rime/librime)、[librime-octagram](https://github.com/lotem/librime-octagram)
 - [雾凇拼音 rime-ice](https://github.com/iDvel/rime-ice)（GPL-3.0，含 `ifboard/data/rime_ice.schema.yaml`）
