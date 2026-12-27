@@ -325,8 +325,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         prefs.keyboard.expandKeypressArea,
         prefs.advanced.disableAnimation,
         prefs.advanced.ignoreSystemWindowInsets,
-        // 面板返回键位置、候选词后的拼音：重建键盘视图后表情 / 符号面板和候选栏才会按新设置排
+        // 重建键盘视图，让面板返回键位置、候选字号和拼音显示设置生效
         prefs.keyboard.panelBackButtonRight,
+        prefs.keyboard.candidateFontSize,
         prefs.keyboard.candidateShowPinyin,
     )
 

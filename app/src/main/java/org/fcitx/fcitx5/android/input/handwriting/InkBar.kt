@@ -15,7 +15,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.isVisible
 import org.fcitx.fcitx5.android.data.InputFeedbacks
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.input.AutoScaleTextView
 import org.fcitx.fcitx5.android.utils.rippleDrawable
 import splitties.dimensions.dp
 
@@ -55,18 +57,23 @@ class InkBar(ctx: Context, private val theme: Theme, private val onPick: (Int) -
         hint.isVisible = list.isEmpty()
         scroll.isVisible = list.isNotEmpty()
         while (row.childCount > list.size) row.removeViewAt(row.childCount - 1)
+
+        // 手写笔工具条会跨键盘重建复用，已有的候选也要更新字号
+        val fontSize = AppPrefs.getInstance().keyboard.candidateFontSize.getValue().toFloat()
         list.forEachIndexed { i, text ->
             val chip = row.getChildAt(i) as TextView? ?: chip(i).also { row.addView(it, LinearLayout.LayoutParams(-2, -1)) }
+            chip.textSize = fontSize
             chip.text = text
         }
+
         scroll.scrollTo(0, 0)
     }
 
-    private fun chip(i: Int) = TextView(context).apply {
-        textSize = 20f
+    private fun chip(i: Int) = AutoScaleTextView(context).apply {
+        scaleMode = AutoScaleTextView.Mode.Fit
         gravity = Gravity.CENTER
         isSingleLine = true
-        minWidth = dp(44)
+        minimumWidth = dp(44)
         setPadding(dp(12), 0, dp(12), 0)
         setTextColor(theme.candidateTextColor)
         background = rippleDrawable(theme.keyPressHighlightColor)

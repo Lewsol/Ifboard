@@ -24,8 +24,9 @@ import splitties.views.gravityCenter
 
 class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
 
-    /** 设置「候选词后面显示拼音」；改了会重建键盘视图，这里读一次就行 */
-    private val showPinyin = AppPrefs.getInstance().keyboard.candidateShowPinyin.getValue()
+    /** 修改候选字号或拼音显示设置会重建键盘视图，只需在创建时读取 */
+    private val keyboard = AppPrefs.getInstance().keyboard
+    private val showPinyin = keyboard.candidateShowPinyin.getValue()
 
     companion object {
         private val PINYIN = Regex("^~?[a-zA-Zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüêńňǹḿ'’ ]*[a-zA-Zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüêńňǹḿ][a-zA-Zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüêńňǹḿ'’ ]*$")
@@ -43,8 +44,8 @@ class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
     }
 
     private val text = view(::AutoScaleTextView) {
-        scaleMode = AutoScaleTextView.Mode.Proportional
-        textSize = 20f // sp
+        scaleMode = AutoScaleTextView.Mode.Fit
+        textSize = keyboard.candidateFontSize.getValue().toFloat()
         isSingleLine = true
         gravity = gravityCenter
         setTextColor(theme.candidateTextColor)

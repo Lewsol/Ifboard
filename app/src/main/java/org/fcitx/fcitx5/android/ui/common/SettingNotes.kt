@@ -93,6 +93,7 @@ object SettingNotes {
         "keyboard_bottom_padding_landscape" to "横屏时键盘底部与屏幕下边缘的距离",
         "keyboard_height_percent_base" to "「固定高度」在任何手机上都一样高",
         // ---- 候选词
+        "ifb_candidate_font_size" to "同时调整候选栏和展开面板的字号",
         "ifb_candidate_show_pinyin" to "九键等方案在候选词后面写上拼音",
         "ifb_preedit_inline" to "正在打的拼音直接写在光标处，键盘上边不再单独显示一条",
         "ifb_key_text_scale" to "只改按键上的字，不改键盘高度",

@@ -21,7 +21,6 @@ import android.view.inputmethod.InputMethodSubtype
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.ViewAnimator
 import android.widget.inline.InlineContentView
 import androidx.annotation.Keep
@@ -43,6 +42,7 @@ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.ifboard.Features
+import org.fcitx.fcitx5.android.input.AutoScaleTextView
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.State.ClickToAttachWindow
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.State.ClickToDetachWindow
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.State.Hidden
@@ -775,11 +775,14 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     }
 
     fun showGlideCandidates(candidates: List<String>) {
+        val fontSize = prefs.keyboard.candidateFontSize.getValue().toFloat()
         glidePreviewRow.removeAllViews()
+
         candidates.forEachIndexed { i, word ->
-            glidePreviewRow.addView(TextView(context).apply {
+            glidePreviewRow.addView(AutoScaleTextView(context).apply {
+                scaleMode = AutoScaleTextView.Mode.Fit
                 text = word
-                textSize = 18f
+                textSize = fontSize
                 typeface = if (i == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setTextColor(
                     if (i == 0) (theme.genericActiveBackgroundColor or 0xFF000000.toInt())
