@@ -16,6 +16,7 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceCategory
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceEnum
 import org.fcitx.fcitx5.android.input.BorderBeam
 import org.fcitx.fcitx5.android.input.keyboard.GboardFont
+import org.fcitx.fcitx5.android.input.preedit.PreeditPlace
 
 class ThemePrefs(sharedPreferences: SharedPreferences) :
     ManagedPreferenceCategory(R.string.theme, sharedPreferences) {
@@ -48,6 +49,9 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
         R.string.ifb_panel_corners, "ifb_panel_corners", true,
         summary = R.string.ifb_panel_corners_summary
     )
+
+    // Ifboard: 键盘上方那条拼音放在哪；在 PreeditPlacePreference 里用图选。没存过的见 [decidePreeditPlace]
+    val preeditPlace = enumList(R.string.ifb_preedit_place, "ifb_preedit_place", PreeditPlace.Classic)
 
     val keyRippleEffect = switch(R.string.key_ripple_effect, "key_ripple_effect", true)
 
@@ -99,6 +103,20 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
         R.string.ifb_follow_host, "ifb_follow_host_appearance", true,
         summary = R.string.ifb_follow_host_summary
     )
+
+    // Ifboard: 不跟随应用时，底板用整块主题色还是灰白。没存过的见 [decideThemePanel]
+    val themePanel = switch(
+        R.string.ifb_theme_panel, "ifb_theme_panel", true,
+        summary = R.string.ifb_theme_panel_summary
+    )
+
+    /**
+     * 早就关掉「跟随应用」的，眼前是整块主题色，保持原样；其余的以后关掉时留住灰白底板，别突然整块变色。
+     * 启动时就定下来：设置页一打开，系统会把默认值写进去，那时已经看不出选没选过
+     */
+    fun decideThemePanel() {
+        if (!sharedPreferences.contains(themePanel.key)) themePanel.setValue(!followHostAppearance.getValue())
+    }
 
     // Ifboard: 功能键、回车键保留主题色；关掉后整块键盘都跟着页面
     val keepKeyColor = switch(
@@ -292,6 +310,12 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
         if (sharedPreferences.contains(unifiedColor.key)) return
         unifiedColor.setValue(!usedBefore)
         if (!followSystemDayNightTheme.getValue()) unifiedDark.setValue(normalModeTheme.getValue().isDark)
+    }
+
+    /** 新装的默认贴着键盘、和候选对齐；更新上来的、恢复了旧备份的保持原样 */
+    fun decidePreeditPlace(usedBefore: Boolean) {
+        if (sharedPreferences.contains(preeditPlace.key)) return
+        preeditPlace.setValue(if (usedBefore) PreeditPlace.Classic else PreeditPlace.Attached)
     }
 
     val dayNightModePrefNames = setOf(

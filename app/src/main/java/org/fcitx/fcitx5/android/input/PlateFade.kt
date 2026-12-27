@@ -116,6 +116,43 @@ object PanelCorners {
         }
     }
 
+    /** [view] 在父视图里的外形（圆角 [r]），往里收 [inset]，写进 [out] */
+    fun shape(out: Path, view: View, r: Float, inset: Float) {
+        out.rewind()
+        out.addRoundRect(
+            view.left + inset, view.top + inset, view.right - inset, view.bottom + r,
+            (r - inset).coerceAtLeast(0f), (r - inset).coerceAtLeast(0f), Path.Direction.CW
+        )
+    }
+
+    /** 上沿有一段不画的亮边。[gap] 是那一段的左右，null 是整条都画 */
+    class GapRim(private val rim: Drawable, private val gap: () -> ClosedFloatingPointRange<Float>?) : Drawable() {
+        override fun onBoundsChange(bounds: Rect) {
+            rim.bounds = bounds
+        }
+
+        override fun draw(canvas: Canvas) {
+            val skip = gap() ?: return rim.draw(canvas)
+            val saved = canvas.save()
+            // 圆角很小的一截也在这一段下面，一起让开
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) canvas.clipOutRect(skip.start, 0f, skip.endInclusive, bounds.height() / 4f)
+            else @Suppress("DEPRECATION") canvas.clipRect(skip.start, 0f, skip.endInclusive, bounds.height() / 4f, android.graphics.Region.Op.DIFFERENCE)
+            rim.draw(canvas)
+            canvas.restoreToCount(saved)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            rim.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            rim.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+
     fun path(view: View, inset: Float = 0f) = Path().apply {
         val r = radius(view)
         addRoundRect(inset, inset, view.width - inset, view.height + r, r - inset, r - inset, Path.Direction.CW)

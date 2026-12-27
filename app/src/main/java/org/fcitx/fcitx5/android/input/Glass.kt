@@ -28,6 +28,7 @@ import timber.log.Timber
 import java.lang.reflect.Method
 import java.nio.ByteBuffer
 import java.util.function.Consumer
+import kotlin.math.roundToInt
 
 object Glass {
 
@@ -179,6 +180,14 @@ object Glass {
 
     /** 高光最浓的地方（最上沿）有多浓 */
     fun sheenTop(dark: Boolean) = (if (dark) SHEEN_DARK else SHEEN_LIGHT) / 255f
+
+    /** 贴在键盘上沿的小块没有高光那一层，把它并进底色里，看着才是同一块玻璃。返回颜色和浓度 */
+    fun withSheen(@ColorInt color: Int, alpha: Float, dark: Boolean): Pair<Int, Float> {
+        val s = sheenTop(dark)
+        val a = 1f - (1f - s) * (1f - alpha)
+        fun mix(shift: Int) = (((1f - s) * alpha * (color ushr shift and 0xff) + s * 255f) / a).roundToInt().coerceIn(0, 255) shl shift
+        return (color and 0xff000000.toInt() or mix(16) or mix(8) or mix(0)) to a
+    }
 
     /** 玻璃上半截的一层高光，盖在模糊背景上面、按键下面 */
     fun sheen(dark: Boolean, @ColorInt panel: Int) = Sheen(

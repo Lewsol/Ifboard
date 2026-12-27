@@ -378,6 +378,15 @@
     <string name="ifb_beam_custom">自己调</string>
     <string name="ifb_panel_corners">键盘顶部圆角</string>
     <string name="ifb_panel_corners_summary">上面两个角是圆的，关掉是直边</string>
+    <string name="ifb_preedit_place">拼音的位置</string>
+    <string name="ifb_preedit_place_summary">键盘上方那条拼音和第一个候选字怎么对齐</string>
+    <string name="ifb_preedit_place_inline">现在拼音写在输入框里，键盘上方不显示。到「候选与表情」关掉「拼音写在输入框里」才用得上</string>
+    <string name="ifb_preedit_place_classic">让开圆角</string>
+    <string name="ifb_preedit_place_align">候选跟着对齐</string>
+    <string name="ifb_preedit_place_attached">贴着键盘</string>
+    <string name="ifb_preedit_place_capsule">悬空小胶囊</string>
+    <string name="ifb_theme_panel">整块键盘用主题色</string>
+    <string name="ifb_theme_panel_summary">关掉时底板是干净的灰白色，只有功能键带颜色</string>
     <string name="ifb_follow_host">键盘颜色跟随应用</string>
     <string name="ifb_follow_host_summary">按正在用的应用自动选深浅。个别应用不对时，在键盘面板的「配色」里单独改</string>
     <string name="ifb_exact_color_service">Ifboard 精确取色</string>

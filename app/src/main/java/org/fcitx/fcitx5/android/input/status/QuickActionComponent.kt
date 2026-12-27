@@ -217,6 +217,11 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             }
             Type.Keyboard -> AppUtil.launchMainToKeyboard(context)
             Type.AppColor -> chooseAppColor(anchor)
+            Type.AppSquare -> {
+                val square = HostAppearance.toggleSquare()
+                notifyEntriesChanged()
+                toast(if (square) "在这个应用里，键盘顶部用直角了" else "在这个应用里，键盘顶部变回圆角了")
+            }
             Type.Resize -> {
                 windowManager.attachWindow(KeyboardWindow)
                 inputView.startResize()

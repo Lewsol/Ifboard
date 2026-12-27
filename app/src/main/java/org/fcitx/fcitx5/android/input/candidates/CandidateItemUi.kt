@@ -65,6 +65,19 @@ class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
         })
     }
 
+    private var lead: Int? = null
+
+    /** 字从格子左边 [px] 处开始，好和上面的拼音对齐；null 是照常居中 */
+    fun setLead(px: Int?) {
+        if (lead == px) return
+        lead = px
+        val side = root.paddingRight
+        root.setPadding(px ?: side, root.paddingTop, side, root.paddingBottom)
+        text.layoutParams = (text.layoutParams as android.widget.FrameLayout.LayoutParams).apply {
+            gravity = if (px == null) android.view.Gravity.CENTER else android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+        }
+    }
+
     private val pickedBackground by lazy {
         val color = theme.genericActiveBackgroundColor
         android.graphics.drawable.InsetDrawable(

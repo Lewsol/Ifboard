@@ -182,11 +182,12 @@ object ThemeManager {
 
     /** 只动壁纸取色主题；用户自己挑的预设、自定义主题保持原样 */
     private fun Theme.withPlate() =
-        if (prefs.followHostAppearance.getValue() && this is Theme.Monet && !hostLook.wallpaper) onNeutralPlate(keepKeys) else this
+        if (this is Theme.Monet && (if (prefs.followHostAppearance.getValue()) !hostLook.wallpaper else !prefs.themePanel.getValue())) onNeutralPlate(keepKeys)
+        else this
 
     @Keep
     private val onThemePrefsChange = ManagedPreferenceProvider.OnChangeListener { key ->
-        if (key == prefs.accentOnKeyboard.key || key == prefs.keepKeyColor.key || prefs.dayNightModePrefNames.contains(key)) {
+        if (key == prefs.accentOnKeyboard.key || key == prefs.keepKeyColor.key || key == prefs.themePanel.key || prefs.dayNightModePrefNames.contains(key)) {
             activeTheme = evaluateActiveTheme()
         } else {
             if (key == prefs.followHostAppearance.key) {
@@ -210,6 +211,8 @@ object ThemeManager {
     fun init(configuration: Configuration, usedBefore: Boolean) {
         isDarkMode = configuration.isDarkMode()
         prefs.decideUnifiedColor(usedBefore)
+        prefs.decidePreeditPlace(usedBefore)
+        prefs.decideThemePanel()
         // fire all `OnThemeChangedListener`s on theme preferences change
         prefs.registerOnChangeListener(onThemePrefsChange)
         AppPrefs.getInstance().advanced.appAccent.registerOnChangeListener(onAccentChange)

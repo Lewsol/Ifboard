@@ -92,10 +92,19 @@ class HorizontalCandidateComponent :
         )
     }
 
+    /** 第一个候选字离候选栏左边多远，和上面的拼音对齐；null 是照常居中 */
+    var lead: Int? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            if (adapter.itemCount > 0) adapter.notifyItemChanged(0)
+        }
+
     val adapter: HorizontalCandidateViewAdapter by lazy {
         object : HorizontalCandidateViewAdapter(theme) {
             override fun onBindViewHolder(holder: CandidateViewHolder, position: Int) {
                 super.onBindViewHolder(holder, position)
+                holder.ui.setLead(if (position == 0) lead else null)
                 holder.itemView.setOnClickListener {
                     val engineIndex = engineIdx.getOrElse(holder.idx) { holder.idx }
                     if (engineIndex >= 0) {

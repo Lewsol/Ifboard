@@ -96,6 +96,58 @@ object HostAppearance {
     private fun autoKey(pkg: String) = "auto|$pkg|${if (ThemeManager.isSystemDark) "night" else "day"}"
     private fun choiceKey(pkg: String) = "set|$pkg"
 
+    /** 这个输入框自己报过的字色。同一个应用里可以有的页面深、有的页面浅 */
+    private fun fieldTextKey(pkg: String) = "$FIELD_TEXT$pkg|${if (ThemeManager.isSystemDark) "night" else "day"}|$currentField"
+
+    /** 以前记下的字色：先看这个输入框自己的；没报过就看整个应用的，但各页面说法不一时不能拿来猜 */
+    private fun textRecord(pkg: String): String? =
+        sp.getString(fieldTextKey(pkg), null) ?: sp.getString(autoKey(pkg), null)?.takeIf { it != MIXED }
+
+    private fun rememberText(pkg: String, now: String) {
+        val app = mergeText(sp.getString(autoKey(pkg), null), sp.getString(fieldTextKey(pkg), null), now)
+        sp.edit {
+            if (!sp.contains(fieldTextKey(pkg))) trim(FIELD_TEXT)
+            putString(fieldTextKey(pkg), now)
+            putString(autoKey(pkg), app)
+        }
+    }
+
+    /**
+     * 整个应用该记成什么
+     * @param app 应用原来的记录
+     * @param field 这个输入框原来的记录
+     */
+    internal fun mergeText(app: String?, field: String?, now: String): String = when {
+        app == null || app == now -> now
+        // 同一个输入框变了：应用自己换了深浅，以前的都过时了
+        field != null && field != now -> now
+        // 只差是不是壁纸色，深浅一样
+        app != MIXED && decode(app).dark == decode(now).dark -> now
+        else -> MIXED
+    }
+
+    // ---------------------------------------------------------------- 按应用用直角
+
+    private fun squareKey(pkg: String) = "$SQUARE$pkg"
+
+    /** 正在输入的应用要不要用直角 */
+    val squareHere: Boolean get() = currentPkg?.let { sp.contains(squareKey(it)) } == true
+
+    /** 「此应用直角」只在总开关开着、知道是哪个应用时有用 */
+    val canSquare: Boolean get() = currentPkg != null && ThemeManager.prefs.panelCorners.getValue()
+
+    /** @return 改完以后是不是直角 */
+    fun toggleSquare(): Boolean {
+        val pkg = currentPkg ?: return false
+        setSquare(pkg, !squareHere)
+        keyboard()?.refreshShape()
+        return squareHere
+    }
+
+    fun setSquare(pkg: String, on: Boolean) = sp.edit { if (on) putBoolean(squareKey(pkg), true) else remove(squareKey(pkg)) }
+
+    fun squareApps(): List<String> = sp.all.keys.filter { it.startsWith(SQUARE) }.map { it.removePrefix(SQUARE) }
+
     /** 横屏时一边常是摄像头的黑边，和竖屏分开记 */
     private val turned
         get() = if (appContext.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) "|land" else ""
@@ -116,7 +168,7 @@ object HostAppearance {
         val plate = Plate.decode(s.substringBefore('|')) ?: return null
         // 鲜艳的颜色是那一个页面才有的，不能带到别的输入框去
         if (here == null && plate.vivid) return null
-        val text = sp.getString(autoKey(pkg), null) ?: return plate
+        val text = textRecord(pkg) ?: return plate
         return plate.takeIf { s.substringAfter('|', "") == text || PlateColor.readable(it.color, decode(text).dark!!) }
     }
 
@@ -143,7 +195,7 @@ object HostAppearance {
         sp.getString(choiceKey(pkg), null)?.let { n -> Choice.entries.find { it.name == n } } ?: Choice.Auto
 
     private fun lookFor(pkg: String): HostLook {
-        val auto = sp.getString(autoKey(pkg), null)?.let(::decode) ?: HostLook()
+        val auto = textRecord(pkg)?.let(::decode)?.takeIf { believable(pkg, it.dark) } ?: HostLook()
         return when (choiceOf(pkg)) {
             Choice.Auto -> {
                 // 关掉精确取色以后，以前取到的也不再用
@@ -193,9 +245,12 @@ object HostAppearance {
         currentPkg = pkg
         currentField = info.fieldId
         textDark = null
+        keyboard()?.refreshShape()
         // 键盘画出来之前先去读，第一次就能用上
         if (pkg != null) {
-            declaredPage(pkg, hostDark(pkg, ThemeManager.isSystemDark))
+            declaredPage(pkg, true)
+            declaredPage(pkg, false)
+            if (!ThemeManager.isSystemDark) declaredPage(pkg, true, night = true)
         }
         lookPending = false
         if (!ThemeManager.prefs.followHostAppearance.getValue()) return
@@ -227,10 +282,10 @@ object HostAppearance {
         waitingFor = null
         if (stopMonitor && ic != null) worker.execute { ic.requestCursorUpdates(0) }
         if (dark == null) return false
-        textDark = dark
+        textDark = dark.takeIf { believable(pkg, dark) }
         // 猜的颜色和字色配不上，是猜错了
-        if (!seen && fresh?.let { PlateColor.readable(it.color, dark) } == false) fresh = null
-        sp.edit { putString(autoKey(pkg), encode(HostLook(dark, wallpaper))) }
+        if (!seen && fresh?.let { p -> textDark?.let { PlateColor.readable(p.color, it) } } == false) fresh = null
+        rememberText(pkg, encode(HostLook(dark, wallpaper)))
         // 还没露面、截图也快好了：等它来了一起换，少重建一次键盘
         if (holding) lookPending = true else apply(lookFor(pkg))
         return true
@@ -275,6 +330,7 @@ object HostAppearance {
     fun onWindowVisible(visible: Boolean) {
         windowVisible = visible
         if (!visible) {
+            touched = false
             doubt = null
             behindDoubted = false
             fresh = null
@@ -312,19 +368,38 @@ object HostAppearance {
     /** 键盘后面垫着应用的品牌色：玻璃要盖浓，不然整块键盘都染上颜色 */
     private fun onBrand(pkg: String) = pages[pageKey(pkg, hostDark(pkg, ThemeManager.isSystemDark))] == AppPage.BRAND
 
-    /** 键盘的深浅可以单独指定，这里要看应用自己的 */
-    private fun hostDark(pkg: String, keyboardDark: Boolean) =
-        textDark ?: sp.getString(autoKey(pkg), null)?.let(::decode)?.dark ?: keyboardDark
+    /**
+     * 键盘的深浅可以单独指定，这里要看应用自己的。
+     * 关掉「跟随应用」以后不再问字色，以前记的可能早就过时：应用自己也写明有这种底色才信，不然和键盘保持一致
+     */
+    private fun hostDark(pkg: String, keyboardDark: Boolean): Boolean {
+        val told = textDark ?: textRecord(pkg)?.let(::decode)?.dark?.takeIf { believable(pkg, it) } ?: return keyboardDark
+        return if (ThemeManager.prefs.followHostAppearance.getValue() || declares(pkg, told) == true) told else keyboardDark
+    }
 
-    private fun pageKey(pkg: String, dark: Boolean) =
-        "$PAGE|$pkg|${if (ThemeManager.isSystemDark) "night" else "day"}|$dark"
+    /**
+     * 浅色的字多半说明页面是深的，但也可能只是写在彩色标题栏上。
+     * 系统是浅色、应用写明的底色全是浅的、连深色模式都没有做，就不信
+     */
+    private fun believable(pkg: String, dark: Boolean?) = dark != true || ThemeManager.isSystemDark ||
+        trustLightText(declares(pkg, false), declares(pkg, true), declares(pkg, true, night = true))
+
+    /** 三项分别是应用写明了：浅色底、深色底、夜间的深色底。没读到是 null */
+    internal fun trustLightText(light: Boolean?, dark: Boolean?, nightDark: Boolean?) =
+        !(light == true && dark == false && nightDark == false)
+
+    /** 应用有没有写明这种深浅的底色；还没读到时为 null */
+    private fun declares(pkg: String, dark: Boolean, night: Boolean = ThemeManager.isSystemDark): Boolean? =
+        pages[pageKey(pkg, dark, night)]?.let { it != UNDECLARED && it != AppPage.BRAND }
+
+    private fun pageKey(pkg: String, dark: Boolean, night: Boolean = ThemeManager.isSystemDark) =
+        "$PAGE|$pkg|${if (night) "night" else "day"}|$dark"
 
     /** 应用在主题里写明的底色，或者 [AppPage.SHOW_THROUGH]；读过的记着，应用更新后重读 */
-    private fun declaredPage(pkg: String, dark: Boolean): Int? {
-        val key = pageKey(pkg, dark)
+    private fun declaredPage(pkg: String, dark: Boolean, night: Boolean = ThemeManager.isSystemDark): Int? {
+        val key = pageKey(pkg, dark, night)
         pages[key]?.let { return it.takeIf { c -> c != UNDECLARED } }
         if (!pagesAsked.add(key)) return null
-        val night = ThemeManager.isSystemDark
         pageReader.execute {
             val app = FcitxApplication.getInstance()
             val version = runCatching { app.packageManager.getPackageInfo(pkg, 0).lastUpdateTime }.getOrDefault(0L)
@@ -338,6 +413,7 @@ object HostAppearance {
             HostColorService.trace { "page $pkg dark=$dark ${Integer.toHexString(color)}" }
             main.post {
                 pages[key] = color
+                if (pkg == currentPkg) recheckText(pkg)
                 if (color != UNDECLARED && pkg == currentPkg) keyboard()?.let {
                     it.invalidate()
                     if (color == AppPage.BRAND) it.fadeGlassTo(glassAlpha(it.theme.backgroundColor))
@@ -345,6 +421,14 @@ object HostAppearance {
             }
         }
         return null
+    }
+
+    /** 刚读到应用写明的底色：先前信了的字色可能不该信 */
+    private fun recheckText(pkg: String) {
+        if (textDark != null && !believable(pkg, textDark)) textDark = null
+        if (!ThemeManager.prefs.followHostAppearance.getValue() || touched || ThemeManager.hostLook.dark != true) return
+        if (believable(pkg, true)) return
+        if (holding) lookPending = true else apply(lookFor(pkg))
     }
 
     private val pages = HashMap<String, Int>()
@@ -447,7 +531,7 @@ object HostAppearance {
                 val pkg = currentPkg ?: return
                 lastShot = now
                 // 颜色一直没变过的应用照记住的来，不用等
-                watchFirstFrame(decor, savedPlate(pkg)?.vivid != false || sp.getInt(steadyKey(pkg), 0) < STEADY_TIMES)
+                watchFirstFrame(decor, webField || savedPlate(pkg)?.vivid != false || sp.getInt(steadyKey(pkg), 0) < STEADY_TIMES)
                 service.sampleBefore(navBar, sp.getInt(topKey, 0)) { g ->
                     main.post {
                         onGuess(pkg, g)
@@ -503,9 +587,16 @@ object HostAppearance {
     private fun onGuess(pkg: String, g: HostColorService.Guess) {
         if (currentPkg != pkg || touched || fresh != null) return
         guess = g
-        fresh = pickGuess(sp.getString(guessKey(pkg), null), savedPlate(pkg), g, textDark) ?: return
+        val learned = sp.getString(guessKey(pkg), null)
+        fresh = pickGuess(learned, savedPlate(pkg).takeIf { trustSaved(webField, learned) }, g, textDark) ?: return
         apply(lookFor(pkg))
     }
+
+    /**
+     * 网页的输入框编号都一样，记住的是上一个网页的颜色，不能拿来比。
+     * 除非对过答案、页面上哪儿都没有真正的颜色：浏览器会在键盘上面插一条自己的工具条，它的颜色不跟着网页走
+     */
+    internal fun trustSaved(web: Boolean, learned: String?) = !web || learned == GUESS_NONE
 
     /**
      * 露面前该用哪个颜色
@@ -661,8 +752,9 @@ object HostAppearance {
     fun glassAlpha(@ColorInt panel: Int): Float {
         val prefs = ThemeManager.prefs
         if (!prefs.glassAuto.getValue()) return Glass.manualAlpha(prefs.glassClear.getValue())
-        if (!ThemeManager.prefs.followHostAppearance.getValue()) return Glass.ALPHA
         val pkg = currentPkg
+        if (!ThemeManager.prefs.followHostAppearance.getValue())
+            return if (pkg != null && onBrand(pkg)) Glass.ALPHA_MAX else Glass.ALPHA
         if (pkg == null || ThemeManager.hostLook.plate == null)
             return if (ThemeManager.hostMismatch || pkg != null && onBrand(pkg)) Glass.ALPHA_MAX else Glass.ALPHA_UNSEEN
         // 后面就是壁纸、图片：玻璃本来就该透着它，盖浓了反而看不出是玻璃
@@ -704,7 +796,7 @@ object HostAppearance {
                 remove(key)
                 remove(lastKey(pkg))
             } else {
-                val value = plate.encode() + "|" + sp.getString(autoKey(pkg), "")
+                val value = plate.encode() + "|" + textRecord(pkg).orEmpty()
                 putString(key, value)
                 putString(lastKey(pkg), value)
             }
@@ -741,6 +833,12 @@ object HostAppearance {
 
     /** 读法变了就换个名字，以前记的不再用 */
     private const val PAGE = "page3"
+
+    private const val FIELD_TEXT = "text|"
+    private const val SQUARE = "square|"
+
+    /** 同一个应用里有的输入框说深、有的说浅 */
+    internal const val MIXED = "mixed"
 
     /** 应用没有写明底色 */
     private const val UNDECLARED = 0

@@ -379,6 +379,15 @@
     <string name="ifb_beam_custom">自己調</string>
     <string name="ifb_panel_corners">鍵盤頂部圓角</string>
     <string name="ifb_panel_corners_summary">鍵盤上面兩個角是圓的，像一塊獨立的面板。關閉後是直邊</string>
+    <string name="ifb_preedit_place">拼音的位置</string>
+    <string name="ifb_preedit_place_summary">鍵盤上方那條拼音和第一個候選字怎麼對齊</string>
+    <string name="ifb_preedit_place_inline">現在拼音寫在輸入框裡，鍵盤上方不顯示。到「候選與表情」關掉「拼音寫在輸入框裡」才用得上</string>
+    <string name="ifb_preedit_place_classic">讓開圓角</string>
+    <string name="ifb_preedit_place_align">候選跟著對齊</string>
+    <string name="ifb_preedit_place_attached">貼著鍵盤</string>
+    <string name="ifb_preedit_place_capsule">懸空小膠囊</string>
+    <string name="ifb_theme_panel">整塊鍵盤用主題色</string>
+    <string name="ifb_theme_panel_summary">關閉時底板是乾淨的灰白色，只有功能鍵帶顏色</string>
     <string name="ifb_follow_host">鍵盤顏色跟隨應用</string>
     <string name="ifb_follow_host_summary">依正在使用的應用自動選深淺。個別應用不對時，在鍵盤面板的「配色」裡單獨改</string>
     <string name="ifb_exact_color_service">Ifboard 精確取色</string>

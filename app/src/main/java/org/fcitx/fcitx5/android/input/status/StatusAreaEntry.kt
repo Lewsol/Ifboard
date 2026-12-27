@@ -43,6 +43,8 @@ sealed class StatusAreaEntry(
             SwitchInputMethod,
             // 给当前应用单独指定键盘深浅（见 HostAppearance）
             AppColor,
+            // 圆角外面颜色对不上的应用，单独用直角
+            AppSquare,
             // 直接在键盘上拖着调高度
             Resize,
             Handwriting,

@@ -115,6 +115,12 @@ class InputView(
 
     companion object {
         const val FLOATING_CORNER_DP = 18f
+
+        /** 和拼音对齐时，第一个候选字离候选栏左边多远；和原来格子里居中的位置差不多 */
+        private const val CANDIDATE_LEAD_DP = 14
+
+        /** 拼音是小胶囊时离键盘多高 */
+        private const val PREEDIT_LIFT_DP = 6
         private const val FLOATING_SWITCH_ANIM_MS = 280L
         private const val ONE_HANDED_ANIM_MS = 260L
         private const val FLOATING_HANDLE_HEIGHT_DP = 28
@@ -169,6 +175,15 @@ class InputView(
         service.updateFloatingWindowState()
     }
 
+    private val preeditCapsule get() = preedit.place == org.fcitx.fcitx5.android.input.preedit.PreeditPlace.Capsule
+
+    /** 和候选对齐的两种样子紧挨着键盘上沿，颜色要和那里一样 */
+    private fun preeditTint(alpha: Float) = when (preedit.place) {
+        org.fcitx.fcitx5.android.input.preedit.PreeditPlace.Align,
+        org.fcitx.fcitx5.android.input.preedit.PreeditPlace.Attached -> Glass.withSheen(preedit.bkgColor, alpha, theme.isDark)
+        else -> preedit.bkgColor to alpha
+    }
+
     private fun applyGlass() {
         // Ifboard liquid glass: blur the app behind the keyboard, keep keys opaque
         val cornerDp = if (isFloating) FLOATING_CORNER_DP else 0f
@@ -180,11 +195,13 @@ class InputView(
             customBackground.imageDrawable = Glass.sheen(theme.isDark, theme.backgroundColor)
             updateGlassFoot()
             if (keyBorder) {
+                val (preeditColor, preeditAlpha) = preeditTint(alpha)
                 Glass.applyBackgroundBlur(
                     preedit.ui.root,
-                    preedit.bkgColor,
-                    alpha,
-                    topCornerRadiusDp = PreeditComponent.CORNER_RADIUS_DP,
+                    preeditColor,
+                    preeditAlpha,
+                    cornerRadiusDp = if (preeditCapsule) PreeditComponent.CAPSULE_RADIUS_DP else 0f,
+                    topCornerRadiusDp = if (preeditCapsule) null else PreeditComponent.CORNER_RADIUS_DP,
                     host = this
                 )
             }
@@ -230,7 +247,7 @@ class InputView(
         glass = alpha
         fun tint(a: Float) {
             Glass.retint(keyboardView, theme.backgroundColor, a)
-            if (keyBorder) Glass.retint(preedit.ui.root, preedit.bkgColor, a)
+            if (keyBorder) preeditTint(a).let { (c, t) -> Glass.retint(preedit.ui.root, c, t) }
         }
         glassAnimator?.cancel()
         if (AppPrefs.getInstance().advanced.disableAnimation.getValue()) return tint(alpha)
@@ -942,8 +959,26 @@ class InputView(
         }
     }
 
+    private val floatingRim by lazy { rimWithGap(floatingRimDrawable) }
+
     /** 顶上两个角是圆的；用户可以在设置里关掉 */
-    private val rounded = ThemeManager.prefs.panelCorners.getValue()
+    private var rounded = wantsRounded()
+
+    private fun wantsRounded() = ThemeManager.prefs.panelCorners.getValue() && !HostAppearance.squareHere
+
+    /** 换了应用，或者给这个应用改了圆角、直角 */
+    fun refreshShape() {
+        if (rounded == wantsRounded()) return
+        rounded = !rounded
+        // 键盘没露面时改玻璃的圆角，有的手机会丢掉颜色层、底变黑，所以整块换新的
+        if (glass != null) {
+            keyboardView.background = null
+            applyGlass()
+        }
+        updateKeyboardSize()
+        invalidate()
+    }
+
     private var cornerPlate = ThemeManager.hostLook.plate
 
     /** 换了输入框：圆角外面的颜色可能不一样，圆角本身不变 */
@@ -974,7 +1009,33 @@ class InputView(
         beam?.finish()
     }
 
-    private val panelRim by lazy { PanelCorners.Rim(keyboardView, theme.isDark) }
+    private val panelRim by lazy { rimWithGap(PanelCorners.Rim(keyboardView, theme.isDark)) }
+
+    /** 键盘顶角现在多圆；直角是 0 */
+    private fun cornerDp(floating: Boolean) = if (floating) FLOATING_CORNER_DP else if (rounded) PanelCorners.RADIUS_DP else 0f
+
+    private var preeditSpot = org.fcitx.fcitx5.android.input.preedit.PreeditSpot(0, null, 0, 0)
+
+    /** 拼音条贴着圆角时和键盘连成一片，中间不画那条亮边 */
+    private fun rimWithGap(rim: android.graphics.drawable.Drawable) = PanelCorners.GapRim(rim) {
+        val root = preedit.ui.root
+        if (preeditSpot.shift <= 0 || !root.isVisible) null
+        else (root.left - keyboardView.left).toFloat()..(root.right - keyboardView.left).toFloat()
+    }
+
+    private val preeditClip = android.graphics.Path()
+
+    /** 拼音条伸到圆角后面的那一截只补圆角外面的缺口，不能叠到键盘上：玻璃和半透明的键盘会透出来 */
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        if (preeditSpot.shift <= 0 || child !== preedit.ui.root) return super.drawChild(canvas, child, drawingTime)
+        PanelCorners.shape(preeditClip, keyboardView, dp(cornerDp(isFloating)), dp(1f))
+        val saved = canvas.save()
+        @Suppress("DEPRECATION")
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) canvas.clipOutPath(preeditClip)
+        else canvas.clipPath(preeditClip, Region.Op.DIFFERENCE)
+        return super.drawChild(canvas, child, drawingTime).also { canvas.restoreToCount(saved) }
+    }
+
     private val outsidePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun dispatchDraw(canvas: Canvas) {
@@ -1123,7 +1184,11 @@ class InputView(
             }
         }
 
-        preedit.ui.roomWidth = { keyboardView.right - preedit.ui.root.left }
+        preedit.ui.roomWidth = { keyboardView.right - preeditSpot.end - preedit.ui.root.left }
+        preedit.onShownChanged = { if (preeditSpot.shift > 0) keyboardView.invalidate() }
+        preedit.ui.root.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ ->
+            if (preeditSpot.shift > 0 && (l != oldL || r != oldR)) keyboardView.invalidate()
+        }
         preedit.onTap = ::editPreedit
         add(preedit.ui.root, lParams(wrapContent, wrapContent) {
             above(keyboardView)
@@ -1368,15 +1433,22 @@ class InputView(
                     setFloatingMargins(0, 0)
                 }
             }
-            // 拼音气泡要整个坐在直边上，压着圆角会漏出一个缺口
-            val cornerDp = if (floating) FLOATING_CORNER_DP else if (rounded) PanelCorners.RADIUS_DP else 0f
-            val preeditLeftMargin = maxOf(sidePadding, dp(cornerDp.toInt()))
+            preeditSpot = preedit.place.spot(
+                corner = dp(cornerDp(floating).toInt()),
+                side = sidePadding,
+                barLeft = leftBase + barInsets.left,
+                pad = dp(preedit.place.padDp),
+                lead = dp(CANDIDATE_LEAD_DP),
+                lift = dp(PREEDIT_LIFT_DP)
+            )
+            preedit.shift(preeditSpot.shift)
+            horizontalCandidate.lead = preeditSpot.lead
             preedit.ui.root.updateLayoutParams<LayoutParams> {
                 width = wrapContent
                 constrainedWidth = true
                 horizontalBias = 0f
-                startToStartOf(keyboardView, preeditLeftMargin) // 它会写 marginStart，另设 leftMargin 会被盖掉
-                endToEndOf(keyboardView)
+                startToStartOf(keyboardView, preeditSpot.margin) // 它会写 marginStart，另设 leftMargin 会被盖掉
+                endToEndOf(keyboardView, preeditSpot.end)
                 above(keyboardView)
             }
         }
@@ -1391,7 +1463,7 @@ class InputView(
             keyboardView.outlineProvider = floatingOutlineProvider
             keyboardView.clipToOutline = true
             keyboardView.elevation = dp(10f)
-            keyboardView.foreground = floatingRimDrawable
+            keyboardView.foreground = floatingRim
         } else if (rounded) {
             keyboardView.outlineProvider = PanelCorners.TopOutline
             keyboardView.clipToOutline = true
@@ -1409,7 +1481,7 @@ class InputView(
             if (floating || !rounded) null else PanelCorners.RADIUS_DP
         )
         // 光贴着键盘真实的边走：圆角就走圆的，直角就走直的
-        beam?.setCorners(dp(if (floating) FLOATING_CORNER_DP else if (rounded) PanelCorners.RADIUS_DP else 0f), floating)
+        beam?.setCorners(dp(cornerDp(floating)), floating)
     }
 
     @SuppressLint("ClickableViewAccessibility")

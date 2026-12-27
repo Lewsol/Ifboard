@@ -28,7 +28,11 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
 
     companion object {
         const val CORNER_RADIUS_DP = 8f
+        const val CAPSULE_RADIUS_DP = 13f
     }
+
+    /** 改了会重建键盘，建的时候读一次就够 */
+    val place = ThemeManager.prefs.preeditPlace.getValue()
 
     private val context by manager.context()
     private val theme by manager.theme()
@@ -41,15 +45,18 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
 
     val ui by lazy {
         PreeditUi(context, theme, localLayout = true).apply {
-            val cornerPx = context.dp(CORNER_RADIUS_DP)
+            val capsule = place == PreeditPlace.Capsule
+            val cornerPx = context.dp(if (capsule) CAPSULE_RADIUS_DP else CORNER_RADIUS_DP)
             root.background = GradientDrawable().apply {
                 setColor(bkgColor)
-                cornerRadii = floatArrayOf(cornerPx, cornerPx, cornerPx, cornerPx, 0f, 0f, 0f, 0f)
+                if (capsule) cornerRadius = cornerPx
+                else cornerRadii = floatArrayOf(cornerPx, cornerPx, cornerPx, cornerPx, 0f, 0f, 0f, 0f)
             }
-            root.setPadding(context.dp(10), context.dp(2), context.dp(10), context.dp(2))
+            root.setPadding(context.dp(place.padDp), context.dp(2), context.dp(place.padDp), context.dp(2))
             root.outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
                     if (view.width <= 0 || view.height <= 0) return
+                    if (capsule) return outline.setRoundRect(0, 0, view.width, view.height, minOf(cornerPx, view.height / 2f))
                     val r = cornerPx.toInt()
                     // 底部向下延伸圆角半径，仅裁剪出上圆下平轮廓以无缝贴合键盘顶边
                     outline.setRoundRect(0, 0, view.width, view.height + r, cornerPx)
@@ -66,6 +73,14 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
                 }
             }
         }
+    }
+
+    /** 往下伸或往上抬（见 [PreeditSpot.shift]）。伸出去的那一截垫在内边距里，文字的位置不变 */
+    fun shift(px: Int) {
+        val root = ui.root
+        val bottom = context.dp(2) + px.coerceAtLeast(0)
+        if (root.paddingBottom != bottom) root.setPadding(root.paddingLeft, root.paddingTop, root.paddingRight, bottom)
+        root.translationY = px.toFloat()
     }
 
     /** 点了拼音栏的第几个字符；第二个参数是整段拼音 */
@@ -94,10 +109,14 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
     private var glidePreviewing = false
     private var lastInputPanelData: FcitxEvent.InputPanelEvent.Data? = null
 
+    /** 拼音条露出来或收起来了 */
+    var onShownChanged: (() -> Unit)? = null
+
     private fun syncRootVisibility() {
         val visible = ui.visible
         val wasVisible = ui.root.visibility == View.VISIBLE
         ui.root.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        if (visible != wasVisible) onShownChanged?.invoke()
         if (visible && !wasVisible) {
             ui.root.invalidateOutline()
             Glass.invalidateBlur(ui.root)

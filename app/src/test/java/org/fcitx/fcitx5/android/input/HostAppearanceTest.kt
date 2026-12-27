@@ -43,6 +43,28 @@ class HostAppearanceTest {
         assertFalse(HostAppearance.isWallpaperColor(0xffe1e2e3.toInt(), palette))
     }
 
+    @Test
+    fun oneFieldsTextDoesNotSpeakForTheWholeApp() {
+        assertEquals("light", HostAppearance.mergeText(null, null, "light"))
+        assertEquals("light", HostAppearance.mergeText("light", null, "light"))
+        assertEquals("另一个输入框说法相反", HostAppearance.MIXED, HostAppearance.mergeText("dark", null, "light"))
+        assertEquals("已经分不清了", HostAppearance.MIXED, HostAppearance.mergeText(HostAppearance.MIXED, null, "light"))
+        assertEquals(HostAppearance.MIXED, HostAppearance.mergeText(HostAppearance.MIXED, "light", "light"))
+        assertEquals("同一个输入框变了：应用换了深浅", "dark", HostAppearance.mergeText("light", "light", "dark"))
+        assertEquals("dark", HostAppearance.mergeText(HostAppearance.MIXED, "light", "dark"))
+        assertEquals("深浅一样", "dark+w", HostAppearance.mergeText("dark", null, "dark+w"))
+    }
+
+    @Test
+    fun lightTextIsDoubtedOnlyWhenTheAppHasNoDarkPages() {
+        assertFalse("只写了浅色底，没做深色模式", HostAppearance.trustLightText(true, false, false))
+        assertTrue("有深色页面", HostAppearance.trustLightText(true, true, false))
+        assertTrue("做了深色模式，可能在应用里单独打开了", HostAppearance.trustLightText(true, false, true))
+        assertTrue("什么都没写", HostAppearance.trustLightText(false, false, false))
+        assertTrue("还没读到", HostAppearance.trustLightText(null, null, null))
+        assertTrue(HostAppearance.trustLightText(true, false, null))
+    }
+
     private val white = Plate(0xffffffff.toInt())
     private val gray = Plate(0xfff3f3f3.toInt())
     private val black = Plate(0xff101010.toInt())
@@ -69,6 +91,15 @@ class HostAppearanceTest {
         assertEquals("新页面是图片", picture, look(picture))
         assertNull("绿的那条就在屏幕底下，会被顶上来", look(picture, green))
         assertNull("没截到，看不准", look())
+    }
+
+    @Test
+    fun webPagesForgetTheLastPageUnlessTheBrowserAddsItsOwnBar() {
+        fun web(learned: String?, saved: Plate?, page: Plate) =
+            pick(learned, saved.takeIf { HostAppearance.trustSaved(true, learned) }, line = page, bottom = page)
+        assertEquals("上一个网页是浅的，这个是深的", black, web(null, white, black))
+        assertEquals("反过来", white, web(HostAppearance.GUESS_LINE, black, white))
+        assertNull("浏览器在键盘上面插了一条深色工具条，照记住的来", web(HostAppearance.GUESS_NONE, black, white))
     }
 
     @Test

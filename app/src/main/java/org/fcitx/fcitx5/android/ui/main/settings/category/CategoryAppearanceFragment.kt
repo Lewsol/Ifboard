@@ -14,9 +14,11 @@ import androidx.preference.SwitchPreference
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider
+import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.BorderBeam
 import org.fcitx.fcitx5.android.input.ExactColorKeeper
+import org.fcitx.fcitx5.android.input.HostAppearance
 import org.fcitx.fcitx5.android.input.HostColorService
 import org.fcitx.fcitx5.android.ui.common.AppAccent
 import org.fcitx.fcitx5.android.ui.common.showWarm
@@ -36,6 +38,10 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
     private var skinPref: SkinPreference? = null
     private var exactColorPref: Preference? = null
     private var keepKeyColorPref: Preference? = null
+    private var themePanelPref: Preference? = null
+    private var pickColorPref: Preference? = null
+    private var squarePref: Preference? = null
+    private var preeditPlacePref: PreeditPlacePreference? = null
     private var beamPrefs: List<Preference> = emptyList()
     private var glassPrefs: List<Preference> = emptyList()
     private var beamCustomPref: Preference? = null
@@ -47,6 +53,7 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         if (key.startsWith("ifb_border_beam")) refreshBeam()
         if (key.startsWith("ifb_glass")) refreshGlass()
         if (key.startsWith("ifb_unified")) refreshUnified()
+        if (key == ThemeManager.prefs.panelCorners.key) refreshCorners()
     }
 
     private val followHost = ThemeManager.prefs.followHostAppearance
@@ -97,8 +104,12 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         }
 
         screen.addSection("跟随应用") {
-            addManaged(themePrefs, "ifb_follow_host_appearance", "ifb_keep_key_color")
+            addManaged(themePrefs, "ifb_follow_host_appearance", "ifb_theme_panel", "ifb_keep_key_color")
             keepKeyColorPref = findPreference("ifb_keep_key_color")
+            themePanelPref = findPreference("ifb_theme_panel")
+            pickColorPref = addKeyedPreference("ifb_pick_color", "选颜色", "键盘用什么颜色在这页最上面选，点这里跳过去") {
+                scrollToPreference(AppPrefs.getInstance().advanced.appAccent.key)
+            }
             if (HostColorService.supported) {
                 exactColorPref = addKeyedPreference("ifb_exact_color", "精确取色") { openExactColor() }
             }
@@ -106,7 +117,11 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         }
 
         screen.addSection("面板质感") {
-            addManaged(themePrefs, "ifb_panel_corners", "ifb_glass_effect", "ifb_glass_auto", "ifb_glass_clear", "navbar_background")
+            addManaged(themePrefs, "ifb_panel_corners")
+            squarePref = addKeyedPreference("ifb_square_apps", "用直角的应用") { editSquareApps() }
+            preeditPlacePref = PreeditPlacePreference(context).also { addPreference(it) }
+            refreshCorners()
+            addManaged(themePrefs, "ifb_glass_effect", "ifb_glass_auto", "ifb_glass_clear", "navbar_background")
             glassPrefs = listOf("ifb_glass_auto", "ifb_glass_clear").mapNotNull { findPreference(it) }
             refreshGlass()
         }
@@ -132,6 +147,7 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
         (findPreference<Preference>("ifb_unified_color") as? SwitchPreference)?.isChecked = ThemeManager.prefs.unifiedColor.getValue()
         refreshUnified()
         refreshFollowHost()
+        refreshCorners()
         followSwitchPref?.isChecked = followSystemDayNightTheme.getValue()
     }
 
@@ -150,11 +166,45 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
     /** 这两项只有开着「键盘颜色跟随应用」才用得上，关掉就一起收起来，选过的留着 */
     private fun refreshFollowHost() {
         keepKeyColorPref?.isVisible = followHost.getValue()
+        pickColorPref?.isVisible = !followHost.getValue()
+        // 自己挑的皮肤、图片没有灰白底板这一说
+        themePanelPref?.isVisible = !followHost.getValue() && ThemeManager.activeTheme is Theme.Monet
+        (themePanelPref as? SwitchPreference)?.isChecked = ThemeManager.prefs.themePanel.getValue()
         val pref = exactColorPref ?: return
         pref.isVisible = followHost.getValue()
         pref.summary = if (HostColorService.isEnabled(pref.context)) "已开启，键盘会带上页面的色调"
         else if (ExactColorKeeper.isLost(pref.context)) "被系统关掉了，点这里重新打开"
         else "未开启。开启后键盘带上页面的色调，需要无障碍权限"
+    }
+
+    private fun refreshCorners() {
+        squarePref?.isVisible = ThemeManager.prefs.panelCorners.getValue()
+        val n = HostAppearance.squareApps().size
+        squarePref?.summary = if (n == 0) "圆角外面颜色对不上时，在那个应用里打开键盘的菜单，点「此应用直角」"
+        else "已有 $n 个，点这里可以改回圆角"
+        preeditPlacePref?.refresh()
+    }
+
+    private fun editSquareApps() {
+        val ctx = requireContext()
+        val pm = ctx.packageManager
+        val apps = HostAppearance.squareApps()
+            .map { pkg -> pkg to (runCatching { pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString() }.getOrDefault(pkg)) }
+            .sortedBy { it.second }
+        val dialog = AlertDialog.Builder(ctx).setTitle("用直角的应用")
+        if (apps.isEmpty()) {
+            dialog.setMessage("还没有。\n\n在哪个应用里觉得圆角外面的颜色不好看，就在那里打开键盘的菜单，点「此应用直角」。只管那一个应用，再点一次变回圆角。")
+                .setPositiveButton(android.R.string.ok, null)
+        } else {
+            val keep = BooleanArray(apps.size) { true }
+            dialog.setMultiChoiceItems(apps.map { it.second }.toTypedArray(), keep) { _, i, on -> keep[i] = on }
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("保留勾选的") { _, _ ->
+                    apps.forEachIndexed { i, app -> if (!keep[i]) HostAppearance.setSquare(app.first, false) }
+                    refreshCorners()
+                }
+        }
+        dialog.create().showWarm()
     }
 
     /** 跟着主色时皮肤只是预览；要挑皮肤得先和主色分开，问一句，不让两边打架 */

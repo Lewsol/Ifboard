@@ -383,6 +383,15 @@
     <string name="ifb_beam_custom">Pick a color</string>
     <string name="ifb_panel_corners">Rounded top corners</string>
     <string name="ifb_panel_corners_summary">The top corners of the keyboard are rounded. Turn off for a straight edge</string>
+    <string name="ifb_preedit_place">Pinyin position</string>
+    <string name="ifb_preedit_place_summary">How the pinyin above the keyboard lines up with the first candidate</string>
+    <string name="ifb_preedit_place_inline">The pinyin is written into the text box now, so nothing shows here. Turn that off under Candidates to use this</string>
+    <string name="ifb_preedit_place_classic">Clear of the corner</string>
+    <string name="ifb_preedit_place_align">Candidates line up</string>
+    <string name="ifb_preedit_place_attached">Joined to the keyboard</string>
+    <string name="ifb_preedit_place_capsule">Floating capsule</string>
+    <string name="ifb_theme_panel">Theme color on the whole keyboard</string>
+    <string name="ifb_theme_panel_summary">When off, the panel is a clean light gray and only function keys carry color</string>
     <string name="ifb_follow_host">Match app appearance</string>
     <string name="ifb_follow_host_summary">Light or dark follows the app you are typing in. Override a single app from the keyboard panel</string>
     <string name="ifb_exact_color_service">Ifboard exact color</string>

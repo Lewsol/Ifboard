@@ -12,6 +12,7 @@ import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.ifboard.PrivateMode
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.ifboard.handwriting.HandwritingEngine
+import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.HostAppearance
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type
 
@@ -70,6 +71,7 @@ object QuickActionCatalog {
                 )
             )
         }
+        if (HostAppearance.canSquare) add(entry(Type.AppSquare, "此应用直角", R.drawable.ic_ifb_square_corner, HostAppearance.squareHere))
         add(entry(Type.Resize, "键盘大小", R.drawable.ic_gb_height))
         if (HandwritingEngine.supported) add(entry(Type.Handwriting, "手写", R.drawable.ic_ifb_handwriting))
         add(entry(Type.Private, "隐私模式", R.drawable.ic_view_private, PrivateMode.active))
@@ -107,6 +109,8 @@ object QuickActionCatalog {
         // 刚打开设置、还没在哪个应用里打过字时也要能摆
         val color = QuickActionLayout.key(Type.AppColor)
         if (color !in map && HostAppearance.usable) map[color] = Item(color, "应用配色", R.drawable.ic_baseline_dark_mode_24, "")
+        val square = QuickActionLayout.key(Type.AppSquare)
+        if (square !in map && ThemeManager.prefs.panelCorners.getValue()) map[square] = Item(square, "此应用直角", R.drawable.ic_ifb_square_corner, "")
         QuickActionLayout.known().forEach {
             map[it.key] = Item(it.key, it.label, StatusAreaEntry.drawableFromIconName(it.icon), it.glyph)
         }

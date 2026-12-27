@@ -1353,6 +1353,33 @@ object SettingsSearchCatalog {
             keywords = "圆角 直角 面板 顶部 边缘 外观 dbyj yj"
         ),
         SearchableSettingItem(
+            id = "look_square_apps",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "面板质感",
+            title = "用直角的应用",
+            subtitle = "圆角外面颜色对不上的应用，单独用直角",
+            targetKey = "ifb_square_apps",
+            keywords = "直角 圆角 黑名单 单独 应用 黑角 缺口 zjyy hmd"
+        ),
+        SearchableSettingItem(
+            id = "look_preedit_place",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "面板质感",
+            title = "拼音的位置",
+            subtitle = "键盘上方那条拼音和第一个候选字怎么对齐，四种样子可选",
+            targetKey = "ifb_preedit_place",
+            keywords = "拼音 对齐 气泡 胶囊 预编辑 候选 位置 pydwz pinyin dq"
+        ),
+        SearchableSettingItem(
+            id = "look_theme_panel",
+            category = SettingsCategory.Appearance,
+            sectionTitle = "跟随应用",
+            title = "整块键盘用主题色",
+            subtitle = "不跟随应用时，底板用主题色还是灰白色",
+            targetKey = "ifb_theme_panel",
+            keywords = "动态取色 壁纸 底板 灰白 整块 颜色 主题色 dtqs"
+        ),
+        SearchableSettingItem(
             id = "look_border_beam",
             category = SettingsCategory.Appearance,
             sectionTitle = "流光和动画",
