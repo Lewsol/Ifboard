@@ -6,11 +6,13 @@ package org.fcitx.fcitx5.android.input.status
 import android.content.Context
 import android.content.SharedPreferences
 import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.input.bar.ToolbarEndButton
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type
 
 /**
  * 菜单栏与磁贴面板的布局（和 Gboard 一样可编辑）：
- * - 菜单栏：最多 [MAX_TOOLBAR] 个功能，按顺序排在顶栏中间；
+ * - 菜单栏：最多 [maxToolbar] 个功能，按顺序排在顶栏中间；
  * - 磁贴：其余功能，按顺序排在展开的磁贴面板里；
  * - 隐藏：两边都不显示。
  *
@@ -19,7 +21,11 @@ import org.fcitx.fcitx5.android.input.status.StatusAreaEntry.Android.Type
  */
 object QuickActionLayout {
 
-    const val MAX_TOOLBAR = 6
+    /** 最右边的按钮选了「无」，空出来的那一格也能放 */
+    val maxToolbar: Int
+        get() = maxToolbar(AppPrefs.getInstance().keyboard.toolbarEndButton.getValue())
+
+    internal fun maxToolbar(end: ToolbarEndButton) = if (end == ToolbarEndButton.None) 7 else 6
 
     private const val PREFS = "ifboard_status_area"
     private const val KEY_TOOLBAR = "toolbar"
@@ -121,7 +127,7 @@ object QuickActionLayout {
      */
     fun resolve(available: List<String>): Layout {
         val availableSet = available.toSet()
-        val toolbar = toolbarKeys().filter { it in availableSet }.distinct().take(MAX_TOOLBAR)
+        val toolbar = toolbarKeys().filter { it in availableSet }.distinct().take(maxToolbar)
         val hidden = hiddenKeys()
         val used = toolbar.toSet()
         val tileOrder = readList(KEY_TILES)
@@ -160,7 +166,7 @@ object QuickActionLayout {
     fun save(layout: Layout, available: Set<String>) {
         // 隐藏区里的项也记进排序，恢复显示时回到原位
         val order = keepMissing(layout.tiles + layout.hidden, readList(KEY_TILES) ?: DEFAULT_TILES, available)
-        val toolbar = keepMissing(layout.toolbar.take(MAX_TOOLBAR), toolbarKeys(), available)
+        val toolbar = keepMissing(layout.toolbar.take(maxToolbar), toolbarKeys(), available)
         val hidden = keepMissing(layout.hidden, hiddenKeys().toList(), available)
         prefs.edit()
             .putString(KEY_TOOLBAR, toolbar.joinToString(","))

@@ -119,10 +119,15 @@
     <string name="ifb_toolbar_end_button">最右边的按钮</string>
     <string name="ifb_toolbar_end_voice">语音输入</string>
     <string name="ifb_toolbar_end_hide">收起键盘</string>
+    <string name="ifb_toolbar_end_none">无</string>
     <string name="ifb_lang_key_right">地球键放到右边</string>
     <string name="ifb_lang_key_words">地球键显示「中/英」</string>
     <string name="ifb_split_symbol_key">符号和数字分成两个键</string>
     <string name="ifb_number_key_first">交换符号键和数字键的位置</string>
+    <string name="ifb_split_key_shape">符号键和数字键的形状</string>
+    <string name="ifb_split_key_shape_return">和回车键一样</string>
+    <string name="ifb_split_key_shape_round">圆的</string>
+    <string name="ifb_split_key_shape_square">方的（和字母键一样）</string>
     <string name="ifb_return_long_press">长按回车</string>
     <string name="ifb_return_newline">换行</string>
     <string name="ifb_return_floating">开关悬浮键盘</string>

@@ -11,6 +11,7 @@ import org.fcitx.fcitx5.android.input.dependency.theme
 import org.fcitx.fcitx5.android.input.keyboard.GboardFont
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
+import org.fcitx.fcitx5.android.utils.AppUtil
 import org.mechdancer.dependency.manager.must
 import splitties.dimensions.dp
 import splitties.views.dsl.core.add
@@ -31,10 +32,10 @@ class QuickActionEditWindow : InputWindow.ExtendedInputWindow<QuickActionEditWin
         QuickActionEditor(
             context,
             QuickActionEditor.Colors(
-                theme.keyTextColor, theme.altKeyTextColor, theme.keyBackgroundColor, theme.accentTextColor,
+                theme.keyTextColor, theme.altTextOnPanel, theme.keyBackgroundColor, theme.accentTextColor,
                 GboardFont.get(context), 15f
             )
-        ).apply {
+        ) { AppUtil.launchMainToToolbarEnd(context) }.apply {
             if (!keyBorder) view.setBackgroundColor(theme.barColor)
             view.setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(8))
         }

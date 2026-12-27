@@ -413,6 +413,10 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val numberKeyFirst = switch(R.string.ifb_number_key_first, "ifb_number_key_first", false) {
             splitSymbolKey.getValue()
         }
+        val splitKeyShape = enumList(
+            R.string.ifb_split_key_shape, "ifb_split_key_shape",
+            org.fcitx.fcitx5.android.input.keyboard.BottomRow.Shape.LikeReturn
+        ) { splitSymbolKey.getValue() }
 
         val returnLongPress = enumList(
             R.string.ifb_return_long_press, "ifb_return_long_press",

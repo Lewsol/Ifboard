@@ -41,7 +41,7 @@ class TitleUi(override val ctx: Context, theme: Theme) : Ui {
 
     private val titleText = textView {
         typeface = Typeface.defaultFromStyle(Typeface.BOLD)
-        setTextColor(theme.altKeyTextColor)
+        setTextColor(theme.altTextOnPanel)
         gravity = gravityVerticalCenter
         textSize = 16f
         maxLines = 1

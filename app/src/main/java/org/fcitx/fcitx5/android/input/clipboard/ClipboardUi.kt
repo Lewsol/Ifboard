@@ -5,10 +5,8 @@
 package org.fcitx.fcitx5.android.input.clipboard
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -25,6 +23,7 @@ import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
+import org.fcitx.fcitx5.android.input.keyboard.pressRippleOn
 import splitties.dimensions.dp
 import splitties.views.backgroundColor
 import splitties.views.bottomPadding
@@ -85,7 +84,7 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
 
     private val syncDotDrawable = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
-        setColor(theme.altKeyTextColor)
+        setColor(theme.altTextOnPanel)
     }
 
     private val syncChipText = TextView(ctx).apply {
@@ -93,7 +92,7 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         includeFontPadding = false
-        setTextColor(theme.altKeyTextColor)
+        setTextColor(theme.altTextOnPanel)
     }
 
     /** 标题右边的连接信息：圆点 + 一句话，点一下立即同步 */
@@ -103,11 +102,9 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
         isFocusable = true
         val shape = GradientDrawable().apply {
             cornerRadius = dp(12).toFloat()
-            setColor(ColorUtils.setAlphaComponent(theme.altKeyTextColor, 22))
+            setColor(ColorUtils.setAlphaComponent(theme.altTextOnPanel, 22))
         }
-        background = RippleDrawable(
-            ColorStateList.valueOf(ColorUtils.setAlphaComponent(theme.keyTextColor, 36)), shape, null
-        )
+        background = pressRippleOn(shape, ColorUtils.setAlphaComponent(theme.keyTextColor, 36), dp(12f))
         setPadding(dp(8), dp(5), dp(9), dp(5))
         add(View(ctx).apply { background = syncDotDrawable }, lParams(dp(6), dp(6)) {
             marginEnd = dp(5)
@@ -168,7 +165,7 @@ class ClipboardUi(override val ctx: Context, private val theme: Theme) : Ui {
         syncChip.contentDescription = "同步：${display.statusText}。点按立即同步"
         syncDotDrawable.setColor(
             if (display.active) 0xFF4C9A6A.toInt()
-            else ColorUtils.setAlphaComponent(theme.altKeyTextColor, 120)
+            else ColorUtils.setAlphaComponent(theme.altTextOnPanel, 120)
         )
     }
 

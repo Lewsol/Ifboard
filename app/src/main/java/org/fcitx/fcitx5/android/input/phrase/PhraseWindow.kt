@@ -32,6 +32,7 @@ import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
+import org.fcitx.fcitx5.android.input.keyboard.pressRippleOn
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.mechdancer.dependency.manager.must
 import splitties.dimensions.dp
@@ -62,7 +63,7 @@ class PhraseWindow : InputWindow.ExtendedInputWindow<PhraseWindow>() {
             text = "还没有短语\n点右上角的「＋」，把常用的一句话、邮箱、地址存进来"
             textSize = 14f
             gravity = Gravity.CENTER
-            setTextColor(theme.altKeyTextColor)
+            setTextColor(theme.altTextOnPanel)
             setLineSpacing(0f, 1.3f)
             visibility = View.GONE
         }
@@ -134,7 +135,7 @@ class PhraseWindow : InputWindow.ExtendedInputWindow<PhraseWindow>() {
             val trigger = TextView(ctx).apply {
                 textSize = 12f
                 isSingleLine = true
-                setTextColor(theme.altKeyTextColor)
+                setTextColor(theme.altTextOnKey)
             }
             val row = LinearLayout(ctx).apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -144,12 +145,11 @@ class PhraseWindow : InputWindow.ExtendedInputWindow<PhraseWindow>() {
             }
             val card = CustomGestureView(ctx).apply {
                 minimumHeight = dp(48)
-                background = android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(theme.keyPressHighlightColor),
+                background = pressRippleOn(
                     GradientDrawable().apply {
                         cornerRadius = dp(18f)
                         setColor(theme.keyBackgroundColor)
-                    }, null
+                    }, theme.keyPressHighlightColor, dp(18f)
                 )
                 addView(row, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
                 soundEffect = InputFeedbacks.SoundEffect.Standard

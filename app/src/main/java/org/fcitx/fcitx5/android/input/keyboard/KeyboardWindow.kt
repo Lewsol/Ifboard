@@ -283,6 +283,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     // This will be called EXACTLY ONCE
     override fun onCreateView(): View {
         keyboardView = SlideFrame(context).apply { id = R.id.keyboard_view }
+        // 键盘马上按现在的设置排，要现在就记下：等到第一次弹出才记，中间改过的就比不出来了
+        rowSettings = currentRowSettings()
         attachLayout(TextKeyboard.Name)
         return keyboardView
     }
@@ -506,12 +508,15 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private var layoutSettings: List<Any>? = null
     private var rowSettings: List<Any>? = null
 
+    private fun currentRowSettings(): List<Any> =
+        with(AppPrefs.getInstance().keyboard) { listOf(BottomRow.current(), langKeyWords.getValue()) }
+
     /**
      * 键盘视图是缓存着的，尺寸没变系统就不会重新测量。在设置里改了分开、数字区或设备类型，
      * 下次弹出要自己要求重排一遍，不然看着还是老样子
      */
     fun refreshLayoutSettings() {
-        val row = with(AppPrefs.getInstance().keyboard) { listOf(BottomRow.current(), langKeyWords.getValue()) }
+        val row = currentRowSettings()
         val before = rowSettings
         rowSettings = row
         // 底排的键换了，字母键盘要重新建

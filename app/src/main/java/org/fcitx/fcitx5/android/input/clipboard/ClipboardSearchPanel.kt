@@ -9,7 +9,6 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -42,6 +41,7 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.inline.TextInterceptor
+import org.fcitx.fcitx5.android.input.keyboard.circlePressRipple
 import org.fcitx.fcitx5.android.utils.AppUtil
 import splitties.dimensions.dp
 
@@ -82,20 +82,11 @@ class ClipboardSearchPanel(
     private fun dpf(v: Float) = v * ctx.resources.displayMetrics.density
     private fun dpi(v: Int) = (v * ctx.resources.displayMetrics.density).toInt()
 
-    private fun circleRipple(): RippleDrawable = RippleDrawable(
-        ColorStateList.valueOf(theme.keyPressHighlightColor),
-        null,
-        GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.WHITE)
-        }
-    )
-
     private val backButton = ImageView(ctx).apply {
         setImageResource(R.drawable.ic_baseline_arrow_back_24)
         imageTintList = ColorStateList.valueOf(theme.keyTextColor)
         scaleType = ImageView.ScaleType.CENTER
-        background = circleRipple()
+        background = circlePressRipple(theme.keyPressHighlightColor)
         contentDescription = "退出搜索"
         setOnClickListener { close(returnToClipboard = true) }
     }
@@ -123,7 +114,7 @@ class ClipboardSearchPanel(
         scaleType = ImageView.ScaleType.CENTER_INSIDE
         val pad = dpi(8)
         setPadding(pad, pad, pad, pad)
-        background = circleRipple()
+        background = circlePressRipple(theme.keyPressHighlightColor)
         contentDescription = "清空"
         visibility = View.GONE
         setOnClickListener { clearQuery() }

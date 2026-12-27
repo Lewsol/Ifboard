@@ -93,6 +93,10 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>(), 
         setText(R.string.app_name)
         textView.text = s
         textView.textSize = 18f
+        // 全角标点的墨迹偏在格子左边，和键盘上的逗号、句号一样左右居中，高度不动
+        val ink = Rect()
+        textView.paint.getTextBounds(s, 0, s.length, ink)
+        textView.translationX = textView.paint.measureText(s) / 2 - ink.exactCenterX()
         contentDescription = s
     }
 

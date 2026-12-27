@@ -22,6 +22,7 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.bar.AutofillApp
 import org.fcitx.fcitx5.android.input.bar.AutofillPlace
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
+import org.fcitx.fcitx5.android.input.bar.ToolbarEndButton
 import org.fcitx.fcitx5.android.input.bar.ui.idle.ButtonsBarUi
 import org.fcitx.fcitx5.android.input.bar.ui.idle.ClipboardSuggestionUi
 import org.fcitx.fcitx5.android.input.bar.ui.idle.InlineSuggestionsUi
@@ -82,7 +83,7 @@ class IdleUi(
         iconRotation = menuButtonRotation
     }
 
-    val hideKeyboardButton = ToolButton(ctx, R.drawable.ic_baseline_arrow_drop_down_24, theme)
+    val hideKeyboardButton = ToolButton(ctx, R.drawable.ic_ifb_hide_keyboard, theme)
 
     /** 自动填充建议被划走后留下的按钮：临时顶替菜单栏最右边的按钮 */
     val autofillSlot = ToolButton(ctx, R.drawable.ic_gb_key, theme).apply {
@@ -120,10 +121,30 @@ class IdleUi(
         val key = if (visible && !onVoice && state == State.Toolbar) buttonsUi.lastKey() else null
         val beside = !buttonsUi.setStandIn(key, autofillSlot) && visible
         // 语音键让出位置后，它旁边的图标会自己补到最右边
-        hideKeyboardButton.visibility = if (onVoice) View.GONE else View.VISIBLE
+        endTaken = onVoice
+        showEndButton()
         if (beside == (autofillKey.visibility == View.VISIBLE)) return
         autofillKey.visibility = if (beside) View.VISIBLE else View.GONE
+        syncEdge()
         if (beside) autofillKey.popIn()
+    }
+
+    /** 最右边的按钮暂时让给了自动填充图标 */
+    private var endTaken = false
+
+    /** 设置里选了「无」就没有这个按钮，工具栏一直排到最右边 */
+    var endButton = ToolbarEndButton.HideKeyboard
+        private set
+
+    private fun showEndButton() {
+        hideKeyboardButton.visibility =
+            if (endTaken || endButton == ToolbarEndButton.None) View.GONE else View.VISIBLE
+        syncEdge()
+    }
+
+    /** 右边一个按钮都没有时，工具栏自己排到头 */
+    private fun syncEdge() {
+        buttonsUi.toEdge = hideKeyboardButton.visibility != View.VISIBLE && autofillKey.visibility != View.VISIBLE
     }
 
     private val autofillPlace by AppPrefs.getInstance().keyboard.inlineSuggestionsPlace
@@ -246,14 +267,16 @@ class IdleUi(
         }
     }
 
-    fun setHideKeyboardIsVoiceInput(isVoiceInput: Boolean, callback: View.OnClickListener) {
-        if (isVoiceInput) {
+    fun setEndButton(button: ToolbarEndButton, callback: View.OnClickListener) {
+        endButton = button
+        showEndButton()
+        if (button == ToolbarEndButton.Voice) {
             // Gboard style mic: filled icon on a round key-colored background
             hideKeyboardButton.setIcon(R.drawable.ic_gb_mic)
             hideKeyboardButton.setCircleBackground(theme.keyBackgroundColor)
             hideKeyboardButton.contentDescription = ctx.getString(R.string.switch_to_voice_input)
         } else {
-            hideKeyboardButton.setIcon(R.drawable.ic_baseline_keyboard_arrow_down_24)
+            hideKeyboardButton.setIcon(R.drawable.ic_ifb_hide_keyboard)
             hideKeyboardButton.setCircleBackground(null)
             hideKeyboardButton.contentDescription = ctx.getString(R.string.hide_keyboard)
         }

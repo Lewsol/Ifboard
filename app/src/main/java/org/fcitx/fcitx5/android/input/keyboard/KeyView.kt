@@ -65,6 +65,13 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
     var vMargin: Int
         private set
     private val isPill: Boolean
+
+    /** 功能键字色：键没有自己的底色时，直接写在字母键底色或面板上 */
+    val altTextColor: Int = when {
+        !ThemeManager.prefs.keyBorder.getValue() || def.border == Border.Off -> theme.altTextOnPanel
+        def.variant == Variant.AltForeground -> theme.altTextOnKey
+        else -> theme.altKeyTextColor
+    }
     private val hasExplicitMarginOverride: Boolean
 
     protected fun isLandscapeFor(orientation: Int = resources.configuration.orientation): Boolean =
@@ -81,7 +88,8 @@ abstract class KeyView(ctx: Context, val theme: Theme, val def: KeyDef.Appearanc
         rippled = prefs.keyRippleEffect.getValue()
         // Gboard style: return / layout switch keys are pill shaped (GradientDrawable clamps radius to half height)
         // 九键的「ABC」是字母键（AltText），不是切回字母键盘的键，不能当胶囊画
-        isPill = !KeyMarginOverride.noPill && prefs.letterKeyPill() && (def.frame?.pill == true || def.viewId == R.id.button_return ||
+        val pillStyle = if (def.splitKey) BottomRow.shapeNow().pill ?: prefs.letterKeyPill() else prefs.letterKeyPill()
+        isPill = !KeyMarginOverride.noPill && pillStyle && (def.splitKey || def.frame?.pill == true || def.viewId == R.id.button_return ||
                 (def is KeyDef.Appearance.Text && def !is KeyDef.Appearance.AltText &&
                         def.displayText in setOf("?123", "ABC", "返回")))
         radius = if (isPill) dp(100f) else dp(KeyMarginOverride.radiusDp ?: prefs.letterKeyRadiusDp().toFloat())
@@ -341,7 +349,7 @@ open class TextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.Text) 
         setTextColor(
             when (def.variant) {
                 Variant.Normal -> theme.keyTextColor
-                Variant.AltForeground, Variant.Alternative -> theme.altKeyTextColor
+                Variant.AltForeground, Variant.Alternative -> altTextColor
                 Variant.Accent -> theme.accentKeyTextColor
             }
         )
@@ -623,7 +631,7 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
 @SuppressLint("ViewConstructor")
 class ImageKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.Image) :
     KeyView(ctx, theme, def) {
-    val img = imageView { configure(theme, def.src, def.variant) }
+    val img = imageView { configure(theme, def.src, def.variant, altTextColor) }
 
     init {
         // Gboard style icon sizes
@@ -642,13 +650,13 @@ class ImageKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.Image) :
     }
 }
 
-private fun ImageView.configure(theme: Theme, @DrawableRes src: Int, variant: Variant) = apply {
+private fun ImageView.configure(theme: Theme, @DrawableRes src: Int, variant: Variant, @ColorInt altColor: Int) = apply {
     isClickable = false
     isFocusable = false
     imageTintList = ColorStateList.valueOf(
         when (variant) {
             Variant.Normal -> theme.keyTextColor
-            Variant.AltForeground, Variant.Alternative -> theme.altKeyTextColor
+            Variant.AltForeground, Variant.Alternative -> altColor
             Variant.Accent -> theme.accentKeyTextColor
         }
     )
@@ -659,7 +667,7 @@ private fun ImageView.configure(theme: Theme, @DrawableRes src: Int, variant: Va
 class ImageTextKeyView(ctx: Context, theme: Theme, private val imageDef: KeyDef.Appearance.ImageText) :
     TextKeyView(ctx, theme, imageDef) {
     val img = imageView {
-        configure(theme, imageDef.src, imageDef.variant)
+        configure(theme, imageDef.src, imageDef.variant, altTextColor)
     }
 
     init {

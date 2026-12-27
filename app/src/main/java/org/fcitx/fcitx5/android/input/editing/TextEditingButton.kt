@@ -47,6 +47,12 @@ class TextEditingButton(
     // !bordered
     private val lineWidth = max(1, dp(1) / 2)
 
+    private val altTextColor = when {
+        !bordered -> theme.altTextOnPanel
+        altStyle -> theme.altKeyTextColor
+        else -> theme.altTextOnKey
+    }
+
     init {
         if (bordered) {
             val bkgColor = if (altStyle) theme.altKeyBackgroundColor else theme.keyBackgroundColor
@@ -84,13 +90,13 @@ class TextEditingButton(
         isClickable = false
         isFocusable = false
         background = null
-        setTextColor(if (altStyle) theme.altKeyTextColor else theme.keyTextColor)
+        setTextColor(if (altStyle) altTextColor else theme.keyTextColor)
     }
 
     val imageView = imageView {
         isClickable = false
         isFocusable = false
-        imageTintList = ColorStateList.valueOf(theme.altKeyTextColor)
+        imageTintList = ColorStateList.valueOf(altTextColor)
     }
 
     fun setText(id: Int) {
@@ -114,7 +120,7 @@ class TextEditingButton(
                 ),
                 intArrayOf(
                     theme.genericActiveForegroundColor,
-                    if (altStyle) theme.altKeyTextColor else theme.keyTextColor
+                    if (altStyle) altTextColor else theme.keyTextColor
                 )
             )
         )
@@ -125,7 +131,7 @@ class TextEditingButton(
             ),
             intArrayOf(
                 theme.genericActiveForegroundColor,
-                theme.altKeyTextColor
+                altTextColor
             )
         )
         background = if (bordered) {

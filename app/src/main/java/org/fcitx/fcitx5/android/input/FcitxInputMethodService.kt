@@ -1994,18 +1994,18 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             )
             .setSubtitleStyle(
                 TextViewStyle.Builder()
-                    .setTextColor(theme.altKeyTextColor)
+                    .setTextColor(theme.altTextOnKey)
                     .setTextSize(12f)
                     .build()
             )
             .setStartIconStyle(
                 ImageViewStyle.Builder()
-                    .setTintList(ColorStateList.valueOf(theme.altKeyTextColor))
+                    .setTintList(ColorStateList.valueOf(theme.altTextOnKey))
                     .build()
             )
             .setEndIconStyle(
                 ImageViewStyle.Builder()
-                    .setTintList(ColorStateList.valueOf(theme.altKeyTextColor))
+                    .setTintList(ColorStateList.valueOf(theme.altTextOnKey))
                     .build()
             )
             .build()

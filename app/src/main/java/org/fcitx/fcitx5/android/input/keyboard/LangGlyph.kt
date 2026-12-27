@@ -11,7 +11,6 @@ import android.graphics.drawable.Drawable
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.data.theme.Theme
 
 /** 地球键上的「中/英」：现在用的那个字大而深，另一个小而淡 */
 class LangGlyph(private val chinese: Boolean, private val color: Int, private val density: Float) : Drawable() {
@@ -70,11 +69,11 @@ class LangGlyph(private val chinese: Boolean, private val color: Int, private va
 }
 
 /** 地球键：照设置画地球，或写「中/英」 */
-fun ImageKeyView.showLanguage(ime: InputMethodEntry, theme: Theme) {
+fun ImageKeyView.showLanguage(ime: InputMethodEntry) {
     val chinese = if (AppPrefs.getInstance().keyboard.langKeyWords.getValue()) LangGlyph.stateOf(ime) else null
     val density = resources.displayMetrics.density
     if (chinese == null) img.setImageResource(R.drawable.ic_baseline_language_24)
-    else img.setImageDrawable(LangGlyph(chinese, theme.altKeyTextColor, density))
+    else img.setImageDrawable(LangGlyph(chinese, altTextColor, density))
     val width = ((if (chinese == null) 25 else 32) * density).toInt()
     if (img.layoutParams.width != width) {
         img.layoutParams = img.layoutParams.apply { this.width = width }

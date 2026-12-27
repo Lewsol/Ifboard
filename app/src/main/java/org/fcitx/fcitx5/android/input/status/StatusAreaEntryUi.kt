@@ -33,7 +33,6 @@ import splitties.views.dsl.core.frameLayout
 import splitties.views.dsl.core.imageView
 import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.matchParent
-import splitties.views.dsl.core.textView
 import splitties.views.dsl.core.view
 import splitties.views.dsl.core.wrapContent
 import splitties.views.gravityCenter
@@ -50,30 +49,19 @@ class StatusAreaEntryUi(override val ctx: Context, private val theme: Theme) : U
         scaleType = ImageView.ScaleType.FIT_CENTER
     }
 
-    val label = textView {
-        textSize = 14f
-        isSingleLine = true
-        ellipsize = android.text.TextUtils.TruncateAt.END
-        setTextColor(theme.keyTextColor)
-        org.fcitx.fcitx5.android.input.keyboard.GboardFont.get(ctx)?.let { typeface = it }
-    }
-
     private val iconBox = frameLayout {
         add(icon, lParams(dp(22), dp(22), android.view.Gravity.CENTER))
     }
 
-    override val root = object : CustomGestureView(ctx) {
-        val content = android.widget.LinearLayout(ctx).apply {
-            orientation = android.widget.LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            background = bkgDrawable
-            setPadding(dp(18), 0, dp(14), 0)
-            addView(iconBox, android.widget.LinearLayout.LayoutParams(dp(28), dp(28)))
-            addView(label, android.widget.LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
-        }
+    private val pill = TilePill(ctx, iconBox, 28, 12, org.fcitx.fcitx5.android.input.keyboard.GboardFont.get(ctx)).apply {
+        background = bkgDrawable
+    }
 
+    val label get() = pill.label
+
+    override val root = object : CustomGestureView(ctx) {
         init {
-            add(content, lParams(matchParent, dp(52), android.view.Gravity.CENTER).apply {
+            add(pill, lParams(matchParent, dp(52), android.view.Gravity.CENTER).apply {
                 leftMargin = dp(5); rightMargin = dp(5)
             })
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(62))

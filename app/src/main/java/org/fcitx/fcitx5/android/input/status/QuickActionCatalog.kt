@@ -75,7 +75,7 @@ object QuickActionCatalog {
         add(entry(Type.Private, "隐私模式", R.drawable.ic_view_private, PrivateMode.active))
         add(entry(Type.Voice, "语音输入", R.drawable.ic_gb_mic))
         add(entry(Type.Phrases, "快捷短语", R.drawable.ic_baseline_format_quote_24))
-        add(entry(Type.HideKeyboard, "收起键盘", R.drawable.ic_baseline_keyboard_arrow_down_24))
+        add(entry(Type.HideKeyboard, "收起键盘", R.drawable.ic_ifb_hide_keyboard))
         // 地球图标留给「切换输入法」，这里用调节图标，免得两个一样
         add(entry(Type.InputMethod, context.getString(R.string.input_method_options), R.drawable.ic_baseline_tune_24))
         add(entry(Type.Keyboard, context.getString(R.string.virtual_keyboard), R.drawable.ic_baseline_keyboard_24))

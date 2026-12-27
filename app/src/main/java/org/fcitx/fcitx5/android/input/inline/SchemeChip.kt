@@ -5,9 +5,7 @@
 package org.fcitx.fcitx5.android.input.inline
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -17,13 +15,14 @@ import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.input.keyboard.pressRippleOn
 import splitties.dimensions.dp
 
 /** @param pref 设置里「显示当前方案」的开关，默认打开 */
 class SchemeChip(ctx: Context, private val theme: Theme, private val pref: String) : LinearLayout(ctx) {
     private val dot = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
-        setColor(ColorUtils.setAlphaComponent(theme.altKeyTextColor, 120))
+        setColor(ColorUtils.setAlphaComponent(theme.altTextOnPanel, 120))
     }
 
     private val label = TextView(ctx).apply {
@@ -32,7 +31,7 @@ class SchemeChip(ctx: Context, private val theme: Theme, private val pref: Strin
         ellipsize = TextUtils.TruncateAt.END
         includeFontPadding = false
         maxWidth = ctx.dp(118)
-        setTextColor(theme.altKeyTextColor)
+        setTextColor(theme.altTextOnPanel)
     }
 
     init {
@@ -40,9 +39,9 @@ class SchemeChip(ctx: Context, private val theme: Theme, private val pref: Strin
         gravity = Gravity.CENTER_VERTICAL
         val shape = GradientDrawable().apply {
             cornerRadius = ctx.dp(12).toFloat()
-            setColor(ColorUtils.setAlphaComponent(theme.altKeyTextColor, 22))
+            setColor(ColorUtils.setAlphaComponent(theme.altTextOnPanel, 22))
         }
-        background = RippleDrawable(ColorStateList.valueOf(ColorUtils.setAlphaComponent(theme.keyTextColor, 36)), shape, null)
+        background = pressRippleOn(shape, ColorUtils.setAlphaComponent(theme.keyTextColor, 36), ctx.dp(12f))
         setPadding(ctx.dp(8), ctx.dp(5), ctx.dp(9), ctx.dp(5))
         addView(View(ctx).apply { background = dot }, LayoutParams(ctx.dp(6), ctx.dp(6)).apply { marginEnd = ctx.dp(5) })
         addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
@@ -91,6 +90,6 @@ class SchemeChip(ctx: Context, private val theme: Theme, private val pref: Strin
             requestLayout()
         }
         contentDescription = "现在用的方案：$text"
-        dot.setColor(if (working) 0xFF4C9A6A.toInt() else ColorUtils.setAlphaComponent(theme.altKeyTextColor, 120))
+        dot.setColor(if (working) 0xFF4C9A6A.toInt() else ColorUtils.setAlphaComponent(theme.altTextOnPanel, 120))
     }
 }

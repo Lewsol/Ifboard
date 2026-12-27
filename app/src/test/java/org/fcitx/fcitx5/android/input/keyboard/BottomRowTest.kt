@@ -61,6 +61,29 @@ class BottomRowTest {
         assertEquals(T9Keyboard.Layout.dropLast(1), BottomRow.apply(T9Keyboard.Layout, BottomRow.Options(split = true)).dropLast(1))
     }
 
+    /** 放到右边时左右都是功能键，颜色跟着它们；放左边的不动，宽度都不变 */
+    @Test
+    fun languageKeyOnTheRightLooksLikeItsNeighbours() {
+        for (layout in listOf(text, T9Keyboard.Layout)) {
+            fun lang(o: BottomRow.Options) = BottomRow.apply(layout, o).last().single { it is LanguageKey }.appearance
+            val left = lang(BottomRow.Options(split = true))
+            val right = lang(BottomRow.Options(split = true, langRight = true))
+            assertEquals(KeyDef.Appearance.Variant.AltForeground, left.variant)
+            assertEquals(KeyDef.Appearance.Variant.Alternative, right.variant)
+            assertEquals(left.percentWidth, right.percentWidth, 0f)
+        }
+    }
+
+    /** 两种顺序里「符」和「123」都认得出来，合着的「?123」不算 */
+    @Test
+    fun bothSplitKeysShareTheShapeSetting() {
+        for (first in listOf(false, true)) {
+            val row = last(BottomRow.Options(split = true, numberFirst = first))
+            assertEquals(row.filterIsInstance<LayoutSwitchKey>(), row.filter { it.appearance.splitKey })
+        }
+        assertTrue(last(BottomRow.Options(langRight = true)).none { it.appearance.splitKey })
+    }
+
     /** 滑行专用布局的格子是对齐的，不拆 */
     @Test
     fun framedRowsStayWhole() {

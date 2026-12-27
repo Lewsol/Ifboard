@@ -4,8 +4,11 @@
  */
 package org.fcitx.fcitx5.android.ui.main.settings.category
 
+import android.os.Bundle
+import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.utils.lazyRoute
 
@@ -13,7 +16,27 @@ class CategoryKeysFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
 
     private val args by lazyRoute<SettingsRoute.CategoryKeys>()
 
-    override fun highlightTargetKey(): String? = args.highlightKey
+    private val split = AppPrefs.getInstance().keyboard.splitSymbolKey
+
+    /** 形状只有分成两个键才用得上：开关打开才出现，关掉就收起来，选过的留着 */
+    private val splitListener = ManagedPreference.OnChangeListener<Boolean> { _, on ->
+        findPreference<Preference>(SHAPE)?.isVisible = on
+    }
+
+    /** 搜索能搜到形状；它收着的时候，带人去看让它出现的那个开关 */
+    override fun highlightTargetKey(): String? = args.highlightKey.let {
+        if (it == SHAPE && !split.getValue()) split.key else it
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        split.registerOnChangeListener(splitListener)
+    }
+
+    override fun onDestroy() {
+        split.unregisterOnChangeListener(splitListener)
+        super.onDestroy()
+    }
 
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
         val kb = AppPrefs.getInstance().keyboard
@@ -24,7 +47,12 @@ class CategoryKeysFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
             addManaged(kb, "keyboard_long_press_delay", "keep_keyboard_letters_uppercase", "ifb_caps_separator")
         }
         screen.addSection("最下面一排") {
-            addManaged(kb, "ifb_split_symbol_key", "ifb_number_key_first", "ifb_return_long_press")
+            addManaged(kb, "ifb_split_symbol_key", "ifb_number_key_first", SHAPE, "ifb_return_long_press")
+            findPreference<Preference>(SHAPE)?.isVisible = split.getValue()
         }
+    }
+
+    private companion object {
+        const val SHAPE = "ifb_split_key_shape"
     }
 }

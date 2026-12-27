@@ -119,10 +119,15 @@
     <string name="ifb_toolbar_end_button">Rightmost toolbar button</string>
     <string name="ifb_toolbar_end_voice">Voice input</string>
     <string name="ifb_toolbar_end_hide">Hide keyboard</string>
+    <string name="ifb_toolbar_end_none">None</string>
     <string name="ifb_lang_key_right">Language key next to Return</string>
     <string name="ifb_lang_key_words">Show 中/英 on the language key</string>
     <string name="ifb_split_symbol_key">Separate symbol and number keys</string>
     <string name="ifb_number_key_first">Swap the symbol and number keys</string>
+    <string name="ifb_split_key_shape">Shape of the symbol and number keys</string>
+    <string name="ifb_split_key_shape_return">Same as Return</string>
+    <string name="ifb_split_key_shape_round">Round</string>
+    <string name="ifb_split_key_shape_square">Square (same as letter keys)</string>
     <string name="ifb_return_long_press">Long-press Return</string>
     <string name="ifb_return_newline">New line</string>
     <string name="ifb_return_floating">Toggle floating keyboard</string>

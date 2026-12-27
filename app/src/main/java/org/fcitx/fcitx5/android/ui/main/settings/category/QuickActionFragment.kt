@@ -15,6 +15,8 @@ import androidx.fragment.app.Fragment
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.input.status.QuickActionEditor
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
+import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
+import org.fcitx.fcitx5.android.utils.navigateWithAnim
 import kotlin.math.max
 
 class QuickActionFragment : Fragment() {
@@ -33,7 +35,9 @@ class QuickActionFragment : Fragment() {
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val ctx = requireContext()
         val p = WarmPaperUi.palette(ctx)
-        val e = QuickActionEditor(ctx, QuickActionEditor.Colors(p.text, p.muted, p.cardBg, p.brandInk, null, 16f))
+        val e = QuickActionEditor(ctx, QuickActionEditor.Colors(p.text, p.muted, p.cardBg, p.brandInk, null, 16f)) {
+            navigateWithAnim(SettingsRoute.CategoryToolbar("ifb_toolbar_end_button"))
+        }
         editor = e
         val side = WarmPaperUi.dp(ctx, 12f)
         e.view.setPadding(side, WarmPaperUi.dp(ctx, 92f), side, side)

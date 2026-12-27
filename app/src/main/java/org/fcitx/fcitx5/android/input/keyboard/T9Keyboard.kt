@@ -15,7 +15,6 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
 import android.util.TypedValue
-import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -31,7 +30,6 @@ import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.core.KeyStates
 import org.fcitx.fcitx5.android.core.KeySym
-import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.Theme
@@ -146,7 +144,7 @@ class T9Keyboard(
         rebuildLeftStrip()
         space.mainText.text = TextKeyboard.spaceLabel(ime)
         space.setSignatureDot(0xB3D97757.toInt(), 3f)
-        lang.showLanguage(ime, theme)
+        lang.showLanguage(ime)
         shownIme = ime
         updatePunct()
     }
@@ -301,26 +299,13 @@ class T9Keyboard(
     }
 
     private fun makeStripCell(label: String, textSizeSp: Float, onTap: () -> Unit): TextView =
-        TextView(context).apply {
+        StripCell(context, theme, onTap).apply {
             text = label
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, textSizeSp)
-            gravity = Gravity.CENTER
-            setTextColor(theme.altKeyTextColor)
-            GboardFont.get(context)?.let { typeface = it }
             // 全角标点（，。？！）的字形在字框里偏左，按字框居中看起来整列偏左；按笔画实际范围居中
             val ink = Rect().also { paint.getTextBounds(label, 0, label.length, it) }
             val shift = (paint.measureText(label) / 2f - ink.exactCenterX()).toInt()
             setPadding(maxOf(0, shift * 2), 0, maxOf(0, -shift * 2), 0)
-            background = PressRipple(
-                theme.keyPressHighlightColor,
-                !AppPrefs.getInstance().advanced.disableAnimation.getValue(),
-                insetRoundShape(0, 0, 0f)
-            )
-            isClickable = true
-            setOnClickListener { v ->
-                InputFeedbacks.hapticFeedback(v)
-                onTap()
-            }
         }
 
     private fun layoutStrip() {

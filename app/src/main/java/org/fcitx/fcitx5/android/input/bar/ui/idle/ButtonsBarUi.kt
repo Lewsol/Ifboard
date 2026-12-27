@@ -5,10 +5,12 @@
 package org.fcitx.fcitx5.android.input.bar.ui.idle
 
 import android.content.Context
+import android.widget.Space
 import com.google.android.flexbox.AlignItems
 import com.google.android.flexbox.FlexboxLayout
 import com.google.android.flexbox.JustifyContent
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
 import org.fcitx.fcitx5.android.input.status.StatusAreaEntry
 import org.fcitx.fcitx5.android.utils.alpha
@@ -27,6 +29,29 @@ class ButtonsBarUi(override val ctx: Context, private val theme: Theme) : Ui {
         justifyContent = JustifyContent.SPACE_EVENLY
     }
 
+    /** 间距相等的起点，自己不占地方；只在 [toEdge] 时用 */
+    private val start = Space(ctx)
+
+    /**
+     * 最右边没有别的按钮：最后一个图标一直排到右边，和左边的菜单键对称。
+     * 不然两头都要留空，屏幕越宽，右边空得越多
+     */
+    var toEdge = false
+        set(value) {
+            if (field == value) return
+            field = value
+            placeStart()
+        }
+
+    private fun placeStart() {
+        root.removeView(start)
+        if (toEdge) root.addView(start, 0, FlexboxLayout.LayoutParams(0, 0))
+        root.justifyContent = if (toEdge) JustifyContent.SPACE_BETWEEN else JustifyContent.SPACE_EVENLY
+        // 按钮比菜单键那一格窄一点，补上才对称
+        val end = if (toEdge) ctx.dp(KawaiiBarComponent.HEIGHT - SIZE) / 2 else 0
+        root.setPaddingRelative(0, 0, end, 0)
+    }
+
     private val buttons = LinkedHashMap<String, ToolButton>()
     private var lastKeys: List<String> = emptyList()
 
@@ -40,13 +65,14 @@ class ButtonsBarUi(override val ctx: Context, private val theme: Theme) : Ui {
             lastKeys = keys
             root.removeAllViews()
             buttons.clear()
-            val size = ctx.dp(40)
+            val size = ctx.dp(SIZE)
             entries.forEach { e ->
                 val btn = ToolButton(ctx, e.icon, theme)
                 bind(btn, e)
                 buttons[e.orderKey] = btn
                 root.addView(btn, FlexboxLayout.LayoutParams(size, size))
             }
+            placeStart()
             // 按钮重建后，临时顶替的那个也要站回去
             val b = standIn
             val target = standInKey?.let { buttons[it] }
@@ -99,4 +125,8 @@ class ButtonsBarUi(override val ctx: Context, private val theme: Theme) : Ui {
 
     /** 最右边那个按钮；菜单栏是空的就没有 */
     fun lastKey(): String? = lastKeys.lastOrNull()
+
+    private companion object {
+        const val SIZE = 40
+    }
 }

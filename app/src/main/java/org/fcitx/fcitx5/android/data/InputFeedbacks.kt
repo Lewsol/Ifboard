@@ -178,6 +178,12 @@ object InputFeedbacks {
         Standard, SpaceBar, Delete, Return
     }
 
+    /** 普通 TextView 当按键用时的反馈：在 setPressed 里调，按下就响，上下滑动翻列表时不响 */
+    fun tap(view: View) {
+        hapticFeedback(view)
+        soundEffect(SoundEffect.Standard)
+    }
+
     private val audioManager = appContext.audioManager
 
     fun soundEffect(effect: SoundEffect) {

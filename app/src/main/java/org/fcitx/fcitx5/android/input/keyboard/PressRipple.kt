@@ -12,9 +12,11 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.LayerDrawable
 import android.os.SystemClock
 import androidx.annotation.ColorInt
 import androidx.core.graphics.ColorUtils
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import kotlin.math.hypot
 import kotlin.math.max
 
@@ -163,3 +165,18 @@ class PressRipple(
         fun cap(alpha: Int) = alpha.coerceAtMost(0x80)
     }
 }
+
+/** 圆角矩形的水波纹；「关闭动画」打开时直接亮、直接灭 */
+fun pressRipple(@ColorInt color: Int, radius: Float = 0f): Drawable = pressRipple(color, insetRoundShape(0, 0, radius))
+
+/** 有底色的按钮：波纹画在底色 [fill] 上面、文字下面 */
+fun pressRippleOn(fill: Drawable, @ColorInt color: Int, radius: Float): Drawable =
+    LayerDrawable(arrayOf(fill, pressRipple(color, radius)))
+
+/** 图标按钮：以按钮正中为圆心，半径最大 [maxRadius]，按钮小就跟着小 */
+fun circlePressRipple(@ColorInt color: Int, maxRadius: Float = Float.MAX_VALUE): Drawable = pressRipple(color) { path, b ->
+    path.addCircle(b.exactCenterX(), b.exactCenterY(), minOf(maxRadius, b.width() / 2f, b.height() / 2f), Path.Direction.CW)
+}
+
+private fun pressRipple(@ColorInt color: Int, shape: (Path, Rect) -> Unit): Drawable =
+    PressRipple(color, !AppPrefs.getInstance().advanced.disableAnimation.getValue(), shape)

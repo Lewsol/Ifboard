@@ -111,6 +111,20 @@ object PlateColor {
         return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
+    /** 半透明的 [top] 盖在 [back] 上是什么颜色；[back] 自己是透明的就还是透明的 */
+    fun over(top: Int, back: Int): Int = when (top ushr 24) {
+        0xff -> top
+        else -> blend(back, top, (top ushr 24) / 255.0) and 0xffffff or (maxOf(top ushr 24, back ushr 24) shl 24)
+    }
+
+    /** [text] 放在 [on] 上几乎看不见时换成 [other]；只管看不见的，淡一点的不算 */
+    fun visible(text: Int, other: Int, on: Int): Int {
+        val now = contrast(over(text, on), on)
+        return if (now < VISIBLE && contrast(over(other, on), on) > now) other else text
+    }
+
+    private const val VISIBLE = 2.0
+
     /** 两个颜色看起来差多少 */
     fun distance(a: Int, b: Int): Double {
         val x = Lab.of(a)

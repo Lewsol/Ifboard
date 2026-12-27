@@ -15,7 +15,7 @@ import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
 import org.fcitx.fcitx5.android.utils.alpha
 import org.fcitx.fcitx5.android.utils.pressHighlightDrawable
-import org.fcitx.fcitx5.android.utils.rippleDrawable
+import org.fcitx.fcitx5.android.input.keyboard.pressRipple
 import splitties.dimensions.dp
 import splitties.resources.drawable
 import splitties.views.dsl.constraintlayout.after
@@ -63,7 +63,7 @@ class PickerTabsUi(override val ctx: Context, val theme: Theme) : Ui {
                 gravity = gravityCenter
             })
             if (keyRipple) {
-                background = rippleDrawable(theme.keyPressHighlightColor)
+                background = pressRipple(theme.keyPressHighlightColor)
             } else {
                 foreground = pressHighlightDrawable(theme.keyPressHighlightColor)
             }

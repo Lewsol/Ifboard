@@ -473,6 +473,12 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     private val onQuickLayoutChanged: () -> Unit = { refreshToolbar() }
 
+    /** 换了最右边的按钮：键盘开着时也马上变，能放几个也跟着变 */
+    private val onEndButtonChange = ManagedPreference.OnChangeListener<ToolbarEndButton> { _, _ ->
+        applyVoiceButton(lastCapFlags ?: CapabilityFlags.DefaultFlags)
+        refreshToolbar()
+    }
+
     override fun onStatusAreaUpdate(actions: Array<org.fcitx.fcitx5.android.core.Action>) {
         lastStatusActions = actions
         refreshToolbar()
@@ -608,7 +614,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 true
             }
             autofillKey.setOnLongClickListener {
-                if (hideKeyboardButton.visibility != View.VISIBLE) hideKeyboardButton.performClick()
+                if (hideKeyboardButton.visibility != View.VISIBLE && endButton != ToolbarEndButton.None) hideKeyboardButton.performClick()
                 true
             }
             // 中间的功能按钮按用户编辑的布局生成，见 refreshToolbar()
@@ -895,6 +901,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         org.fcitx.fcitx5.android.ifboard.SmsCodeHelper.addListener(onOtpListener)
         clipboardSuggestion.registerOnChangeListener(onClipboardSuggestionUpdateListener)
         clipboardItemTimeout.registerOnChangeListener(onClipboardTimeoutUpdateListener)
+        prefs.keyboard.toolbarEndButton.registerOnChangeListener(onEndButtonChange)
         QuickActionLayout.addListener(onQuickLayoutChanged)
         quickActions.addEntriesListener(onQuickLayoutChanged)
         refreshToolbar()
@@ -991,9 +998,12 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     private fun applyVoiceButton(capFlags: CapabilityFlags) {
         // Gboard always shows the mic; when this phone has no usable recognizer the voice bar says so
-        val shouldShowVoiceInput = toolbarEndButton == ToolbarEndButton.Voice && !capFlags.has(CapabilityFlag.Password)
-        idleUi.setHideKeyboardIsVoiceInput(
-            shouldShowVoiceInput,
+        val button = toolbarEndButton.let {
+            if (it == ToolbarEndButton.Voice && capFlags.has(CapabilityFlag.Password)) ToolbarEndButton.HideKeyboard else it
+        }
+        val shouldShowVoiceInput = button == ToolbarEndButton.Voice
+        idleUi.setEndButton(
+            button,
             if (shouldShowVoiceInput) View.OnClickListener { startVoice() } else hideKeyboardCallback
         )
         // 换成「收起键盘」时没有长按

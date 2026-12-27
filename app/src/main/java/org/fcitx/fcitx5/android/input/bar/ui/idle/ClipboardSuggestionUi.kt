@@ -10,7 +10,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
-import org.fcitx.fcitx5.android.utils.rippleDrawable
+import org.fcitx.fcitx5.android.input.keyboard.pressRipple
 import splitties.dimensions.dp
 import splitties.resources.drawable
 import splitties.views.dsl.constraintlayout.after
@@ -36,7 +36,7 @@ class ClipboardSuggestionUi(override val ctx: Context, private val theme: Theme)
 
     private val icon = imageView {
         imageDrawable = drawable(R.drawable.ic_clipboard)!!.apply {
-            setTint(theme.altKeyTextColor)
+            setTint(theme.altTextOnPanel)
         }
     }
 
@@ -55,7 +55,7 @@ class ClipboardSuggestionUi(override val ctx: Context, private val theme: Theme)
         isSingleLine = true
         maxWidth = dp(168)
         ellipsize = TextUtils.TruncateAt.END
-        setTextColor(theme.altKeyTextColor)
+        setTextColor(theme.altTextOnPanel)
     }
 
     private val layout = constraintLayout {
@@ -79,7 +79,7 @@ class ClipboardSuggestionUi(override val ctx: Context, private val theme: Theme)
 
     val suggestionView = CustomGestureView(ctx).apply {
         add(layout, lParams(wrapContent, matchParent))
-        background = rippleDrawable(theme.keyPressHighlightColor)
+        background = pressRipple(theme.keyPressHighlightColor)
     }
 
     /** 不想用这条：点 ×，或者往左右划掉。只收起提示，剪贴板里还留着 */

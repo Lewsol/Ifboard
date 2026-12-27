@@ -12,11 +12,9 @@ import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Outline
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -49,6 +47,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.KeyboardPopupMenu
+import org.fcitx.fcitx5.android.input.keyboard.pressRipple
 import org.fcitx.fcitx5.android.input.keyboardMenuContext
 import org.fcitx.fcitx5.android.utils.DeviceUtil
 import org.fcitx.fcitx5.android.utils.item
@@ -478,10 +477,7 @@ class ClipboardImageAdapter(
                 cornerRadius = radius
                 setColor(theme.clipboardEntryColor)
             }
-            foreground = RippleDrawable(
-                ColorStateList.valueOf(theme.keyPressHighlightColor), null,
-                GradientDrawable().apply { cornerRadius = radius; setColor(Color.WHITE) }
-            )
+            foreground = pressRipple(theme.keyPressHighlightColor, radius)
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
                     outline.setRoundRect(0, 0, view.width, view.height, radius)
@@ -670,14 +666,7 @@ class SectionHeaderAdapter(
             isFocusable = true
             contentDescription = actionContentDescription ?: actionText
             setPadding(ctx.dp(6), ctx.dp(4), ctx.dp(6), ctx.dp(4))
-            background = RippleDrawable(
-                ColorStateList.valueOf(theme.keyPressHighlightColor),
-                null,
-                GradientDrawable().apply {
-                    cornerRadius = ctx.dp(12).toFloat()
-                    setColor(Color.WHITE)
-                }
-            )
+            background = pressRipple(theme.keyPressHighlightColor, ctx.dp(12f))
             if (actionIconRes != 0) {
                 addView(
                     ImageView(ctx).apply {

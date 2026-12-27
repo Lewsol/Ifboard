@@ -7,6 +7,8 @@ package org.fcitx.fcitx5.android.input.dialog
 import android.content.Context
 import android.text.TextUtils
 import android.view.ViewGroup
+import org.fcitx.fcitx5.android.input.keyboard.pressRipple
+import org.fcitx.fcitx5.android.utils.styledColorCompat
 import splitties.dimensions.dp
 import splitties.resources.resolveThemeAttribute
 import splitties.resources.styledDimenPxSize
@@ -32,7 +34,7 @@ class InputMethodEntryUi(override val ctx: Context) : Ui {
         setCompoundDrawablesRelativeWithIntrinsicBounds(radioDrawable, null, null, null)
         compoundDrawablePadding = dp(16)
         ellipsize = TextUtils.TruncateAt.MARQUEE
-        background = styledDrawable(android.R.attr.selectableItemBackground)
+        background = pressRipple(ctx.styledColorCompat(android.R.attr.colorControlHighlight))
         isFocusable = true
         isClickable = true
         layoutParams = ViewGroup.LayoutParams(matchParent, wrapContent)

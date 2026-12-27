@@ -373,9 +373,9 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Toolbar,
             sectionTitle = "菜单栏",
             title = "最右边的按钮",
-            subtitle = "放麦克风，或换成收起键盘",
+            subtitle = "放麦克风、收起键盘，或什么都不放",
             targetKey = "ifb_toolbar_end_button",
-            keywords = "语音 麦克风 听写 按住说话 长按 收起 放下 隐藏 键盘 voice mic hold hide yy mkf sq"
+            keywords = "语音 麦克风 听写 按住说话 长按 收起 放下 隐藏 键盘 无 取消固定 voice mic hold hide yy mkf sq"
         ),
         SearchableSettingItem(
             id = "common_preferred_voice",
@@ -953,6 +953,15 @@ object SettingsSearchCatalog {
             subtitle = "分成两个键后，左下角放「123」，右边放「符」",
             targetKey = "ifb_number_key_first",
             keywords = "符号 数字 分离 互换 顺序 左下角 123 fh sz jh"
+        ),
+        SearchableSettingItem(
+            id = "split_key_shape",
+            category = SettingsCategory.Keys,
+            sectionTitle = "最下面一排",
+            title = "符号键和数字键的形状",
+            subtitle = "「符」和「123」是圆的还是方的",
+            targetKey = "ifb_split_key_shape",
+            keywords = "符号 数字 圆角 圆 方 形状 123 fh sz xz"
         ),
         SearchableSettingItem(
             id = "return_long_press",

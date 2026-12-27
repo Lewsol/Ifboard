@@ -15,8 +15,7 @@ import androidx.annotation.DrawableRes
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
-import org.fcitx.fcitx5.android.utils.borderlessRippleDrawable
-import org.fcitx.fcitx5.android.utils.circlePressHighlightDrawable
+import org.fcitx.fcitx5.android.input.keyboard.circlePressRipple
 import splitties.dimensions.dp
 import splitties.views.dsl.core.add
 import splitties.views.dsl.core.imageView
@@ -101,10 +100,6 @@ class ToolButton(context: Context) : CustomGestureView(context) {
     }
 
     fun setPressHighlightColor(@ColorInt color: Int) {
-        background = if (disableAnimation) {
-            circlePressHighlightDrawable(color)
-        } else {
-            borderlessRippleDrawable(color, dp(20))
-        }
+        background = circlePressRipple(color, dp(20f))
     }
 }

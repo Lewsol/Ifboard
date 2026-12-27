@@ -60,7 +60,7 @@ sealed class ClipboardInstructionUi(override val ctx: Context, protected val the
 
         private val icon = imageView {
             imageDrawable = drawable(R.drawable.ic_baseline_content_paste_24)!!.apply {
-                setTint(theme.altKeyTextColor)
+                setTint(theme.altTextOnPanel)
             }
         }
 

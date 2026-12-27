@@ -79,7 +79,7 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
     private fun sectionTitle(text: String) = TextView(context).apply {
         this.text = text
         textSize = 12.5f
-        setTextColor(theme.altKeyTextColor)
+        setTextColor(theme.altTextOnPanel)
         letterSpacing = 0.04f
         setPadding(dp(8), dp(10), dp(8), dp(6))
     }
@@ -148,7 +148,7 @@ class InputMethodSwitchWindow : InputWindow.ExtendedInputWindow<InputMethodSwitc
         container.addView(TextView(context).apply {
             text = "中文"
             textSize = 12f
-            setTextColor(theme.altKeyTextColor)
+            setTextColor(theme.altTextOnPanel)
             letterSpacing = 0.04f
             setPadding(dp(10), dp(2), dp(8), dp(4))
         })

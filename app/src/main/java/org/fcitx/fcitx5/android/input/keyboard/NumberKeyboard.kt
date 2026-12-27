@@ -170,23 +170,11 @@ class NumberKeyboard(
             addView(column, android.widget.FrameLayout.LayoutParams(-1, -2))
         }
         stripSymbols.forEach { sym ->
-            column.addView(android.widget.TextView(context).apply {
+            column.addView(StripCell(context, theme) {
+                onAction(KeyAction.CommitAction(if (sym == "−") "-" else sym))
+            }.apply {
                 text = sym
                 textSize = 25.5f
-                gravity = android.view.Gravity.CENTER
-                setTextColor(theme.altKeyTextColor)
-                GboardFont.get(context)?.let { typeface = it }
-                background = PressRipple(
-                    theme.keyPressHighlightColor,
-                    !org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance().advanced.disableAnimation.getValue(),
-                    insetRoundShape(0, 0, 0f)
-                )
-                isClickable = true
-                setOnClickListener { v ->
-                    org.fcitx.fcitx5.android.data.InputFeedbacks.hapticFeedback(v)
-                    val text = when (sym) { "−" -> "-"; else -> sym }
-                    onAction(KeyAction.CommitAction(text))
-                }
             }, android.widget.LinearLayout.LayoutParams(-1, dp(40)))
         }
         scroll

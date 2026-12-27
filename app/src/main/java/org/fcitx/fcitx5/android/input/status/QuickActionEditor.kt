@@ -9,7 +9,9 @@ import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.text.TextUtils
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -24,19 +26,27 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.input.AutoScaleTextView
+import org.fcitx.fcitx5.android.input.bar.ToolbarEndButton
 import org.fcitx.fcitx5.android.input.status.QuickActionCatalog.Item
 import splitties.dimensions.dp
 import splitties.resources.drawable
 
 /**
  * 编辑菜单栏与磁贴（Gboard 式），键盘里和设置里用的是同一个：
- * - 三个区：菜单栏（最多 6 个）、磁贴、已隐藏；
+ * - 三个区：菜单栏（最多 [QuickActionLayout.maxToolbar] 个）、磁贴、已隐藏；
+ * - 菜单栏最右边固定的语音输入 / 收起键盘用淡色画出来，不能拖，下面有一句话带去设置里改；选了「无」就都没有；
  * - 长按拖动可排序，也可以拖过分区标题移到别的区；
  * - 轻点：菜单栏 → 磁贴、磁贴 → 菜单栏（满了提示）、已隐藏 → 磁贴；
  * - 每次改动立即保存，菜单栏马上跟着变。
  */
-class QuickActionEditor(private val context: Context, private val palette: Colors) {
+class QuickActionEditor(
+    private val context: Context,
+    private val palette: Colors,
+    private val openEndButtonSetting: () -> Unit
+) {
 
     /** @param tile 按钮和磁贴的底色 @param accent 「恢复默认布局」的字色和描边 */
     data class Colors(
@@ -48,6 +58,9 @@ class QuickActionEditor(private val context: Context, private val palette: Color
 
         /** @param button 画成圆按钮还是磁贴。拖动途中不变，换了样子列表会换掉整个视图，拖动就断了 */
         class Entry(val item: Item, var button: Boolean) : Row()
+        /** 固定在菜单栏最右边的按钮，和说它在哪里改的那句话 */
+        data class Pinned(val button: ToolbarEndButton) : Row()
+        data class PinnedNote(val button: ToolbarEndButton) : Row()
         data object Footer : Row()
     }
 
@@ -70,8 +83,13 @@ class QuickActionEditor(private val context: Context, private val palette: Color
         fun put(keys: List<String>, button: Boolean = false) =
             keys.forEach { k -> all[k]?.let { rows.add(Row.Entry(it, button)) } }
         rows.clear()
-        rows.add(Row.Header(SECTION_TOOLBAR, "菜单栏", "最多 ${QuickActionLayout.MAX_TOOLBAR} 个 · 轻点移到磁贴，按住拖动排序"))
+        rows.add(Row.Header(SECTION_TOOLBAR, "菜单栏", "最多 ${QuickActionLayout.maxToolbar} 个 · 轻点移到磁贴，按住拖动排序"))
         put(layout.toolbar, button = true)
+        val end = AppPrefs.getInstance().keyboard.toolbarEndButton.getValue()
+        if (end != ToolbarEndButton.None) {
+            rows.add(Row.Pinned(end))
+            rows.add(Row.PinnedNote(end))
+        }
         rows.add(Row.Header(SECTION_TILES, "磁贴", "轻点移到菜单栏 · 拖到最下面隐藏"))
         put(layout.tiles)
         rows.add(Row.Header(SECTION_HIDDEN, "已隐藏", "不在菜单栏和磁贴里显示 · 轻点恢复"))
@@ -94,13 +112,13 @@ class QuickActionEditor(private val context: Context, private val palette: Color
     private fun onTap(position: Int) {
         val row = rows.getOrNull(position) as? Row.Entry ?: return
         val toToolbar = sectionOf(position) == SECTION_TILES
-        if (toToolbar && countIn(SECTION_TOOLBAR) >= QuickActionLayout.MAX_TOOLBAR) {
-            return toast(FULL)
+        if (toToolbar && countIn(SECTION_TOOLBAR) >= QuickActionLayout.maxToolbar) {
+            return toast(full())
         }
         rows.removeAt(position)
         val tiles = rows.indexOfFirst { it is Row.Header && it.section == SECTION_TILES }
         // 进菜单栏排在最后，进磁贴排在最前
-        val to = if (toToolbar) tiles else tiles + 1
+        val to = if (toToolbar) toolbarEnd() else tiles + 1
         rows.add(to, row)
         row.button = toToolbar
         // 菜单栏那一行已经滚出去了，看不到它去了哪
@@ -111,6 +129,9 @@ class QuickActionEditor(private val context: Context, private val palette: Color
         save()
     }
 
+    /** 菜单栏最后一个按钮的后面；有固定的按钮就排在它前面 */
+    private fun toolbarEnd() = rows.indexOfFirst { it is Row.Pinned || it is Row.Header && it.section == SECTION_TILES }
+
     private inner class Holder(val root: View, val icon: ImageView? = null, val label: TextView? = null) :
         RecyclerView.ViewHolder(root)
 
@@ -119,6 +140,8 @@ class QuickActionEditor(private val context: Context, private val palette: Color
 
         override fun getItemViewType(position: Int) = when (val row = rows[position]) {
             is Row.Header -> TYPE_HEADER
+            is Row.Pinned -> TYPE_PINNED
+            is Row.PinnedNote -> TYPE_PINNED_NOTE
             Row.Footer -> TYPE_FOOTER
             is Row.Entry -> if (row.button) TYPE_TOOLBAR else TYPE_TILE
         }
@@ -127,6 +150,8 @@ class QuickActionEditor(private val context: Context, private val palette: Color
             TYPE_HEADER -> Holder(header())
             TYPE_FOOTER -> Holder(footer())
             TYPE_TOOLBAR -> toolbarCell()
+            TYPE_PINNED -> pinnedCell()
+            TYPE_PINNED_NOTE -> Holder(pinnedNote())
             else -> tileCell()
         }
 
@@ -136,6 +161,15 @@ class QuickActionEditor(private val context: Context, private val palette: Color
                     (it.getChildAt(0) as TextView).text = r.text
                     (it.getChildAt(1) as TextView).text = r.hint
                 }
+                is Row.Pinned -> {
+                    val name = context.getString(r.button.stringRes)
+                    holder.icon?.setImageResource(if (r.button == ToolbarEndButton.Voice) R.drawable.ic_gb_mic else R.drawable.ic_ifb_hide_keyboard)
+                    holder.label?.text = name
+                    holder.root.contentDescription = "$name，固定在最右边"
+                }
+                is Row.PinnedNote -> (holder.root as TextView).text = SpannableStringBuilder()
+                    .append("最右边固定的是「${context.getString(r.button.stringRes)}」，更换或取消固定：")
+                    .append(TO_SETTINGS, ForegroundColorSpan(palette.accent), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 Row.Footer -> {}
                 is Row.Entry -> {
                     holder.icon?.setImageDrawable(imageOf(r.item))
@@ -202,10 +236,14 @@ class QuickActionEditor(private val context: Context, private val palette: Color
                 setColor(palette.tile)
             }
         }
-        val label = text(11f, palette.text).apply {
+        // 一排七格，窄一些的手机上五个字的名字放不下，等比缩小
+        val label = AutoScaleTextView(context).apply {
+            scaleMode = AutoScaleTextView.Mode.Proportional
+            textSize = 11f
+            setTextColor(palette.text)
+            palette.typeface?.let { typeface = it }
             gravity = Gravity.CENTER
             isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.END
         }
         return Holder(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -217,28 +255,43 @@ class QuickActionEditor(private val context: Context, private val palette: Color
         }, icon, label)
     }
 
+    /** 样子和旁边的按钮一样，淡一些；不管菜单栏放了几个，都靠最右边 */
+    private fun pinnedCell(): Holder {
+        val cell = toolbarCell()
+        val slot = object : FrameLayout(context) {
+            override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                cell.root.layoutParams.width =
+                    (view.width - view.paddingLeft - view.paddingRight).coerceAtLeast(0) * toolbarSpan / SPANS
+                super.onMeasure(widthSpec, heightSpec)
+            }
+        }
+        cell.root.alpha = 0.4f
+        slot.addView(cell.root, FrameLayout.LayoutParams(0, -2, Gravity.END))
+        slot.layoutParams = fullWidth(ViewGroup.LayoutParams.WRAP_CONTENT)
+        slot.setOnClickListener { openEndButtonSetting() }
+        return Holder(slot, cell.icon, cell.label)
+    }
+
+    private fun pinnedNote() = text(palette.sectionSize - 2, palette.muted).apply {
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        setOnClickListener { openEndButtonSetting() }
+        layoutParams = fullWidth(ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
     private fun tileCell(): Holder {
         val icon = icon(0)
-        val label = text(14f, palette.text).apply {
-            isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        val pill = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), 0, dp(14), 0)
+        val pill = TilePill(context, icon, 22, 14, palette.typeface).apply {
+            label.setTextColor(palette.text)
             background = GradientDrawable().apply {
                 cornerRadius = dp(26f)
                 setColor(palette.tile)
             }
-            addView(icon, LinearLayout.LayoutParams(dp(22), dp(22)))
-            addView(label, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(14) })
         }
         return Holder(FrameLayout(context).apply {
             setPadding(dp(5), dp(5), dp(5), dp(5))
             addView(pill, FrameLayout.LayoutParams(-1, dp(52)))
             layoutParams = fullWidth(dp(62))
-        }, icon, label)
+        }, icon, pill.label)
     }
 
     private val dragHelper = ItemTouchHelper(object : ItemTouchHelper.Callback() {
@@ -270,13 +323,17 @@ class QuickActionEditor(private val context: Context, private val palette: Color
 
         override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean {
             val from = vh.bindingAdapterPosition
-            val to = target.bindingAdapterPosition
             // 不能移到第一个标题之前，也不能移到「恢复默认」之后
-            if (from < 0 || to <= 0 || rows[to] == Row.Footer) return false
+            val over = target.bindingAdapterPosition
+            if (from < 0 || over <= 0 || rows[over] == Row.Footer) return false
+            val pinned = rows.indexOfFirst { it is Row.Pinned }
+            // 固定的按钮一直在最右边：从下面拖上来的排到它前面，菜单栏里的拖不过它
+            val to = if (pinned >= 0 && from > pinned && over in pinned..pinned + 2) pinned else over
+            if (rows[to] is Row.PinnedNote || rows[to] is Row.Pinned && from < to) return false
             val fromSection = sectionOf(from)
             rows.add(to, rows.removeAt(from))
             // 菜单栏超过上限就撤回这一步
-            if (fromSection != SECTION_TOOLBAR && countIn(SECTION_TOOLBAR) > QuickActionLayout.MAX_TOOLBAR) {
+            if (fromSection != SECTION_TOOLBAR && countIn(SECTION_TOOLBAR) > QuickActionLayout.maxToolbar) {
                 rows.add(from, rows.removeAt(to))
                 full = true
                 return false
@@ -304,7 +361,7 @@ class QuickActionEditor(private val context: Context, private val palette: Color
         override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
             super.clearView(recyclerView, viewHolder)
             viewHolder.itemView.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
-            if (full) toast(FULL)
+            if (full) toast(full())
             if (!moved) return
             moved = false
             // 跨区移动后条目的样子（圆钮 / 磁贴）和占位宽度都要变，整体刷新一次
@@ -320,14 +377,14 @@ class QuickActionEditor(private val context: Context, private val palette: Color
     private var fingerY = 0f
 
     /** 一个按钮、一个磁贴各占几格，按这块地方实际多宽来定：设置页横屏时只有右边一半 */
-    private var toolbarSpan = 2
-    private var tileSpan = 6
+    private var toolbarSpan = SPANS / 7
+    private var tileSpan = SPANS / 2
 
     val view: RecyclerView = object : RecyclerView(context) {
         override fun onMeasure(widthSpec: Int, heightSpec: Int) {
             val widthDp = MeasureSpec.getSize(widthSpec) / resources.displayMetrics.density
-            toolbarSpan = if (widthDp >= 600) 1 else 2
-            tileSpan = if (widthDp >= 720) 3 else if (widthDp >= 480) 4 else 6
+            toolbarSpan = if (widthDp >= 600) SPANS / 12 else SPANS / 7
+            tileSpan = if (widthDp >= 720) SPANS / 4 else if (widthDp >= 480) SPANS / 3 else SPANS / 2
             super.onMeasure(widthSpec, heightSpec)
         }
 
@@ -340,6 +397,8 @@ class QuickActionEditor(private val context: Context, private val palette: Color
         layoutManager = GridLayoutManager(context, SPANS).apply {
             spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
                 override fun getSpanSize(position: Int) = when {
+                    // 占满这一排剩下的地方
+                    rows.getOrNull(position) is Row.Pinned -> SPANS - (position - 1) * toolbarSpan % SPANS
                     rows.getOrNull(position) !is Row.Entry -> SPANS
                     sectionOf(position) == SECTION_TOOLBAR -> toolbarSpan
                     else -> tileSpan
@@ -353,8 +412,12 @@ class QuickActionEditor(private val context: Context, private val palette: Color
     }
 
     companion object {
-        private const val FULL = "菜单栏最多放 ${QuickActionLayout.MAX_TOOLBAR} 个，先移走一个"
-        private const val SPANS = 12
+        private fun full() = "菜单栏最多放 ${QuickActionLayout.maxToolbar} 个，先移走一个"
+
+        /** 字与字之间放了不许换行的记号（U+2060、U+00A0），一行放不下就整个挪到下一行，不从中间断开 */
+        private const val TO_SETTINGS = "去\u2060设\u2060置\u00A0›"
+        /** 7 和 12 都除得尽 */
+        private const val SPANS = 84
         private const val SECTION_TOOLBAR = 0
         private const val SECTION_TILES = 1
         private const val SECTION_HIDDEN = 2
@@ -362,5 +425,7 @@ class QuickActionEditor(private val context: Context, private val palette: Color
         private const val TYPE_FOOTER = 1
         private const val TYPE_TOOLBAR = 2
         private const val TYPE_TILE = 3
+        private const val TYPE_PINNED = 4
+        private const val TYPE_PINNED_NOTE = 5
     }
 }

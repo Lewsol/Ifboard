@@ -20,7 +20,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 @SuppressLint("AppCompatCustomView")
-class AutoScaleTextView @JvmOverloads constructor(
+open class AutoScaleTextView @JvmOverloads constructor(
     context: Context?,
     attributeSet: AttributeSet? = null
 ) : TextView(context, attributeSet) {
@@ -64,8 +64,8 @@ class AutoScaleTextView @JvmOverloads constructor(
         val oldSize = textSize
         super.setTextSize(unit, size)
 
-        // 手写候选格复用时，文字可能没变，字号变了也要重新测量
-        if (scaleMode == Mode.Fit && oldSize != textSize) {
+        // 手写候选格、磁贴复用时，文字可能没变，字号变了也要重新测量
+        if ((scaleMode == Mode.Fit || scaleMode == Mode.Proportional) && oldSize != textSize) {
             needsMeasureText = true
             needsCalculateTransform = true
             requestLayout()

@@ -746,7 +746,7 @@ class TextKeyboard(
         space.setSignatureDot(0xB3D97757.toInt(), 3f)
         shownIme = ime
         updatePunct(ime)
-        lang.showLanguage(ime, theme)
+        lang.showLanguage(ime)
         if (capsState != CapsState.None) {
             switchCapsState()
         }

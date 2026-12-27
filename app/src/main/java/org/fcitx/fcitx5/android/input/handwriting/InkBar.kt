@@ -18,7 +18,7 @@ import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.AutoScaleTextView
-import org.fcitx.fcitx5.android.utils.rippleDrawable
+import org.fcitx.fcitx5.android.input.keyboard.pressRipple
 import splitties.dimensions.dp
 
 @SuppressLint("ViewConstructor")
@@ -69,17 +69,20 @@ class InkBar(ctx: Context, private val theme: Theme, private val onPick: (Int) -
         scroll.scrollTo(0, 0)
     }
 
-    private fun chip(i: Int) = AutoScaleTextView(context).apply {
+    private fun chip(i: Int) = object : AutoScaleTextView(context) {
+        override fun setPressed(pressed: Boolean) {
+            if (pressed && !isPressed) InputFeedbacks.tap(this)
+            super.setPressed(pressed)
+        }
+    }.apply {
+        isSoundEffectsEnabled = false
         scaleMode = AutoScaleTextView.Mode.Fit
         gravity = Gravity.CENTER
         isSingleLine = true
         minimumWidth = dp(44)
         setPadding(dp(12), 0, dp(12), 0)
         setTextColor(theme.candidateTextColor)
-        background = rippleDrawable(theme.keyPressHighlightColor)
-        setOnClickListener {
-            InputFeedbacks.hapticFeedback(it)
-            onPick(i)
-        }
+        background = pressRipple(theme.keyPressHighlightColor)
+        setOnClickListener { onPick(i) }
     }
 }

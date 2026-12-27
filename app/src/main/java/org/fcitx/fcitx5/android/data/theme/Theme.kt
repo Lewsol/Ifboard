@@ -58,6 +58,17 @@ sealed class Theme : Parcelable {
     /** 强调色直接当文字用时的颜色 */
     val accentTextColor: Int get() = PlateColor.legible(genericActiveBackgroundColor, barColor, keyTextColor)
 
+    /**
+     * 功能键的字色放到字母键底色、面板底色上时用的颜色。有的手机给的动态取色里，功能键是「深底白字」，
+     * 白字直接写在白底上就看不见了；这时换成字母键的字色，看得清的一律不动
+     */
+    val altTextOnKey: Int get() = altTextOn(PlateColor.over(keyBackgroundColor, barColor))
+    val altTextOnPanel: Int get() = altTextOn(barColor)
+
+    private fun altTextOn(back: Int) =
+        // 底色是透明的（背景用图片的皮肤）就不知道后面是什么，听皮肤自己的
+        if (back ushr 24 < 0x80) altKeyTextColor else PlateColor.visible(altKeyTextColor, keyTextColor, back)
+
     /** 面板最上面那一条（菜单栏）的颜色；背景是图片时没有固定的颜色，为 null */
     open fun topColor(keyBorder: Boolean): Int? = if (keyBorder) backgroundColor else barColor
 

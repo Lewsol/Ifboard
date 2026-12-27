@@ -198,7 +198,7 @@ object MiuiBottomBar {
         runCatching {
             injector!!.getDeclaredMethod("customizeBottomViewColor", Boolean::class.javaPrimitiveType, int, int, int)
                 .apply { isAccessible = true }
-                .invoke(null, true, Color.TRANSPARENT, theme.altKeyTextColor, theme.altKeyTextColor and 0x00FFFFFF or 0x66000000)
+                .invoke(null, true, Color.TRANSPARENT, theme.altTextOnPanel, theme.altTextOnPanel and 0x00FFFFFF or 0x66000000)
         }.onFailure { Timber.w(it, "Failed to color the bottom bar") }
     }
 }

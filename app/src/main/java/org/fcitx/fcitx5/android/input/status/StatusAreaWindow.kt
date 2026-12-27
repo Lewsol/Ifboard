@@ -13,6 +13,7 @@ import android.widget.Toast
 import androidx.core.text.buildSpannedString
 import androidx.core.text.color
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.launch
@@ -52,7 +53,6 @@ import splitties.views.dsl.core.add
 import splitties.views.dsl.core.horizontalLayout
 import splitties.views.dsl.core.lParams
 import splitties.views.dsl.recyclerview.recyclerView
-import splitties.views.recyclerview.gridLayoutManager
 
 class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
     InputBroadcastReceiver {
@@ -92,8 +92,14 @@ class StatusAreaWindow : InputWindow.ExtendedInputWindow<StatusAreaWindow>(),
             if (!keyBorder) {
                 backgroundColor = theme.barColor
             }
-            // Gboard style: two columns of pill tiles；横屏、平板放四列，不用总是往下翻
-            layoutManager = gridLayoutManager(if (resources.configuration.screenWidthDp >= 600) 4 else 2)
+            // Gboard style: two columns of pill tiles；横屏、平板放四列，不用总是往下翻。
+            // 面板开着时也会变宽变窄（切换悬浮、单手），所以每次排版都重新算
+            layoutManager = object : GridLayoutManager(context, 2) {
+                override fun onLayoutChildren(recycler: RecyclerView.Recycler, state: RecyclerView.State) {
+                    spanCount = TilePill.columns(width / resources.displayMetrics.density)
+                    super.onLayoutChildren(recycler, state)
+                }
+            }
             adapter = this@StatusAreaWindow.adapter
             setPadding(dp(11), dp(10), dp(11), dp(10) + bottomInset)
             clipToPadding = false

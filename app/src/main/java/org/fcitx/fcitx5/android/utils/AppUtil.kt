@@ -50,6 +50,10 @@ object AppUtil {
     fun launchMainToVoice(context: Context) =
         launchMainToDest(context, SettingsRoute.CategoryVoice())
 
+    /** 「菜单栏与面板」里的「最右边的按钮」 */
+    fun launchMainToToolbarEnd(context: Context) =
+        launchMainToDest(context, SettingsRoute.CategoryToolbar("ifb_toolbar_end_button"))
+
     fun launchMainToKeyboard(context: Context) =
         launchMainToDest(context, SettingsRoute.VirtualKeyboard)
 

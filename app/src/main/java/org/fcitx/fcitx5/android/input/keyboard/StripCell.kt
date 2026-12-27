@@ -1,0 +1,35 @@
+/*
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ * Ifboard: 九键和数字键盘左边那一列里的一格
+ */
+package org.fcitx.fcitx5.android.input.keyboard
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.view.Gravity
+import android.widget.TextView
+import org.fcitx.fcitx5.android.data.InputFeedbacks
+import org.fcitx.fcitx5.android.data.theme.Theme
+
+/**
+ * 声音和振动跟其他按键走同一套。这一列能上下滑，系统会等一小会儿、确定不是在滑动才算按下，
+ * 所以放在 [setPressed] 里：点一下、按住都有，翻列表时没有。
+ */
+@SuppressLint("AppCompatCustomView", "ViewConstructor")
+class StripCell(context: Context, theme: Theme, onTap: () -> Unit) : TextView(context) {
+    init {
+        gravity = Gravity.CENTER
+        setTextColor(theme.altKeyTextColor)
+        GboardFont.get(context)?.let { typeface = it }
+        background = pressRipple(theme.keyPressHighlightColor)
+        // 系统自己的点按声不管 Ifboard 里的设置，关掉才不会响两次
+        isSoundEffectsEnabled = false
+        isClickable = true
+        setOnClickListener { onTap() }
+    }
+
+    override fun setPressed(pressed: Boolean) {
+        if (pressed && !isPressed) InputFeedbacks.tap(this)
+        super.setPressed(pressed)
+    }
+}

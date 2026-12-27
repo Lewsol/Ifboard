@@ -4,10 +4,7 @@
  */
 package org.fcitx.fcitx5.android.input.clipboard
 
-import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -15,6 +12,8 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.input.keyboard.pressRipple
+import org.fcitx.fcitx5.android.input.keyboard.pressRippleOn
 import splitties.dimensions.dp
 
 class ScreenshotHintAdapter(
@@ -53,9 +52,9 @@ class ScreenshotHintAdapter(
             gravity = Gravity.CENTER
             minHeight = ctx.dp(36)
             setPadding(ctx.dp(8), 0, ctx.dp(8), 0)
-            fun shape(c: Int) = GradientDrawable().apply { cornerRadius = ctx.dp(18).toFloat(); setColor(c) }
-            background = RippleDrawable(
-                ColorStateList.valueOf(theme.keyPressHighlightColor), fill?.let { shape(it) }, shape(Color.WHITE)
+            val radius = ctx.dp(18f)
+            background = if (fill == null) pressRipple(theme.keyPressHighlightColor, radius) else pressRippleOn(
+                GradientDrawable().apply { cornerRadius = radius; setColor(fill) }, theme.keyPressHighlightColor, radius
             )
             setOnClickListener { click() }
         }

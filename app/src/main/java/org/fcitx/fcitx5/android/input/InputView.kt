@@ -780,6 +780,7 @@ class InputView(
     @Keep
     private val onOneHandedChangedListener = ManagedPreference.OnChangeListener<String> { _, _ ->
         animateOneHandedChange { updateKeyboardSize() }
+        quickActions.notifyEntriesChanged()
     }
 
     private val disableAnimation by advancedPrefs.disableAnimation
@@ -864,6 +865,8 @@ class InputView(
         updateKeyboardSize()
         service.updateFloatingWindowState()
         keyboardWindow.refreshGlide()
+        // 贴回底部不经过磁贴：面板开着时「悬浮键盘」那格也要跟着变
+        quickActions.notifyEntriesChanged()
         if (from != null) animateKeyboardFrom(from)
     }
 

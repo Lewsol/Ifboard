@@ -5,10 +5,7 @@
 package org.fcitx.fcitx5.android.input.clipboard
 
 import android.content.Context
-import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.View
 import android.view.ViewGroup
@@ -16,6 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
+import org.fcitx.fcitx5.android.input.keyboard.pressRipple
 import splitties.dimensions.dp
 import splitties.resources.drawable
 import splitties.views.dsl.constraintlayout.bottomOfParent
@@ -48,7 +46,7 @@ class ClipboardEntryUi(override val ctx: Context, private val theme: Theme, radi
 
     val pin = imageView {
         imageDrawable = drawable(R.drawable.ic_baseline_push_pin_24)!!.apply {
-            setTint(theme.altKeyTextColor)
+            setTint(theme.altTextOnKey)
             setAlpha(0.3f)
         }
     }
@@ -73,13 +71,7 @@ class ClipboardEntryUi(override val ctx: Context, private val theme: Theme, radi
         )
         isClickable = true
         minimumHeight = dp(34)
-        foreground = RippleDrawable(
-            ColorStateList.valueOf(theme.keyPressHighlightColor), null,
-            GradientDrawable().apply {
-                cornerRadius = radius
-                setColor(Color.WHITE)
-            }
-        )
+        foreground = pressRipple(theme.keyPressHighlightColor, radius)
         background = GradientDrawable().apply {
             cornerRadius = radius
             setColor(theme.clipboardEntryColor)

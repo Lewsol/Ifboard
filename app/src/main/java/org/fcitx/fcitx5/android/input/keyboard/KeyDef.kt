@@ -24,6 +24,9 @@ open class KeyDef(
         /** 不跟随统一的按键间距，自己定留边和圆角；也用来占两行 */
         var frame: KeyFrame? = null
 
+        /** 「?123」拆出来的「符」和「123」，圆不圆由 [BottomRow.Shape] 定 */
+        var splitKey = false
+
         enum class Variant {
             Normal, AltForeground, Alternative, Accent
         }
