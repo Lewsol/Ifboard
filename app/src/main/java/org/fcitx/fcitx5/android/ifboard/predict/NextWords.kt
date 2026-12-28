@@ -178,7 +178,7 @@ object NextWords {
     const val PREF_AMOUNT = "ifb_predict_amount"
     const val PREF_LEARN = "ifb_predict_learn"
     private const val ASSET = "ifboard/predict.dat"
-    private const val MEMORY = "ifb_predict.txt"
+    internal const val MEMORY = "ifb_predict.txt"
     private const val MAX_HEAD = 4
     /** 太久没用的词不拿来猜；刚打过一次大约是 1 */
     private const val MIN_WEIGHT = 0.5f

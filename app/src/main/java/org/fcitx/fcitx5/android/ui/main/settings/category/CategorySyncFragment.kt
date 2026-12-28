@@ -505,7 +505,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
                     "· 键盘布局、高度和按键间距\n" +
                     "· 上滑下滑、长按等手势\n" +
                     "· 菜单栏、磁贴和其他开关\n\n" +
-                    "词库和语法模型文件比较大，两样都不带，在新手机上重新下载就好。"
+                    "词库和语法模型文件比较大，两样都不带。用备份恢复后会列出缺了哪些，点一下就能下载。"
             )
             .setPositiveButton("知道了", null)
             .create()

@@ -17,7 +17,7 @@ import java.io.File
 /** 都在主线程上用 */
 object EmailSuffix {
 
-    private const val FILE = "ifb_email_suffix.txt"
+    internal const val FILE = "ifb_email_suffix.txt"
 
     val enabled get() = AppPrefs.getInstance().keyboard.emailSuffix.getValue()
 

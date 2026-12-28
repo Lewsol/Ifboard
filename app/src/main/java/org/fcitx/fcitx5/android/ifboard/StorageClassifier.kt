@@ -275,6 +275,8 @@ object StorageClassifier {
             }
             "glide_user.txt", "glide_words.txt" ->
                 FileClassification(StorageCategory.LEARNED_AND_PERSONAL, SUB_GLIDE_LEARNED)
+            "before_import_private" ->
+                FileClassification(StorageCategory.OTHER, SUB_OTHER_BACKUP_UNDO)
             "ifboard_pins.json" ->
                 FileClassification(StorageCategory.CLIPBOARD_AND_SYNC, SUB_CLIPBOARD_RECORDS)
             "before_import.zip" ->

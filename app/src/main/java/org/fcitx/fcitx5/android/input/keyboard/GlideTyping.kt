@@ -259,8 +259,8 @@ object GlideTyping {
     /** 平时点打的词：每次加一点，封顶低得多 */
     private const val TYPED_STEP = 0.25f
     private const val TYPED_MAX = 2f
-    private const val USER_FILE = "glide_user.txt"
-    private const val WORDS_FILE = "glide_words.txt"
+    internal const val USER_FILE = "glide_user.txt"
+    internal const val WORDS_FILE = "glide_words.txt"
     private const val MAX_BOOST = 4000
     private const val MAX_WORDS = 1500
     /** 词典里没有的词，点打过几次才加进来 */

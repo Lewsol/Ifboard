@@ -22,7 +22,7 @@ import javax.crypto.spec.GCMParameterSpec
  */
 object WebDavSecret {
     const val PLAIN_KEY = "ifb_webdav_password"
-    private const val ENC_KEY = "ifb_webdav_password_enc"
+    const val ENC_KEY = "ifb_webdav_password_enc"
     private const val ALIAS = "ifboard_webdav_password"
 
     @Volatile
@@ -65,17 +65,22 @@ object WebDavSecret {
         }.getOrDefault("")
     }
 
+    /** 用本机的钥匙加密，返回要存进设置的那串 */
+    fun wrap(value: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, wrapKey(create = true))
+        val ct = c.doFinal(value.toByteArray(Charsets.UTF_8))
+        val e = Base64.getEncoder()
+        return e.encodeToString(c.iv) + ":" + e.encodeToString(ct)
+    }
+
     fun set(sp: SharedPreferences, value: String) {
         if (value.isEmpty()) {
             sp.edit().remove(ENC_KEY).remove(PLAIN_KEY).commit()
             cache = null
             return
         }
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.ENCRYPT_MODE, wrapKey(create = true))
-        val ct = c.doFinal(value.toByteArray(Charsets.UTF_8))
-        val e = Base64.getEncoder()
-        val raw = e.encodeToString(c.iv) + ":" + e.encodeToString(ct)
+        val raw = wrap(value)
         sp.edit().putString(ENC_KEY, raw).remove(PLAIN_KEY).commit()
         cache = raw to value
     }

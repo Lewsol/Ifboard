@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using IfboardWin.Models;
@@ -9,8 +10,9 @@ namespace IfboardWin.Services;
 
 /// <summary>
 /// 本地与云端备份恢复服务（遵循三端共同规格 D）：
-/// · 备份包绝不含：本机设备号、同步进度记录、配对密钥、WebDAV 密码、OneDrive 令牌、可重新下载的大模型与大词库；
-/// · 导入时保留本机自己的设备号、密钥、凭据与同步方式配置；
+/// · 备份包绝不含：本机设备号、同步进度记录、可重新下载的大模型与大词库；
+/// · 默认不含配对密钥、WebDAV 密码与 OneDrive 令牌；用户明确勾选并设密码后，会加密存入 secrets.bin；
+/// · 导入时始终保留本机设备号；未解开 secrets.bin 时保留本机密钥、凭据与同步方式配置；
 /// · 导入后清空本机同步进度并置 PendingRestoreSyncChoice = true，首次同步前询问「以云端为准（推荐） / 以备份为准」；
 /// · 云端备份存到当前主同步的 _backups/windows-&lt;设备名简称&gt;-&lt;yyyyMMdd-HHmm&gt;.zip，每台设备最多留 3 份，超 20 MB 提示改用本地备份。
 /// </summary>
@@ -35,9 +37,15 @@ public static class BackupService
     {
         /// <summary>自己导入的词库太大，没放进这份云端备份</summary>
         public bool DictsLeftOut { get; init; }
+        /// <summary>备份包中是否包含加密的配对、同步密码与登录信息（secrets.bin）</summary>
+        public bool HasSecrets { get; init; }
     }
 
-    public sealed record RestoreSummary(int RestoredFiles, int MergedUserDbFiles, bool SettingsRestored);
+    public sealed record RestoreSummary(int RestoredFiles, int MergedUserDbFiles, bool SettingsRestored)
+    {
+        /// <summary>本次恢复是否解开并应用了加密的配对与同步凭据</summary>
+        public bool SecretsRestored { get; init; }
+    }
 
     public sealed record CloudBackupItem(string FileName, string DisplayLabel);
 
@@ -118,7 +126,7 @@ public static class BackupService
 
         var fileName = lower.Contains('/') ? lower[(lower.LastIndexOf('/') + 1)..] : lower;
         if (fileName is "installation.yaml" or "webdav.dat" or "onedrive.bin" or "cf-store-migrated"
-            or "clip-last-ts.txt" or "relay-devices.txt" or "grammar_meta.json"
+            or "before_restore_login.dat" or "clip-last-ts.txt" or "relay-devices.txt" or "grammar_meta.json"
             or "settings_sync_state.json" or "settings_sync_state_cf.json" or "settings_sync_state_od.json"
             || fileName.StartsWith("settings_sync_state_self_", StringComparison.Ordinal))
             return true;
@@ -139,7 +147,7 @@ public static class BackupService
 
     /// <summary>
     /// 打包本机个人配置、自定义短语、补全词条、图标与用户词库快照为 ZIP 字节数组（纯文件操作，便于测试）。
-    /// 不包含任何密钥、设备号、同步进度或大模型。
+    /// 绝不含设备号、同步进度或大模型；仅在传入 secrets 与 secretsPassword 时写入加密的 secrets.bin。
     /// </summary>
     public static (byte[] ZipBytes, BackupSummary Summary) CreateBackupZipBytes(
         string rimeDir,
@@ -148,9 +156,12 @@ public static class BackupService
         AppSettings settings,
         string? deviceName = null,
         DateTime? localTime = null,
-        string? dictsDir = null)
+        string? dictsDir = null,
+        BackupSecretsPayload? secrets = null,
+        string? secretsPassword = null)
     {
         var included = new List<string>();
+        var hasSecrets = secrets != null && !string.IsNullOrEmpty(secretsPassword);
         using var ms = new MemoryStream();
         using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
         {
@@ -222,16 +233,47 @@ public static class BackupService
             var settingsJson = JsonSerializer.Serialize(sanitized, JsonOpts);
             AddBytes("app/settings.json", Encoding.UTF8.GetBytes(settingsJson));
 
-            // 清单（不含本机设备号）
-            var manifest = JsonSerializer.Serialize(new
+            // 可选加密凭据：单独写入根目录 secrets.bin，不列进 manifest.json 的 files
+            if (hasSecrets)
             {
-                version = 1,
-                platform = PlatformTag,
-                device_name = SanitizeDeviceShortName(deviceName),
-                app_version = Paths.AppVersion,
-                created_at = (localTime ?? DateTime.Now).ToString("O"),
-                files = included
-            }, JsonOpts);
+                var plainSecrets = BackupSecrets.SerializePayload(secrets!);
+                byte[] sealedSecrets;
+                try
+                {
+                    sealedSecrets = BackupSecrets.Seal(plainSecrets, secretsPassword!);
+                }
+                finally
+                {
+                    // 加密结束后立即清零明文字节，避免配对码与令牌残留在托管堆上
+                    CryptographicOperations.ZeroMemory(plainSecrets);
+                }
+                var secEntry = zip.CreateEntry(BackupSecrets.EntryName, CompressionLevel.Optimal);
+                using var ss = secEntry.Open();
+                ss.Write(sealedSecrets, 0, sealedSecrets.Length);
+            }
+
+            // 清单（不含本机设备号与凭据明文）
+            object manifestObj = hasSecrets
+                ? new
+                {
+                    version = 1,
+                    platform = PlatformTag,
+                    device_name = SanitizeDeviceShortName(deviceName),
+                    app_version = Paths.AppVersion,
+                    created_at = (localTime ?? DateTime.Now).ToString("O"),
+                    has_secrets = true,
+                    files = included
+                }
+                : new
+                {
+                    version = 1,
+                    platform = PlatformTag,
+                    device_name = SanitizeDeviceShortName(deviceName),
+                    app_version = Paths.AppVersion,
+                    created_at = (localTime ?? DateTime.Now).ToString("O"),
+                    files = included
+                };
+            var manifest = JsonSerializer.Serialize(manifestObj, JsonOpts);
             var mEntry = zip.CreateEntry("manifest.json", CompressionLevel.Optimal);
             using (var s = mEntry.Open())
             {
@@ -242,7 +284,7 @@ public static class BackupService
 
         var zipBytes = ms.ToArray();
         var fileName = BuildBackupFileName(deviceName, localTime);
-        return (zipBytes, new BackupSummary(included.Count, zipBytes.Length, fileName, included));
+        return (zipBytes, new BackupSummary(included.Count, zipBytes.Length, fileName, included) { HasSecrets = hasSecrets });
     }
 
     /// <summary>
@@ -260,7 +302,11 @@ public static class BackupService
         AppSettings localSettings,
         Action<AppSettings> saveSettings,
         Func<CancellationToken, Task>? runRimeSyncAndDeploy = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        BackupSecretsPayload? restoredSecrets = null,
+        Action<string>? savePairing = null,
+        Action<WebDavConfig>? saveWebDav = null,
+        Action<string>? saveOneDrive = null)
     {
         Directory.CreateDirectory(rimeDir);
         Directory.CreateDirectory(dataDir);
@@ -292,6 +338,7 @@ public static class BackupService
                 var full = entry.FullName.Replace('\\', '/').TrimStart('/');
                 if (IsForbiddenBackupPath(full)) continue;
                 if (full.Equals("manifest.json", StringComparison.OrdinalIgnoreCase)) continue;
+                if (full.Equals(BackupSecrets.EntryName, StringComparison.OrdinalIgnoreCase)) continue;
 
                 using var es = entry.Open();
                 using var buf = new MemoryStream();
@@ -340,6 +387,8 @@ public static class BackupService
                         if (parsed != null)
                         {
                             mergedSettings = MergeRestoredSettings(localSettings, parsed);
+                            if (restoredSecrets != null)
+                                BackupSecrets.ApplySyncSettings(mergedSettings, restoredSecrets);
                             settingsRestored = true;
                         }
                     }
@@ -350,7 +399,7 @@ public static class BackupService
                 }
             }
 
-            if (rimeFiles.Count == 0 && userDbCount == 0 && !settingsRestored)
+            if (rimeFiles.Count == 0 && userDbCount == 0 && !settingsRestored && restoredSecrets == null)
                 throw new InvalidOperationException("这个文件里没有电脑版 Ifboard 的配置或词库，什么都没有改动。手机导出的备份请在手机上恢复。");
 
             using (var swap = new SafeFileReplacer.FileSwapSession())
@@ -381,7 +430,30 @@ public static class BackupService
                 localSettings.LastBackupUnixMs = 0;
                 localSettings.LastSyncUnixMs = 0;
                 localSettings.PendingRestoreSyncChoice = true;
+                if (restoredSecrets != null)
+                    BackupSecrets.ApplySyncSettings(localSettings, restoredSecrets);
                 saveSettings(localSettings);
+            }
+
+            if (restoredSecrets != null)
+            {
+                // 凭据必须在 settings 落盘之后再写入，避免被 saveSettings 盖回旧密文；且通过现有保存函数重新以本机 DPAPI 加密
+                if (!string.IsNullOrWhiteSpace(restoredSecrets.Pair))
+                    savePairing?.Invoke(restoredSecrets.Pair);
+                if (restoredSecrets.WebDav != null)
+                {
+                    var davCopy = new WebDavConfig
+                    {
+                        Url = restoredSecrets.WebDav.Url,
+                        User = restoredSecrets.WebDav.User,
+                        Password = restoredSecrets.WebDav.Password,
+                        Dir = restoredSecrets.WebDav.Dir,
+                        LastSyncUnixMs = 0
+                    };
+                    saveWebDav?.Invoke(davCopy);
+                }
+                if (!string.IsNullOrWhiteSpace(restoredSecrets.OneDrive))
+                    saveOneDrive?.Invoke(restoredSecrets.OneDrive);
             }
 
             // 清空本机全部同步进度记录
@@ -398,12 +470,16 @@ public static class BackupService
             }
         }
 
-        return new RestoreSummary(restoredFiles, userDbCount, settingsRestored);
+        return new RestoreSummary(restoredFiles, userDbCount, settingsRestored) { SecretsRestored = restoredSecrets != null };
     }
 
     // ---------------------------------------------------------------- 本地导出 / 导入（完整流程）
 
-    public static async Task<BackupSummary> ExportLocalFileAsync(string targetZipPath, IProgress<string>? progress = null, CancellationToken ct = default)
+    public static async Task<BackupSummary> ExportLocalFileAsync(
+        string targetZipPath,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default,
+        string? secretsPassword = null)
     {
         progress?.Report("正在导出本机词库快照…");
         var syncRoot = WebDavService.GetSyncRoot();
@@ -411,17 +487,34 @@ public static class BackupService
         try { await RimeProcessService.SyncAsync(); } catch { }
         var deviceId = WebDavService.ResolveDeviceId(syncRoot);
 
-        progress?.Report("正在打包配置与词库（已自动排除密钥与设备号）…");
-        var (zipBytes, summary) = CreateBackupZipBytes(Paths.RimeUserDir, syncRoot, deviceId, AppSettingsService.Load(), dictsDir: UserDictService.Dir);
+        var settings = AppSettingsService.Load();
+        var secrets = string.IsNullOrEmpty(secretsPassword) ? null : BackupSecrets.CollectFromMachine(settings);
+        progress?.Report(secrets != null
+            ? "正在打包配置与词库（配对与登录已加密，已排除设备号）…"
+            : "正在打包配置与词库（已自动排除密钥与设备号）…");
+        var (zipBytes, summary) = await Task.Run(() => CreateBackupZipBytes(
+            Paths.RimeUserDir, syncRoot, deviceId, settings,
+            dictsDir: UserDictService.Dir, secrets: secrets, secretsPassword: secretsPassword), ct);
         await File.WriteAllBytesAsync(targetZipPath, zipBytes, ct);
         return summary;
     }
 
-    public static async Task<RestoreSummary> ImportLocalFileAsync(string sourceZipPath, IProgress<string>? progress = null, CancellationToken ct = default)
+    public static async Task<RestoreSummary> ImportLocalFileAsync(
+        string sourceZipPath,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default,
+        Func<byte[], RestoreSecretsDecision>? onSecrets = null)
     {
         progress?.Report("正在读取备份文件…");
         var zipBytes = await File.ReadAllBytesAsync(sourceZipPath, ct);
-        return await ImportToRealMachineAsync(zipBytes, progress, ct);
+        BackupSecretsPayload? restoredSecrets = null;
+        if (BackupSecrets.TryReadSecretsBlob(zipBytes) is { } secretsBlob && onSecrets != null)
+        {
+            var decision = onSecrets(secretsBlob);
+            if (decision.Cancel) throw new OperationCanceledException();
+            restoredSecrets = decision.Payload;
+        }
+        return await ImportToRealMachineAsync(zipBytes, progress, ct, restoredSecrets);
     }
 
     // ---------------------------------------------------------------- 云端备份 / 列表 / 恢复（规格 D）
@@ -494,7 +587,8 @@ public static class BackupService
 
     public static async Task<(BackupSummary Summary, string Channel)> BackupToCloudAsync(
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? secretsPassword = null)
     {
         var settings = AppSettingsService.Load();
         if (!settings.SyncFeatureEnabled)
@@ -512,12 +606,19 @@ public static class BackupService
             try { await RimeProcessService.SyncAsync(); } catch { }
             var deviceId = WebDavService.ResolveDeviceId(syncRoot);
 
-            progress?.Report("正在打包备份（已自动排除密钥与设备号）…");
-            var (zipBytes, summary) = CreateBackupZipBytes(Paths.RimeUserDir, syncRoot, deviceId, settings, dictsDir: UserDictService.Dir);
+            var secrets = string.IsNullOrEmpty(secretsPassword) ? null : BackupSecrets.CollectFromMachine(settings);
+            progress?.Report(secrets != null
+                ? "正在打包备份（配对与登录已加密，已排除设备号）…"
+                : "正在打包备份（已自动排除密钥与设备号）…");
+            var (zipBytes, summary) = await Task.Run(() => CreateBackupZipBytes(
+                Paths.RimeUserDir, syncRoot, deviceId, settings,
+                dictsDir: UserDictService.Dir, secrets: secrets, secretsPassword: secretsPassword), ct);
             if (zipBytes.Length > (opened.Store is CloudStore ? MaxCloudflareBackupBytes : MaxCloudBackupBytes) &&
                 summary.IncludedFiles.Any(f => f.StartsWith("dicts/", StringComparison.Ordinal)))
             {
-                (zipBytes, summary) = CreateBackupZipBytes(Paths.RimeUserDir, syncRoot, deviceId, settings);
+                (zipBytes, summary) = await Task.Run(() => CreateBackupZipBytes(
+                    Paths.RimeUserDir, syncRoot, deviceId, settings,
+                    secrets: secrets, secretsPassword: secretsPassword), ct);
                 summary = summary with { DictsLeftOut = true };
             }
             progress?.Report($"正在上传到 {opened.Label}（_backups/{summary.FileName}）…");
@@ -546,7 +647,8 @@ public static class BackupService
     public static async Task<RestoreSummary> RestoreFromCloudAsync(
         string fileName,
         IProgress<string>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<byte[], RestoreSecretsDecision>? onSecrets = null)
     {
         var settings = AppSettingsService.Load();
         var cfg = WebDavService.LoadConfig();
@@ -562,18 +664,28 @@ public static class BackupService
             zipBytes = blob.Bytes;
         }
 
-        return await ImportToRealMachineAsync(zipBytes, progress, ct);
+        BackupSecretsPayload? restoredSecrets = null;
+        if (BackupSecrets.TryReadSecretsBlob(zipBytes) is { } secretsBlob && onSecrets != null)
+        {
+            var decision = onSecrets(secretsBlob);
+            if (decision.Cancel) throw new OperationCanceledException();
+            restoredSecrets = decision.Payload;
+        }
+
+        return await ImportToRealMachineAsync(zipBytes, progress, ct, restoredSecrets);
     }
 
     private static async Task<RestoreSummary> ImportToRealMachineAsync(
         byte[] zipBytes,
         IProgress<string>? progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        BackupSecretsPayload? restoredSecrets = null)
     {
         progress?.Report("正在恢复配置并清空旧同步进度…");
         var syncRoot = WebDavService.GetSyncRoot();
         Directory.CreateDirectory(syncRoot);
         var localSettings = AppSettingsService.Load();
+        if (restoredSecrets != null) BackupSecrets.SaveUndo();
 
         return await ImportBackupZipBytesAsync(
             zipBytes,
@@ -602,6 +714,10 @@ public static class BackupService
                 await RimeProcessService.SyncAsync();
                 await RimeProcessService.DeployOrThrowAsync();
             },
-            ct);
+            ct,
+            restoredSecrets: restoredSecrets,
+            savePairing: pair => ClipboardSyncService.SetPairing(pair),
+            saveWebDav: WebDavService.SaveConfig,
+            saveOneDrive: json => OneDriveService.ImportTokenJson(json));
     }
 }

@@ -13,15 +13,19 @@ import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceScreen
+import java.io.File
 import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
+import org.fcitx.fcitx5.android.data.BackupSecrets
 import org.fcitx.fcitx5.android.data.UserDataManager
 import org.fcitx.fcitx5.android.ifboard.CloudBackup
+import org.fcitx.fcitx5.android.ifboard.Redownload
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.ui.common.withLoadingDialog
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
@@ -42,6 +46,8 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
     private val viewModel: MainViewModel by activityViewModels()
 
     private var exportTimestamp = System.currentTimeMillis()
+    /** 已经用备份密码加密好的那部分，等用户选好存到哪里再写进去 */
+    private var sealed: ByteArray? = null
     private lateinit var exportLauncher: ActivityResultLauncher<String>
     private lateinit var importLauncher: ActivityResultLauncher<String>
 
@@ -49,6 +55,7 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        sealed = savedInstanceState?.getByteArray(STATE_SEALED)
         importLauncher =
             registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
                 if (uri == null) return@registerForActivityResult
@@ -60,7 +67,7 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
                         ctx.importErrorDialog(R.string.exception_user_data_filename, name)
                         return@withLoadingDialog
                     }
-                    restore(ctx) { cr.openInputStream(uri)!! }
+                    unpack(ctx) { cr.openInputStream(uri)!! }
                 }
             }
         exportLauncher =
@@ -71,8 +78,9 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
                     try {
                         withContext(Dispatchers.IO) {
                             val outputStream = ctx.contentResolver.openOutputStream(uri)!!
-                            UserDataManager.export(outputStream, exportTimestamp).getOrThrow()
+                            UserDataManager.export(outputStream, exportTimestamp, secrets = sealed).getOrThrow()
                         }
+                        ctx.toast("已备份")
                     } catch (e: Exception) {
                         e.printStackTrace()
                         ctx.toast(e)
@@ -81,24 +89,63 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
             }
     }
 
-    /** 恢复备份并重启应用；失败时把引擎重新开起来 */
-    private suspend fun restore(ctx: Context, keepUndo: Boolean = true, open: suspend () -> InputStream) {
-        try {
-            val src = withContext(Dispatchers.IO) { open() }
-            FcitxDaemon.stopFcitx()
-            val metadata = withContext(Dispatchers.IO) {
-                src.use { UserDataManager.import(it, keepUndo).getOrThrow() }
-            }
-            AppUtil.showRestartNotification(ctx)
-            ctx.toast(getString(R.string.user_data_imported, formatDateTime(metadata.exportTime)))
-            lifecycleScope.launch {
-                delay(400L)
-                AppUtil.exit()
+    /** 选存到哪里时，这一页可能被系统收走，回来要接着用 */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putByteArray(STATE_SEALED, sealed)
+    }
+
+    /** 先把备份取下来看看：里面有加密的那部分就要密码，都问清楚了才停引擎 */
+    private suspend fun unpack(ctx: Context, open: suspend () -> InputStream) {
+        val tmp = File.createTempFile("ifb-restore", ".zip", ctx.cacheDir)
+        val blob = try {
+            withContext(Dispatchers.IO) {
+                open().use { src -> tmp.outputStream().use { src.copyTo(it) } }
+                UserDataManager.secretsIn(tmp)
             }
         } catch (e: Exception) {
-            FcitxDaemon.startFcitx()
-            ctx.importErrorDialog(e)
+            tmp.delete()
+            if (e is CancellationException) throw e
+            return ctx.importErrorDialog(e)
         }
+        if (blob == null) restore(ctx, tmp, null)
+        else BackupDialogs.askPassword(ctx, lifecycleScope, blob, onCancel = { tmp.delete() }) { restore(ctx, tmp, it) }
+    }
+
+    /** 恢复备份并重启应用；失败时把引擎重新开起来。[from] 为空是换回恢复之前的样子 */
+    private fun restore(ctx: Context, from: File?, secrets: BackupSecrets.Payload?) {
+        val app = ctx.applicationContext
+        lifecycleScope.withLoadingDialog(ctx, R.string.ifb_restoring) {
+            // 开始了就要做完：中途转屏或退出这一页，不能停在换到一半的样子
+            withContext(NonCancellable) {
+                try {
+                    FcitxDaemon.stopForRestore()
+                    val metadata = withContext(Dispatchers.IO) {
+                        (from ?: UserDataManager.undoFile).inputStream()
+                            .use { UserDataManager.import(it, keepUndo = from != null, secrets = secrets).getOrThrow() }
+                    }
+                    from?.delete()
+                    AppUtil.showRestartNotification(app)
+                    app.toast(app.getString(R.string.user_data_imported, formatDateTime(metadata.exportTime)))
+                    delay(400L)
+                    AppUtil.exit()
+                } catch (e: Exception) {
+                    from?.delete()
+                    FcitxDaemon.startFcitx()
+                    if (isAdded) ctx.importErrorDialog(e) else app.toast(e)
+                }
+            }
+        }
+    }
+
+    private fun confirmUndo(ctx: Context) {
+        AlertDialog.Builder(ctx)
+            .setTitle("换回恢复之前的样子？")
+            .setMessage("会换回 ${formatDateTime(UserDataManager.undoFile.lastModified())} 自动存的那份。之后改过的设置、新学的词会没有。")
+            .setPositiveButton("换回") { _, _ -> restore(ctx, null, null) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+            .showWarm()
     }
 
     private fun confirmRestore(ctx: Context, onYes: () -> Unit) {
@@ -106,7 +153,8 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
             .setTitle("用备份恢复？")
             .setMessage(
                 "会换成备份里的设置、主题和词库。恢复前会自动存一份现在的，不满意可以换回来。\n\n" +
-                    "本机的配对、密码和登录不变。开着同步的话，恢复后和云端逐个比较，保留较新的那份。"
+                    "备份里带了密码、配对和登录的话，下一步输入备份密码就能一起恢复；没带的话，这些保持这台手机现在的。\n\n" +
+                    "开着同步的话，恢复后和云端逐个比较，保留较新的那份。"
             )
             .setPositiveButton("继续") { _, _ -> onYes() }
             .setNegativeButton(android.R.string.cancel, null)
@@ -128,7 +176,7 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
                 .setTitle("选一份备份")
                 .setItems(items.map { (if (it.mine) "本机 " else "") + it.label }.toTypedArray()) { _, i ->
                     confirmRestore(ctx) {
-                        lifecycleScope.withLoadingDialog(ctx) { restore(ctx) { CloudBackup.load(ctx, items[i]).inputStream() } }
+                        lifecycleScope.withLoadingDialog(ctx) { unpack(ctx) { CloudBackup.load(ctx, items[i]).inputStream() } }
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
@@ -140,16 +188,31 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
         val ctx = screen.context
 
+        val missing = Redownload.missing(ctx)
+        if (missing.isNotEmpty()) screen.addSection("恢复之后") {
+            addKeyedPreference(
+                key = "ifb_adv_redownload",
+                title = "下载缺的词库和模型",
+                summary = "还缺 ${missing.size} 项，原来那台手机上有，备份里不带"
+            ) {
+                val left = Redownload.missing(ctx)
+                if (left.isEmpty()) ctx.toast("都已经有了") else BackupDialogs.offerDownloads(ctx, left)
+            }
+        }
+
         screen.addSection("文件") {
             addKeyedPreference(
                 key = "ifb_adv_export_data",
                 title = "备份到文件",
-                summary = "设置、主题、词库和剪贴板历史，不含密码和配对信息"
+                summary = "设置、主题、词库和剪贴板历史。可以选择带上密码和配对"
             ) {
-                lifecycleScope.withLoadingDialog(ctx) {
-                    viewModel.fcitx.runOnReady { save() }
-                    exportTimestamp = System.currentTimeMillis()
-                    exportLauncher.launch("Ifboard_${iso8601UTCDateTime(exportTimestamp)}.zip")
+                BackupDialogs.askSecrets(ctx, lifecycleScope) { secrets ->
+                    sealed = secrets
+                    lifecycleScope.withLoadingDialog(ctx) {
+                        viewModel.fcitx.runOnReady { save() }
+                        exportTimestamp = System.currentTimeMillis()
+                        exportLauncher.launch("Ifboard_${iso8601UTCDateTime(exportTimestamp)}.zip")
+                    }
                 }
             }
             addKeyedPreference(
@@ -161,11 +224,7 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
                 key = "ifb_adv_undo_restore",
                 title = "换回恢复之前的样子",
                 summary = "撤销上一次恢复，" + formatDateTime(UserDataManager.undoFile.lastModified()) + " 自动存的"
-            ) {
-                confirmRestore(ctx) {
-                    lifecycleScope.withLoadingDialog(ctx) { restore(ctx, keepUndo = false) { UserDataManager.undoFile.inputStream() } }
-                }
-            }
+            ) { confirmUndo(ctx) }
         }
 
         if (CloudBackup.available(ctx)) screen.addSection("云端") {
@@ -174,11 +233,13 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
                 title = "备份到云端",
                 summary = "每台设备留最近 3 份，不影响平时的同步"
             ) {
-                lifecycleScope.withLoadingDialog(ctx) {
-                    viewModel.fcitx.runOnReady { save() }
-                    runCatching { CloudBackup.save(ctx) }
-                        .onSuccess { ctx.toast("已备份到 $it") }
-                        .onFailure { ctx.toast(it.message ?: "备份失败") }
+                BackupDialogs.askSecrets(ctx, lifecycleScope) { secrets ->
+                    lifecycleScope.withLoadingDialog(ctx) {
+                        viewModel.fcitx.runOnReady { save() }
+                        runCatching { CloudBackup.save(ctx, secrets) }
+                            .onSuccess { ctx.toast("已备份到 $it") }
+                            .onFailure { ctx.toast(it.message ?: "备份失败") }
+                    }
                 }
             }
             addKeyedPreference(
@@ -209,5 +270,9 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
                 }) else null
             )
         }
+    }
+
+    private companion object {
+        const val STATE_SEALED = "backup_sealed"
     }
 }

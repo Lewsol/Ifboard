@@ -17,6 +17,11 @@ import org.fcitx.fcitx5.android.core.Fcitx
 import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.core.FcitxLifecycle
 import org.fcitx.fcitx5.android.core.lifeCycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.fcitx.fcitx5.android.core.whenReady
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon.connect
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon.disconnect
@@ -86,7 +91,7 @@ object FcitxDaemon {
     fun connect(name: String): FcitxConnection = lock.withLock {
         if (name in clients)
             return@withLock clients.getValue(name)
-        if (realFcitx.lifecycle.currentState == FcitxLifecycle.State.STOPPED) {
+        if (!restoring && realFcitx.lifecycle.currentState == FcitxLifecycle.State.STOPPED) {
             Timber.d("FcitxDaemon start fcitx")
             realFcitx.start()
         }
@@ -111,7 +116,8 @@ object FcitxDaemon {
     /**
      * Restart fcitx instance while keep the clients connected
      */
-    fun restartFcitx() = lock.withLock {
+    fun restartFcitx(): Unit = lock.withLock {
+        if (restoring) return
         val id = RESTART_ID++
         NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_baseline_sync_24)
@@ -143,10 +149,29 @@ object FcitxDaemon {
     }
 
     /**
+     * 恢复备份前停下引擎，在后台等。第一次打开时引擎要准备半分钟左右，这期间停不下来，
+     * 在主线程等会被系统当成没有响应。之后到 [startFcitx] 或应用退出为止，谁来连接都不会再把它开起来
+     */
+    suspend fun stopForRestore() = withContext(Dispatchers.IO) {
+        restoring = true
+        try {
+            // 正在启动时 stop() 什么都不做
+            withTimeout(180_000L) { realFcitx.lifecycle.stateFlow.first { it == FcitxLifecycle.State.READY || it == FcitxLifecycle.State.STOPPED } }
+        } catch (e: TimeoutCancellationException) {
+            throw IllegalStateException("输入法还在准备词库，请过几分钟再试", e)
+        }
+        realFcitx.stop()
+    }
+
+    @Volatile
+    private var restoring = false
+
+    /**
      * Start fcitx instance.
      * Should only be used when it has been stopped **AND** user data importing failed.
      */
     fun startFcitx() {
+        restoring = false
         realFcitx.start()
     }
 

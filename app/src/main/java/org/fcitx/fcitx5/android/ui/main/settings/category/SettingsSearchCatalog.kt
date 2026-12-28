@@ -1828,7 +1828,7 @@ object SettingsSearchCatalog {
             title = "备份到云端",
             subtitle = "存到同步用的云端，换手机时取回",
             targetKey = "ifb_adv_cloud_backup",
-            keywords = "备份 云端 backup cloud bf"
+            keywords = "备份 云端 密码 配对 换手机 backup cloud bf"
         ),
         SearchableSettingItem(
             id = "adv_cloud_restore",
@@ -1837,7 +1837,7 @@ object SettingsSearchCatalog {
             title = "从云端恢复",
             subtitle = "选一份以前的备份",
             targetKey = "ifb_adv_cloud_restore",
-            keywords = "恢复 还原 云端 restore hf"
+            keywords = "恢复 还原 云端 密码 配对 换手机 restore hf"
         ),
         SearchableSettingItem(
             id = "clip_keep",
@@ -2349,19 +2349,19 @@ object SettingsSearchCatalog {
             id = "adv_export_data",
             category = SettingsCategory.Backup,
             sectionTitle = "备份与恢复",
-            title = "导出用户数据",
-            subtitle = "将词库、主题和配置完整打包导出为 ZIP 备份",
+            title = "备份到文件",
+            subtitle = "设置、主题、词库和剪贴板历史，可以选择带上密码和配对",
             targetKey = "ifb_adv_export_data",
-            keywords = "导出 备份 zip 迁移 export backup dc bf"
+            keywords = "导出用户数据 备份 zip 迁移 换手机 密码 配对 登录 密钥 export backup dc bf hsj"
         ),
         SearchableSettingItem(
             id = "adv_import_data",
             category = SettingsCategory.Backup,
             sectionTitle = "备份与恢复",
-            title = "导入用户数据",
-            subtitle = "从 ZIP 备份文件恢复全部设置与个人词库",
+            title = "从文件恢复",
+            subtitle = "选一个以前备份的压缩包",
             targetKey = "ifb_adv_import_data",
-            keywords = "导入 恢复 还原 zip import restore dr hf"
+            keywords = "导入用户数据 恢复 还原 zip 换手机 import restore dr hf hsj"
         ),
         SearchableSettingItem(
             id = "adv_addons",

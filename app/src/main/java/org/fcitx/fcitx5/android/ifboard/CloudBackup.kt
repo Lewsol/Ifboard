@@ -23,7 +23,7 @@ object CloudBackup {
     data class Item(val name: String) {
         private val parts = name.removeSuffix(".zip").split('-')
         val mine: Boolean get() = name.startsWith(prefix())
-        /** android-V2046A-20261219-2310 → 「V2046A，12月19日 23:10」 */
+        /** android-型号-20261219-2310 → 「型号，12月19日 23:10」 */
         val label: String get() {
             if (parts.size < 4) return name
             val at = runCatching { STAMP.parse(parts.takeLast(2).joinToString("-")) }.getOrNull() ?: return name
@@ -39,12 +39,12 @@ object CloudBackup {
 
     private fun store(ctx: Context) = IfboardSync.backupStore(ctx) ?: error("还没有设置能存备份的同步方式")
 
-    /** 返回存到了哪里 */
-    suspend fun save(ctx: Context): String = withContext(org.fcitx.fcitx5.android.ifboard.clipsync.OneDriveStore.io()) {
+    /** 返回存到了哪里。[secrets] 见 [UserDataManager.export] */
+    suspend fun save(ctx: Context, secrets: ByteArray? = null): String = withContext(org.fcitx.fcitx5.android.ifboard.clipsync.OneDriveStore.io()) {
         val (via, base, store) = store(ctx)
         val tmp = File.createTempFile("ifb-backup", ".zip", ctx.cacheDir)
         try {
-            tmp.outputStream().use { UserDataManager.export(it, cloud = true).getOrThrow() }
+            tmp.outputStream().use { UserDataManager.export(it, cloud = true, secrets = secrets).getOrThrow() }
             check(tmp.length() <= MAX_BYTES) { "备份有 ${tmp.length() / 1_048_576} MB，太大了，请改用「导出到文件」" }
             store.mkcol("$base/$DIR")
             store.put("$base/$DIR/${prefix()}${STAMP.format(Date())}.zip", tmp.readBytes(), "application/zip")

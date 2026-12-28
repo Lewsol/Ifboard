@@ -83,6 +83,12 @@ class FcitxApplication : Application() {
             applicationContext
         }
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // 要赶在所有人读设置之前
+        org.fcitx.fcitx5.android.data.PendingRestore.apply(this)
+    }
+
     override fun onCreate() {
         super.onCreate()
         UiLanguage.ensure(this)

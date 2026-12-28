@@ -33,6 +33,15 @@ object PrefsBackup {
     /** 本机有其中任何一项，就算设置过同步 */
     private val syncMarks = setOf("ifb_sync_method", "ifb_relay_url", "ifb_webdav_user", "ifb_od_refresh")
 
+    /** 能随备份带走的私有项里，本来就是明文的那几个；配对码和 WebDAV 密码要先解密，另外处理 */
+    val secretKeys = setOf("ifb_self_hosted_url", "ifb_od_refresh", "ifb_od_account", "ifb_od_cid_used")
+
+    /** 连同步也换成备份里的时，本机还要留着自己的：设备号不能和原来那台一样，其余和这台的屏幕有关 */
+    private val deviceKeys = setOf(
+        "ifb_clip_sync_id", "ifb_clip_last_ts",
+        "ifb_device_type", "ifb_tablet_split", "ifb_landscape_split", "ifb_glide_default", "ifb_glide_auto"
+    )
+
     fun isPrivate(key: String) = key in keys
 
     private fun parse(bytes: ByteArray): Document =
@@ -52,10 +61,31 @@ object PrefsBackup {
 
     fun withoutPrivate(xml: ByteArray): ByteArray = parse(xml).apply { dropPrivate() }.bytes()
 
-    /** 备份里的设置 + 本机自己的私有项 */
-    fun merge(backup: ByteArray, local: ByteArray?): ByteArray {
+    private fun Document.put(name: String, value: String) {
+        items().filter { it.getAttribute("name") == name }.forEach { documentElement.removeChild(it) }
+        documentElement.appendChild(createElement("string").apply {
+            setAttribute("name", name)
+            textContent = value
+        })
+    }
+
+    /** 往设置文件里放几项文字，原来的其他内容不动 */
+    fun withStrings(xml: ByteArray?, values: Map<String, String>): ByteArray =
+        parse(xml ?: "<map />".toByteArray()).apply { values.forEach { (k, v) -> put(k, v) } }.bytes()
+
+    /**
+     * 备份里的设置 + 本机自己的私有项。
+     * [sync] 不为空时，配对、登录和同步方式整组换成备份里的（[sync] 是其中加密过的那几项），本机只留设备号这些
+     */
+    fun merge(backup: ByteArray, local: ByteArray?, sync: Map<String, String>? = null): ByteArray {
         val doc = parse(backup)
         doc.dropPrivate()
+        if (sync != null) {
+            if (local != null) parse(local).items().filter { it.getAttribute("name") in deviceKeys }
+                .forEach { doc.documentElement.appendChild(doc.importNode(it, true)) }
+            sync.forEach { (k, v) -> doc.put(k, v) }
+            return doc.bytes()
+        }
         if (local != null) {
             val mine = parse(local).items()
             // 本机设置过同步就整组留本机的，否则地址会丢，或者账号和密码对不上；没设置过才用备份里的

@@ -62,7 +62,7 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
                     }
                     try {
                         // stop fcitx before overwriting files
-                        FcitxDaemon.stopFcitx()
+                        FcitxDaemon.stopForRestore()
                         val metadata = withContext(Dispatchers.IO) {
                             val inputStream = cr.openInputStream(uri)!!
                             UserDataManager.import(inputStream).getOrThrow()

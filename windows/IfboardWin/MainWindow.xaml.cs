@@ -139,6 +139,7 @@ public partial class MainWindow : Window
             _settings = AppSettingsService.Load();
             _rimePrefs = RimeConfigService.LoadPreferences();
             _webDav = WebDavService.LoadConfig();
+            SetRowAvailable(UndoLoginRow, BackupSecrets.CanUndo);
 
             WarmPaperPalette.ApplyToResources(System.Windows.Application.Current.Resources, _settings);
             ApplyNativeTitleBarTheme();
@@ -2234,6 +2235,9 @@ public partial class MainWindow : Window
 
     private async void ExportLocalBackup_Click(object sender, RoutedEventArgs e)
     {
+        var opts = BackupPasswordWindow.AskBackupOptions(this, "导出本地备份");
+        if (opts == null) return;
+
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
             Title = "导出本地备份",
@@ -2247,8 +2251,9 @@ public partial class MainWindow : Window
             try
             {
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
-                var summary = await BackupService.ExportLocalFileAsync(dlg.FileName, prog);
-                SetStatus($"本地备份完成：共 {summary.FileCount} 项（{summary.ZipBytes / 1024d:F0} KB）", detail: dlg.FileName);
+                var summary = await BackupService.ExportLocalFileAsync(dlg.FileName, prog, secretsPassword: opts.Password);
+                var extra = summary.HasSecrets ? "，已加密带上配对与登录" : "";
+                SetStatus($"本地备份完成：共 {summary.FileCount} 项（{summary.ZipBytes / 1024d:F0} KB{extra}）", detail: dlg.FileName);
                 ShowToast("已导出本地备份");
             }
             catch (Exception ex)
@@ -2270,7 +2275,7 @@ public partial class MainWindow : Window
 
         var confirm = MessageBox.Show(
             this,
-            "将从备份恢复方案、模糊音、皮肤、自定义短语与词频。\n本机的设备号、配对密钥和同步账号密码都会保留，同步进度会清空并在下次同步前询问以哪边为准。\n覆盖前会在本机自动留一份备份，确定继续？",
+            "将从备份恢复方案、模糊音、皮肤、自定义短语与词频。\n本机设备号始终保留；若备份包带了加密的配对、同步密码和登录，下一步可输入密码一起恢复或跳过。\n同步进度会清空并在下次同步前询问以哪边为准，覆盖前会在本机自动留一份备份，确定继续？",
             "从本地文件导入",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
@@ -2281,10 +2286,15 @@ public partial class MainWindow : Window
             try
             {
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
-                var res = await BackupService.ImportLocalFileAsync(dlg.FileName, prog);
+                var res = await BackupService.ImportLocalFileAsync(dlg.FileName, prog, onSecrets: AskRestoreSecrets);
                 LoadAllStateIntoUi();
+                if (res.SecretsRestored) await ApplyRestoredSecretsRuntimeAsync();
                 SetStatus($"导入完成：恢复 {res.RestoredFiles} 个配置与 {res.MergedUserDbFiles} 份词库（下次同步前将询问以哪边为准）", detail: DateTime.Now.ToString("HH:mm:ss"));
                 ShowToast("已从本地备份恢复");
+            }
+            catch (OperationCanceledException)
+            {
+                SetStatus("已取消导入");
             }
             catch (Exception ex)
             {
@@ -2296,13 +2306,17 @@ public partial class MainWindow : Window
 
     private async void BackupToCloud_Click(object sender, RoutedEventArgs e)
     {
+        var opts = BackupPasswordWindow.AskBackupOptions(this, "备份到云端");
+        if (opts == null) return;
+
         await RunExclusiveAsync(async () =>
         {
             try
             {
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
-                var (summary, channel) = await BackupService.BackupToCloudAsync(prog);
-                SetStatus($"已备份到 {channel}：{summary.FileName}（{summary.ZipBytes / 1024d:F0} KB，单设备最多保留 3 份）" + (summary.DictsLeftOut ? "。自己导入的词库太大，没放进去，可以用「导出到本地文件」" : ""), detail: DateTime.Now.ToString("HH:mm:ss"));
+                var (summary, channel) = await BackupService.BackupToCloudAsync(prog, secretsPassword: opts.Password);
+                var secNote = summary.HasSecrets ? "，已加密带上配对与登录" : "";
+                SetStatus($"已备份到 {channel}：{summary.FileName}（{summary.ZipBytes / 1024d:F0} KB，单设备最多保留 3 份{secNote}）" + (summary.DictsLeftOut ? "。自己导入的词库太大，没放进去，可以用「导出到本地文件」" : ""), detail: DateTime.Now.ToString("HH:mm:ss"));
                 ShowToast($"已备份到 {channel}");
             }
             catch (BackupService.BackupTooLargeException ex)
@@ -2354,10 +2368,15 @@ public partial class MainWindow : Window
             try
             {
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
-                var res = await BackupService.RestoreFromCloudAsync(chosen.FileName, prog);
+                var res = await BackupService.RestoreFromCloudAsync(chosen.FileName, prog, onSecrets: AskRestoreSecrets);
                 LoadAllStateIntoUi();
+                if (res.SecretsRestored) await ApplyRestoredSecretsRuntimeAsync();
                 SetStatus($"已从 {channel} 恢复 {res.RestoredFiles} 个配置与 {res.MergedUserDbFiles} 份词库", detail: DateTime.Now.ToString("HH:mm:ss"));
                 ShowToast("已从云端备份恢复");
+            }
+            catch (OperationCanceledException)
+            {
+                SetStatus("已取消恢复");
             }
             catch (Exception ex)
             {
@@ -2365,6 +2384,41 @@ public partial class MainWindow : Window
                 ShowToast("恢复失败", isError: true);
             }
         });
+    }
+
+    private async void UndoLogin_Click(object sender, RoutedEventArgs e)
+    {
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                BackupSecrets.Undo();
+                LoadAllStateIntoUi();
+                await ApplyRestoredSecretsRuntimeAsync();
+                SetStatus("配对和登录已换回恢复之前的");
+                ShowToast("已换回");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"没能换回：{ex.Message}", isError: true);
+            }
+        });
+    }
+
+    private RestoreSecretsDecision AskRestoreSecrets(byte[] secretsBlob) =>
+        Dispatcher.Invoke(() => BackupPasswordWindow.AskRestorePassword(this, secretsBlob));
+
+    private async Task ApplyRestoredSecretsRuntimeAsync()
+    {
+        // 恢复了新的配对或中转配置后，重启连接让剪贴板同步与云中转立即切到新钥匙
+        if (Features.ConnectionNeeded())
+            await RestartClipSyncAfterPairingAsync();
+        else
+        {
+            ClipboardSyncService.Stop();
+            RefreshClipboardSyncUi();
+        }
+        (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
     }
 
     private BackupService.CloudBackupItem? ShowCloudBackupPicker(List<BackupService.CloudBackupItem> items, string channel)
@@ -2388,7 +2442,7 @@ public partial class MainWindow : Window
         top.Children.Add(new TextBlock { Text = "选择一份云端备份", FontFamily = (FontFamily)FindResource("WpSerifFont"), FontSize = 19, FontWeight = FontWeights.Medium });
         top.Children.Add(new TextBlock
         {
-            Text = "恢复时会保留本机设备号与配对密钥，覆盖前自动留一份本机备份，下次同步前会先询问以哪边为准。",
+            Text = "恢复时会保留本机设备号；若备份里带了加密的配对与登录，会再询问备份密码。覆盖前自动留一份本机备份，下次同步前会先询问以哪边为准。",
             Style = (Style)FindResource("HintTextStyle"),
             Margin = new Thickness(0, 4, 0, 0)
         });

@@ -63,4 +63,30 @@ class PrefsBackupTest {
     fun restoring_on_a_fresh_phone_leaves_keys_empty() {
         assertFalse(PrefsBackup.merge(backup, null).decodeToString().contains("ifb_clip_pair_v3"))
     }
+
+    private val oldPhone = xml(
+        "<string name=\"ifb_clip_pair_v3\">MY-PAIR</string>",
+        "<string name=\"ifb_clip_sync_id\">my-device</string>",
+        "<string name=\"ifb_clip_sync_peers\">my-peers</string>",
+        "<string name=\"ifb_sync_method\">lan</string>",
+        "<string name=\"ifb_webdav_password_enc\">my-webdav</string>",
+        "<string name=\"ifb_device_type\">phone</string>"
+    )
+
+    @Test
+    fun with_the_password_pairing_and_sync_come_from_the_backup() {
+        val s = PrefsBackup.merge(backup, oldPhone, mapOf("ifb_clip_pair_v3" to "NEW<&PAIR", "ifb_od_refresh" to "T")).decodeToString()
+        assertTrue(s.contains("NEW&lt;&amp;PAIR") && s.contains("ifb_od_refresh") && s.contains("webdav"))
+        // 设备号留自己的，不然两台会被当成一台；旧配对剩下的一样都不留
+        assertTrue(s.contains("my-device") && s.contains(">phone<"))
+        for (old in listOf("MY-PAIR", "OLD-PAIR", "my-peers", ">lan<", "my-webdav")) assertFalse(old, s.contains(old))
+    }
+
+    @Test
+    fun api_keys_are_added_without_touching_the_others() {
+        val s = PrefsBackup.withStrings(xml("<string name=\"a\">1</string>", "<string name=\"b\">2</string>"), mapOf("b" to "3", "c" to "4")).decodeToString()
+        assertTrue(s.contains(">1<") && s.contains(">3<") && s.contains(">4<"))
+        assertFalse(s.contains(">2<"))
+        assertTrue(PrefsBackup.withStrings(null, emptyMap()).decodeToString().contains("map"))
+    }
 }

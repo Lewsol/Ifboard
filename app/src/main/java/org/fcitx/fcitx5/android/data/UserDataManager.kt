@@ -9,7 +9,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.encodeToStream
 import org.fcitx.fcitx5.android.BuildConfig
+import org.fcitx.fcitx5.android.ifboard.EmailSuffix
+import org.fcitx.fcitx5.android.ifboard.FcitxChineseData
+import org.fcitx.fcitx5.android.ifboard.Redownload
 import org.fcitx.fcitx5.android.ifboard.WanxiangDict
+import org.fcitx.fcitx5.android.ifboard.predict.NextWords
+import org.fcitx.fcitx5.android.input.keyboard.GlideTyping
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
 import org.fcitx.fcitx5.android.ifboard.SecretStore
@@ -24,6 +29,7 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
@@ -60,7 +66,8 @@ object UserDataManager {
     private fun skipExternal(cloud: Boolean): (String) -> Boolean = { path ->
         path == "data/rime/build" || path == "data/rime/installation.yaml" || path == "data/rime/.temp.userdb" ||
             path.endsWith(".gram") || path.endsWith(".part") ||
-            path in downloadedDirs ||
+            path in downloadedDirs || path == "data/anthy/anthy.dic" ||
+            (path.startsWith("data/") && FcitxChineseData.owns(path.removePrefix("data/"))) ||
             File(externalDir, path).let { it.isFile && it.length() > MAX_FILE } ||
             // 云端本来就有各设备的词库快照
             (cloud && path == "data/rime/sync")
@@ -81,12 +88,23 @@ object UserDataManager {
 
     private val mainPrefs get() = File(sharedPrefsDir, "${appContext.packageName}_preferences.xml")
 
+    /** 用着用着学到的，存在内部目录里：联想记住的下一个词、滑行学到的、邮箱后缀 */
+    private val learnedFiles = listOf(NextWords.MEMORY, GlideTyping.USER_FILE, GlideTyping.WORDS_FILE, EmailSuffix.FILE)
+
+    /** 恢复时换掉了配对和登录，就把原来的留在这里，「换回恢复之前的样子」时用。不进任何备份 */
+    private val undoPrivateDir get() = File(appContext.filesDir, "before_import_private")
+
     /** 导入之前自动存的一份，后悔了可以换回去 */
     val undoFile: File get() = File(appContext.filesDir, "before_import.zip")
 
-    /** [cloud]：存到云端的那份，不含剪贴板历史和云端已有的词库快照 */
+    /**
+     * [cloud]：存到云端的那份，不含剪贴板历史和云端已有的词库快照。
+     * [secrets]：用备份密码加密好的密码、配对、登录和接口密钥，用户选了要带才有
+     */
     @OptIn(ExperimentalSerializationApi::class)
-    fun export(dest: OutputStream, timestamp: Long = System.currentTimeMillis(), cloud: Boolean = false) = runCatching {
+    fun export(
+        dest: OutputStream, timestamp: Long = System.currentTimeMillis(), cloud: Boolean = false, secrets: ByteArray? = null
+    ) = runCatching {
         ZipOutputStream(dest.buffered()).use { zipStream ->
             // shared_prefs
             writeFileTree(sharedPrefsDir, "shared_prefs", zipStream) { it == mainPrefs.name || it == SECRETS }
@@ -98,6 +116,19 @@ object UserDataManager {
             if (!cloud) writeFileTree(dataBasesDir, "databases", zipStream)
             // external
             writeFileTree(externalDir, "external", zipStream, skipExternal(cloud))
+            // 有这个目录，恢复时才知道「没有某个文件」是原来就没有，不是旧版备份漏了
+            zipStream.putNextEntry(ZipEntry("files/"))
+            learnedFiles.map { File(appContext.filesDir, it) }.filter { it.isFile }.forEach { f ->
+                zipStream.putNextEntry(ZipEntry("files/${f.name}").apply { time = f.lastModified() })
+                f.inputStream().use { it.copyTo(zipStream) }
+            }
+            zipStream.putNextEntry(ZipEntry("files/${Redownload.FILE}"))
+            // 只是一张清单，看漏了也不该让备份失败
+            zipStream.write(runCatching { Redownload.toBackup(appContext) }.getOrDefault(emptyList()).joinToString("\n").toByteArray())
+            if (secrets != null) {
+                zipStream.putNextEntry(ZipEntry(BackupSecrets.ENTRY))
+                zipStream.write(secrets)
+            }
             // recently_used moved to SharedPreference and shoud not be exported
             // metadata
             zipStream.putNextEntry(ZipEntry("metadata.json"))
@@ -131,28 +162,58 @@ object UserDataManager {
     }
 
     /**
-     * 恢复备份。本机的设备号、配对、密码和登录都保留自己的，不会变成备份里那台设备。
-     * 调用前引擎要先停下，之后要重启应用。
+     * 恢复备份。本机的设备号总是留自己的；配对、密码和登录也留自己的，除非给了 [secrets]。
+     * 调用前引擎要先停下，之后要重启应用：设置文件要到下次启动时才换上，见 [PendingRestore]。
      */
-    fun import(src: InputStream, keepUndo: Boolean = true): Result<Metadata> {
+    fun import(src: InputStream, keepUndo: Boolean = true, secrets: BackupSecrets.Payload? = null): Result<Metadata> {
         var replacing = false
-        return importFrom(src, keepUndo) { replacing = true }.onFailure {
+        return importFrom(src, keepUndo, secrets) { replacing = true }.onFailure {
             // 换到一半失败（多半是空间不够）：原来的词库已经清掉了，马上用恢复前那份还原
-            if (replacing && keepUndo) runCatching { importFrom(undoFile.inputStream(), false) {}.getOrThrow() }
+            if (replacing && keepUndo) runCatching { importFrom(undoFile.inputStream(), false, null) {}.getOrThrow() }
                 .onFailure { e -> Timber.w(e, "roll back failed import") }
+            // 设置还没换过，不能等下次启动时才突然变
+            PendingRestore.clear(appContext.filesDir)
         }
     }
 
-    private fun importFrom(src: InputStream, keepUndo: Boolean, onReplace: () -> Unit) = runCatching {
+    /** 把现在的样子存成 [undoFile] */
+    fun saveUndo() = runCatching {
+        // 先写到旁边，完整了再换上：中途失败不会把上一份也弄坏
+        val tmp = File(undoFile.parentFile, undoFile.name + ".tmp")
+        try {
+            tmp.outputStream().use { export(it).getOrThrow() }
+            if (!tmp.renameTo(undoFile)) error("无法保存恢复前的备份")
+            undoPrivateDir.deleteRecursively()
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /** 备份里加密的那部分；没有就返回 null */
+    fun secretsIn(zip: File): ByteArray? =
+        ZipFile(zip).use { z -> z.getEntry(BackupSecrets.ENTRY)?.let { e -> z.getInputStream(e).use { it.readBytes() } } }
+
+    private fun importFrom(
+        src: InputStream, keepUndo: Boolean, secrets: BackupSecrets.Payload?, onReplace: () -> Unit
+    ) = runCatching {
+        val fresh = secrets?.takeIf { !it.isEmpty }?.let { BackupSecrets.forThisPhone(it) }
+        val secretsFile = File(sharedPrefsDir, SECRETS)
         if (keepUndo) {
-            // 先写到旁边，完整了再换上：中途失败不会把上一份也弄坏
-            val tmp = File(undoFile.parentFile, undoFile.name + ".tmp")
-            try {
-                tmp.outputStream().use { export(it).getOrThrow() }
-                if (!tmp.renameTo(undoFile)) error("无法保存恢复前的备份")
-            } finally {
-                tmp.delete()
+            saveUndo().getOrThrow()
+            if (fresh != null) {
+                undoPrivateDir.mkdirs()
+                if (mainPrefs.isFile) mainPrefs.copyTo(File(undoPrivateDir, mainPrefs.name), overwrite = true)
+                if (secretsFile.isFile) secretsFile.copyTo(File(undoPrivateDir, SECRETS), overwrite = true)
             }
+        }
+        // 换回去时，上次恢复要是动过配对和登录，也一起换回来
+        val undoPrivate = undoPrivateDir.takeIf { !keepUndo && it.isDirectory }
+        val local = (undoPrivate?.let { File(it, mainPrefs.name) } ?: mainPrefs).takeIf { it.isFile }?.readBytes()
+        val secretXml = when {
+            fresh != null && fresh.keys.isNotEmpty() ->
+                PrefsBackup.withStrings(secretsFile.takeIf { it.isFile }?.readBytes(), fresh.keys)
+            undoPrivate != null -> File(undoPrivate, SECRETS).takeIf { it.isFile }?.readBytes() ?: PrefsBackup.withStrings(null, emptyMap())
+            else -> null
         }
         ZipInputStream(src).use { zipStream ->
             withTempDir { tempDir ->
@@ -167,7 +228,7 @@ object UserDataManager {
                 File(external, "data/rime/installation.yaml").delete()
                 File(external, "data/rime/build").deleteRecursively()
                 File(tempDir, "shared_prefs/${mainPrefs.name}").takeIf { it.isFile }?.let { f ->
-                    f.writeBytes(PrefsBackup.merge(f.readBytes(), mainPrefs.takeIf { it.isFile }?.readBytes()))
+                    f.writeBytes(PrefsBackup.merge(f.readBytes(), local, fresh?.sync))
                 }
                 // 放不下就一个字节都不动，比换到一半再退回来安全
                 val need = tempDir.walkTopDown().filter { it.isFile }.sumOf { it.length() } + 32L * 1024 * 1024
@@ -188,15 +249,38 @@ object UserDataManager {
                 // 恢复的配置可能比编译结果旧，删掉编译结果让引擎重新准备
                 File(externalDir, "data/rime/build").deleteRecursively()
                 // 忘掉「上次同步到哪里」：下次同步时逐个文件比新旧，新的留下
-                SYNC_STATES.forEach { File(appContext.filesDir, it).delete() }
-                appContext.filesDir.listFiles { _, name -> name.startsWith("ifboard_settings_sync_self_") }
-                    ?.forEach { it.delete() }
+                val drop = SYNC_STATES + appContext.filesDir.listFiles { _, name -> name.startsWith("ifboard_settings_sync_self_") }
+                    .orEmpty().map { it.name }
+                drop.forEach { File(appContext.filesDir, it).delete() }
                 // keep importing recently_used for backwords compatibility
                 copyDir(File(tempDir, "recently_used"), recentlyUsedDir)
-                // 设置最后才换：进程里还是旧设置，中间只要有谁保存一次，就会把刚恢复的整份盖掉
-                copyDir(File(tempDir, "shared_prefs"), sharedPrefsDir)
+                PendingRestore.prepare(appContext.filesDir) { dir ->
+                    val prefs = File(dir, PendingRestore.PREFS).apply { mkdirs() }
+                    copyDir(File(tempDir, "shared_prefs"), prefs)
+                    if (secretXml != null) File(prefs, SECRETS).writeBytes(secretXml)
+                    putLearned(File(tempDir, "files"), dir, drop, offerDownloads = keepUndo)
+                }
+                // 换回去了就用完了。留着的话，以后重新配对过、再点一次「换回」会把配对也冲掉
+                if (!keepUndo) undoPrivateDir.deleteRecursively()
                 metadata
             }
         }
+    }
+
+    /** 联想、滑行这些也等启动时再换：旧进程收起键盘时会把它手上的存一遍 */
+    private fun putLearned(from: File, dir: File, drop: List<String>, offerDownloads: Boolean) {
+        val gone = drop.toMutableList()
+        val files = File(dir, PendingRestore.FILES).apply { mkdirs() }
+        gone += listOf(Redownload.FILE, Redownload.FRESH)
+        if (from.isDirectory) for (name in learnedFiles) {
+            val f = File(from, name)
+            if (f.isFile) f.copyTo(File(files, name)) else gone += name
+        }
+        val list = File(from, Redownload.FILE)
+        if (offerDownloads && list.isFile && list.length() > 0) {
+            list.copyTo(File(files, Redownload.FILE))
+            File(files, Redownload.FRESH).createNewFile()
+        }
+        File(dir, PendingRestore.DROP).writeText(gone.joinToString("\n"))
     }
 }

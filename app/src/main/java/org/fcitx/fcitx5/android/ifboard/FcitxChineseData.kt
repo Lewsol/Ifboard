@@ -72,8 +72,10 @@ object FcitxChineseData {
 
     fun installed(ctx: Context) = dir(ctx).let { d -> parts.all { File(d, it.path).length() == it.size } }
 
-    /** 下载完就启用 [ime]；已经下载过就直接启用 */
-    fun startAndEnable(ctx: Context, ime: String) {
+    fun startAndEnable(ctx: Context, ime: String) = startAndEnable(ctx, listOf(ime))
+
+    /** 下载完就启用 [wanted]；已经下载过就直接启用 */
+    fun startAndEnable(ctx: Context, wanted: List<String>) {
         if (busy) return
         val app = ctx.applicationContext
         val had = installed(app)
@@ -81,11 +83,11 @@ object FcitxChineseData {
         job = FcitxApplication.getInstance().coroutineScope.launch {
             try {
                 if (!had) withContext(Dispatchers.IO) { download(app) }
-                val wasOn = setEnabled(ime, true)
+                val wasOn = wanted.map { setEnabled(it, true) }.any { it }
                 // 之前没数据就启用着的，引擎已经加载失败过一次，要重来
                 if (!had && wasOn) FcitxDaemon.restartFcitx()
                 _state.value = State.Idle
-                toast(app, "${imes[ime]}已启用，按地球键切换")
+                toast(app, "${wanted.joinToString("、") { imes.getValue(it) }}已启用，按地球键切换")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

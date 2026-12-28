@@ -17,7 +17,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * 单独一个设置文件，不参加设置同步。加密用的钥匙出不了这台手机：
- * 文件被拷走也解不开，换手机后要重新填一次。
+ * 文件被拷走也解不开。换手机时要在备份里选「带上密码」，由 BackupSecrets 另外加密带走，否则重新填一次。
  */
 object SecretStore {
     private const val ALIAS = "ifboard_api_keys"
@@ -57,17 +57,24 @@ object SecretStore {
         }.getOrDefault("")
     }
 
+    fun names(ctx: Context): Set<String> = sp(ctx).all.keys.toSet()
+
+    /** 用本机的钥匙加密，返回要存进文件的那串 */
+    fun wrap(value: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, wrapKey(create = true))
+        val ct = c.doFinal(value.toByteArray(Charsets.UTF_8))
+        val e = Base64.getEncoder()
+        return e.encodeToString(c.iv) + ":" + e.encodeToString(ct)
+    }
+
     fun set(ctx: Context, name: String, value: String) {
         if (value.isEmpty()) {
             sp(ctx).edit().remove(name).apply()
             cache.remove(name)
             return
         }
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.ENCRYPT_MODE, wrapKey(create = true))
-        val ct = c.doFinal(value.toByteArray(Charsets.UTF_8))
-        val e = Base64.getEncoder()
-        val raw = e.encodeToString(c.iv) + ":" + e.encodeToString(ct)
+        val raw = wrap(value)
         sp(ctx).edit().putString(name, raw).apply()
         cache[name] = raw to value
     }

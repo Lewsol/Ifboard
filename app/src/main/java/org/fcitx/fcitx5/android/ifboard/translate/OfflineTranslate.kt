@@ -65,6 +65,8 @@ object OfflineTranslate {
 
     fun packInstalled(ctx: Context, lang: String) = OfflineModels.pack(lang).all { installed(ctx, it) }
 
+    fun busy(lang: String) = jobs[lang]?.isActive == true
+
     fun packSize(lang: String) = OfflineModels.pack(lang).sumOf { it.size }
 
     /** 需要经过哪几步；缺包时返回 null */

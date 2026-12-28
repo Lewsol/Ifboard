@@ -94,6 +94,57 @@ public sealed class OneDriveService : IOneDriveStoreClient
         StateChanged?.Invoke();
     }
 
+    /// <summary>导出 onedrive.bin 解密后的原文（仅给加密备份用，换电脑时不能直接复制 DPAPI 密文）</summary>
+    internal static string? ExportTokenJson()
+    {
+        if (!File.Exists(TokenPath)) return null;
+        byte[]? raw = null;
+        try
+        {
+            raw = WebDavService.DpapiUnprotect(File.ReadAllBytes(TokenPath));
+            var json = Encoding.UTF8.GetString(raw);
+            return string.IsNullOrWhiteSpace(json) ? null : json;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (raw != null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(raw);
+        }
+    }
+
+    /// <summary>从备份恢复的令牌原文重新用本机 DPAPI 加密落盘，并刷新当前登录状态</summary>
+    internal static bool ImportTokenJson(string rawJson)
+    {
+        if (string.IsNullOrWhiteSpace(rawJson)) return false;
+        byte[]? rawBytes = null;
+        try
+        {
+            var node = JsonNode.Parse(rawJson);
+            var cid = node?["cid"]?.GetValue<string>() ?? "";
+            var rt = node?["rt"]?.GetValue<string>() ?? "";
+            if (cid.Length == 0 || rt.Length == 0) return false;
+            var acct = node?["acct"]?.GetValue<string>() ?? "OneDrive";
+
+            Directory.CreateDirectory(Path.GetDirectoryName(TokenPath)!);
+            rawBytes = Encoding.UTF8.GetBytes(rawJson);
+            File.WriteAllBytes(TokenPath, WebDavService.DpapiProtect(rawBytes));
+            Current = new OneDriveService(cid, rt, acct);
+            StateChanged?.Invoke();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (rawBytes != null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(rawBytes);
+        }
+    }
+
     public sealed record DeviceCode(string UserCode, string DeviceCodeValue, string VerificationUri, int Interval, DateTime ExpiresUtc);
 
     /// <summary>第一步：向微软申请验证码（显示给用户去网页输入）</summary>

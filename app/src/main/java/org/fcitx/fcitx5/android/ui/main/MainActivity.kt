@@ -22,9 +22,11 @@ import androidx.core.view.doOnLayout
 import androidx.core.view.updateLayoutParams
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.fragment.NavHostFragment
+import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
@@ -265,7 +267,7 @@ open class MainActivity : AppCompatActivity() {
             checkNotificationPermission()
         }
         promptBackgroundStart()
-        if (bgStartDialog?.isShowing != true) promptGrammarModel()
+        if (bgStartDialog?.isShowing != true && !promptRedownload()) promptGrammarModel()
         org.fcitx.fcitx5.android.ifboard.IfboardSync.maybeAutoSync(applicationContext)
     }
 
@@ -275,6 +277,23 @@ open class MainActivity : AppCompatActivity() {
         val navHost = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
         val current = navHost?.childFragmentManager?.primaryNavigationFragment
         (sidebar ?: current as? MainFragment)?.takeIf { it.view != null }?.refreshDynamicState()
+    }
+
+    private var redownloadDialog: androidx.appcompat.app.AlertDialog? = null
+
+    /** 恢复备份后第一次打开：列出还缺的词库和模型。返回要不要由它先问 */
+    private fun promptRedownload(): Boolean {
+        val rd = org.fcitx.fcitx5.android.ifboard.Redownload
+        if (redownloadDialog?.isShowing == true) return true
+        if (!rd.shouldAsk(this)) return false
+        lifecycleScope.launch {
+            val left = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { rd.missing(applicationContext) }
+            if (redownloadDialog?.isShowing == true || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@launch
+            if (left.isEmpty()) return@launch rd.asked(applicationContext)
+            redownloadDialog = org.fcitx.fcitx5.android.ui.main.settings.category.BackupDialogs
+                .offerDownloads(this@MainActivity, left) { rd.asked(applicationContext) }
+        }
+        return true
     }
 
     private var gramDialog: androidx.appcompat.app.AlertDialog? = null

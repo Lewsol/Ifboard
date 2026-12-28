@@ -165,4 +165,5 @@
     <string name="ifb_email_suffix">打出 @ 後提示郵箱後綴</string>
     <string name="ifb_route_email_suffix">郵箱後綴</string>
     <string name="ifb_symbol_page_chinese">打中文時 ?123 頁出中文標點</string>
+    <string name="ifb_restoring">正在還原，可能要等半分鐘</string>
 </resources>

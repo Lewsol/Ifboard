@@ -19,7 +19,7 @@ import javax.crypto.spec.GCMParameterSpec
  * 密钥本身不可导出，备份到云端或拷到别的手机的设置文件里的密文也无法解开（恢复后需要重新输入配对码）。
  */
 internal object PairingStore {
-    private const val PREF = "ifb_clip_pair_v3"
+    const val PREF = "ifb_clip_pair_v3"
     private const val ALIAS = "ifboard_clip_pair_v3"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
 
@@ -49,12 +49,17 @@ internal object PairingStore {
         }.takeIf { it.size == ClipSyncKeys.SECRET_LEN }
     }.getOrNull()
 
-    fun save(sp: SharedPreferences, secret: ByteArray) {
+    /** 用本机的钥匙加密，返回要存进设置的那串 */
+    fun wrap(secret: ByteArray): String {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, wrapKey(create = true))
         val ct = c.doFinal(secret)
         val e = Base64.getEncoder()
-        sp.edit().putString(PREF, e.encodeToString(c.iv) + ":" + e.encodeToString(ct)).commit()
+        return e.encodeToString(c.iv) + ":" + e.encodeToString(ct)
+    }
+
+    fun save(sp: SharedPreferences, secret: ByteArray) {
+        sp.edit().putString(PREF, wrap(secret)).commit()
     }
 
     fun clear(sp: SharedPreferences) {
