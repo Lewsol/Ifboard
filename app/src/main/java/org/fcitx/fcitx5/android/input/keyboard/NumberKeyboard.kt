@@ -137,7 +137,7 @@ class NumberKeyboard(
     )
 
     // ---- Gboard style scrollable operator strip on the left (spans 3 rows) ----
-    private val stripSymbols = listOf("+", "−", "*", "/", "%", "=", "(", ")", ",", ":", "#", "^", "~", "!", "×", "÷")
+    private val stripSymbols = StripSymbols.Number.now()
 
     private val strip by lazy {
         val radius = dp(keyRadiusPrefDp())
@@ -171,10 +171,11 @@ class NumberKeyboard(
         }
         stripSymbols.forEach { sym ->
             column.addView(StripCell(context, theme) {
-                onAction(KeyAction.CommitAction(if (sym == "−") "-" else sym))
+                onAction(KeyAction.CommitAction(StripSymbols.typed(sym)))
             }.apply {
                 text = sym
                 textSize = 25.5f
+                shrinkLong()
             }, android.widget.LinearLayout.LayoutParams(-1, dp(40)))
         }
         scroll

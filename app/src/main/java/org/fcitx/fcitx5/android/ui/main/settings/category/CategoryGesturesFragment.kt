@@ -27,6 +27,8 @@ class CategoryGesturesFragment : CategoryPreferenceFragment(AppPrefs.getInstance
 
     private val args by lazyRoute<SettingsRoute.CategoryGestures>()
 
+    override val canTryKeyboard get() = true
+
     override fun highlightTargetKey(): String? = args.highlightKey
 
     private var clearGlidePref: Preference? = null

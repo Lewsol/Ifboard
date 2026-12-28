@@ -456,6 +456,10 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
     /** 上滑、下滑各不相同时，标在字母下面的那一个；没用到就不创建 */
     private var lowerText: AutoScaleTextView? = null
     private var lowerHint = ""
+
+    /** 上下都有小字时字母留在中间，见 [org.fcitx.fcitx5.android.data.theme.ThemePrefs.DualHintLetter] */
+    private var centered = false
+    private var symbolHint = false
     private val altDef get() = def as KeyDef.Appearance.AltText
 
     init {
@@ -470,12 +474,18 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
     /** 写在字母下面的小字：下滑的内容，没有就写键名 */
     private val lower get() = lowerHint.ifEmpty { altDef.root }
 
-    /** [lower] 非空：[text] 是上滑的内容，[lower] 是下滑的内容 */
-    fun setHint(text: String, action: Boolean, lower: String = "") {
+    /**
+     * [lower] 非空：[text] 是上滑的内容（空的就不标），[lower] 是下滑的内容
+     * @param center 字母留在键的正中间，同一排的都一样高
+     * @param symbol 用户换上来的符号：一直标着，和自带的数字一样大
+     */
+    fun setHint(text: String, action: Boolean, lower: String = "", center: Boolean = false, symbol: Boolean = false) {
         altText.text = text
-        if (action == actionHint && lower == lowerHint) return
+        if (action == actionHint && lower == lowerHint && center == centered && symbol == symbolHint) return
+        symbolHint = symbol
         actionHint = action
         lowerHint = lower
+        centered = center
         applyLayout(resources.configuration.orientation)
     }
 
@@ -512,10 +522,16 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
         view.visibility = View.VISIBLE
     }
 
-    private fun applyTopRightAltTextPosition(digitsOnly: Boolean) {
+    /** @param above 小字放在字母正上方，而不是右上角 */
+    private fun applyUpperAltTextPosition(digitsOnly: Boolean, above: Boolean = false) {
         val hint = (def as KeyDef.Appearance.AltText).altText
         val hasDigitHint = hint.length == 1 && hint[0].isDigit()
         val both = lower.isNotEmpty()
+        // 「粘贴」这样的词要排小一点；换上来的单个符号和数字一样大
+        val word = actionHint && !symbolHint
+        // 横屏的键太矮，字母上面放不下，照旧靠右上
+        val top = above && !lowerInCorner
+        val middle = !lowerInCorner && (centered || top && both)
         val shown = hasDigitHint || actionHint || !digitsOnly || lowerHint.isNotEmpty() || altDef.alwaysHint
         mainText.updateLayoutParams<ConstraintLayout.LayoutParams> {
             // reset
@@ -526,9 +542,11 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
             bottomToBottom = parentId
             // 给右上角数字提示留出安全间距，避免开启大写锁定时与大写字母（如 Q/W/O/U）撞在一起
             verticalBias = when {
+                middle -> 0.5f
                 // 上下都有小字：字母往上让一点
                 both && !lowerInCorner -> 0.15f
-                actionHint -> 0.65f
+                top && shown -> 0.62f
+                word -> 0.65f
                 shown -> 0.57f
                 else -> 0.5f
             }
@@ -537,8 +555,9 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
         altText.visibility = if (shown) View.VISIBLE else View.GONE
         applyLowerText(both)
         // 下面还要写一行小字：字母缩一点，q、g、y 的尾巴才不会压到
-        mainScale = if (both && !lowerInCorner) 0.84f else 1f
-        altText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (actionHint) 8.5f else 10.5f)
+        // 选了「居中」时整个键盘一起缩，同一排才一样大
+        mainScale = if ((both || centered) && !lowerInCorner) 0.84f else 1f
+        altText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (word) 8.5f else 10.5f)
         altText.updateLayoutParams<ConstraintLayout.LayoutParams> {
             // reset
             bottomToBottom = unset; bottomMargin = 0
@@ -546,25 +565,34 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
             // 圆角大的时候角标往里收，免得数字跑到圆角外面（离角 0.3 倍半径以内会被圆弧切到）
             val cornerInset = 0.3f * minOf(radius, dp(28f).toFloat())
             topToTop = parentId
-            topMargin = vMargin + maxOf(if (actionHint) 0f else dp(1.5f).toFloat(), cornerInset - dp(1.5f)).toInt()
-            leftToLeft = unset
-            rightToRight = parentId; rightMargin = hMargin + maxOf(dp(4).toFloat(), cornerInset).toInt()
+            rightToRight = parentId
+            // 「粘贴」这种两个字的放正上方，不然会压到字母
+            if (top || middle && word) {
+                topMargin = vMargin + if (word) 0 else dp(1)
+                leftToLeft = parentId
+                rightMargin = 0
+            } else {
+                topMargin = vMargin + maxOf(if (word) 0f else dp(1.5f).toFloat(), cornerInset - dp(1.5f)).toInt()
+                leftToLeft = unset
+                rightMargin = hMargin + maxOf(dp(4).toFloat(), cornerInset).toInt()
+            }
         }
     }
 
     private fun applyBottomAltTextPosition() {
         applyLowerText(false)
-        mainScale = 1f
+        mainScale = if (centered) 0.84f else 1f
         mainText.updateLayoutParams<ConstraintLayout.LayoutParams> {
-            // reset
-            bottomToBottom = unset
             verticalBias = 0.5f
-            // set
-            topToTop = parentId; topMargin = vMargin
-            bottomToTop = altText.existingOrNewId
+            topToTop = parentId
+            // 选了「居中」：和上下都有小字的键一样高
+            topMargin = if (centered) 0 else vMargin
+            bottomToTop = if (centered) unset else altText.existingOrNewId
+            bottomToBottom = if (centered) parentId else unset
         }
         altText.visibility = View.VISIBLE
-        altText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f)
+        // 选了「居中」时字母低一些，小字也缩小放低，免得碰到 y、j 的尾巴
+        altText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (centered) 10.5f else 11.5f)
         altText.updateLayoutParams<ConstraintLayout.LayoutParams> {
             // reset
             topToTop = unset; topMargin = 0
@@ -572,7 +600,7 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
             // set
             leftToLeft = parentId
             rightToRight = parentId
-            bottomToBottom = parentId; bottomMargin = vMargin + dp(2)
+            bottomToBottom = parentId; bottomMargin = vMargin + if (centered) dp(1) else dp(2)
         }
     }
 
@@ -599,12 +627,13 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
         }
         when (ThemeManager.prefs.punctuationPosition.getValue()) {
             PunctuationPosition.Bottom -> if (isLandscapeFor(orientation) || lower.isNotEmpty()) {
-                applyTopRightAltTextPosition(digitsOnly = false)
+                applyUpperAltTextPosition(digitsOnly = false)
             } else {
                 applyBottomAltTextPosition()
             }
-            PunctuationPosition.TopRight -> applyTopRightAltTextPosition(digitsOnly = false)
-            PunctuationPosition.TopRightDigits -> applyTopRightAltTextPosition(digitsOnly = true)
+            PunctuationPosition.TopRight -> applyUpperAltTextPosition(digitsOnly = false)
+            PunctuationPosition.TopRightDigits -> applyUpperAltTextPosition(digitsOnly = true)
+            PunctuationPosition.Top -> applyUpperAltTextPosition(digitsOnly = false, above = true)
             PunctuationPosition.None -> applyNoAltTextPosition()
         }
     }
@@ -621,9 +650,9 @@ class AltTextKeyView(ctx: Context, theme: Theme, def: KeyDef.Appearance.AltText)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        if (lower.isEmpty() && ThemeManager.prefs.punctuationPosition.getValue() != PunctuationPosition.Bottom) {
-            return
-        }
+        val place = ThemeManager.prefs.punctuationPosition.getValue()
+        // 放右上角的横竖屏一样，不用重排
+        if (lower.isEmpty() && !centered && place != PunctuationPosition.Bottom && place != PunctuationPosition.Top) return
         applyLayout(newConfig.orientation)
     }
 }

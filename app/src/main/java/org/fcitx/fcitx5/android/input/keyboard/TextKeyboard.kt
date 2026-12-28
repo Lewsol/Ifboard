@@ -23,6 +23,8 @@ import org.fcitx.fcitx5.android.core.KeyStates
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.data.theme.ThemePrefs
 import org.fcitx.fcitx5.android.input.popup.PopupAction
 import splitties.views.imageResource
 
@@ -308,7 +310,7 @@ class TextKeyboard(
         updateLangSwitchKey(v)
     }
 
-    private val keepLettersUppercase by AppPrefs.getInstance().keyboard.keepLettersUppercase
+    private val lettersCase by AppPrefs.getInstance().keyboard.lettersCase
 
     init {
         updateLangSwitchKey(showLangSwitchKey.getValue())
@@ -327,10 +329,18 @@ class TextKeyboard(
 
     private var capsState: CapsState = CapsState.None
 
+    /** 打中文时点了一下大写键：字母先直接上屏，按空格回到中文 */
+    private var tempEnglish = false
+    private val capsTempEnglish by AppPrefs.getInstance().keyboard.capsTempEnglish
+
+    /** 现在点字母是不是在打中文 */
+    private val typingChinese get() = !tempEnglish && shownIme?.let(LangGlyph::stateOf) == true
+
     // whether current CapsState.Once was set automatically (Gboard-like auto capitalization)
     private var autoCapped = false
 
     fun setAutoCaps(on: Boolean) {
+        if (tempEnglish) return
         if (on && capsState == CapsState.None) {
             capsState = CapsState.Once
             autoCapped = true
@@ -367,8 +377,8 @@ class TextKeyboard(
 
     override val glideMode: GlideTyping.Mode?
         get() = when {
-            // 多键中文布局（14/18 键）不走 26 键滑行
-            fixedLayoutId != null -> null
+            // 多键中文布局（14/18 键）不走 26 键滑行；临时打英文时字母直接上屏，也不滑行、不猜键
+            fixedLayoutId != null || tempEnglish -> null
             // Rime reports the current schema name as sub mode
             imeName == "rime" -> rimeGlideMode(imeSubMode)
             KeyboardCatalog.isEnglish(imeName) -> GlideTyping.Mode.English
@@ -623,7 +633,7 @@ class TextKeyboard(
     }
 
     private fun updatePunct(ime: InputMethodEntry) {
-        val on = PunctCaps.chinese(ime)
+        val on = !tempEnglish && PunctCaps.chinese(ime)
         if (on == chinesePunct) return
         chinesePunct = on
         updatePunctuationKeys()
@@ -683,7 +693,20 @@ class TextKeyboard(
                 }
             }
             is KeyAction.CapsAction ->
-                if (separating) transformed = KeyAction.FcitxKeyAction("'") else switchCapsState(action.lock)
+                if (separating) transformed = KeyAction.FcitxKeyAction("'") else onCaps(action.lock)
+            else -> {}
+        }
+        if (tempEnglish) when (val now = transformed) {
+            // 不进拼音，直接上屏
+            is KeyAction.FcitxKeyAction -> transformed = KeyAction.CommitAction(now.act)
+            is KeyAction.SymAction -> when (now.sym.sym) {
+                // 这一下空格只用来回到中文，不多打一个空格
+                FcitxKeyMapping.FcitxKey_space -> {
+                    trackEnglish(now, source)
+                    return switchTempEnglish(false)
+                }
+                FcitxKeyMapping.FcitxKey_Return -> switchTempEnglish(false)
+            }
             else -> {}
         }
         trackEnglish(transformed, source)
@@ -715,6 +738,7 @@ class TextKeyboard(
         englishCased.setLength(0)
         prepareGlide()
         capsState = CapsState.None
+        if (tempEnglish) switchTempEnglish(false)
         updateCapsButtonIcon()
         updateAlphabetKeys()
         // 下滑动作可能刚在设置里改过
@@ -745,11 +769,21 @@ class TextKeyboard(
         // subtle terracotta dot, only noticeable when looking closely
         space.setSignatureDot(0xB3D97757.toInt(), 3f)
         shownIme = ime
+        if (tempEnglish && LangGlyph.stateOf(ime) != true) switchTempEnglish(false)
         updatePunct(ime)
         lang.showLanguage(ime)
         if (capsState != CapsState.None) {
             switchCapsState()
         }
+        // 「只在中文时大写」：中英文换了，键帽跟着换
+        if (lettersCase == LettersCase.Chinese) updateAlphabetKeys()
+    }
+
+    override fun onLetterSwipe(letter: Char) {
+        // 打英文时和点一下这个键一样，联想、纠错照常
+        if (shownIme?.let(LangGlyph::stateOf) == false) return onAction(KeyAction.FcitxKeyAction(letter.toString()))
+        onAction(KeyAction.CommitAction(transformAlphabet(letter.toString())))
+        if (capsState == CapsState.Once) switchCapsState()
     }
 
     private fun transformPopupPreview(c: String): String {
@@ -801,6 +835,29 @@ class TextKeyboard(
         super.onPopupAction(newAction)
     }
 
+    /** 打开「临时打英文」后：点一下打英文，再点一下只大写下一个字母，第三下回到中文；双击照旧锁定大写 */
+    private fun onCaps(lock: Boolean) = when {
+        lock -> {
+            if (tempEnglish) switchTempEnglish(false)
+            switchCapsState(true)
+        }
+        tempEnglish -> {
+            if (capsState != CapsState.None) switchTempEnglish(false)
+            switchCapsState()
+        }
+        // 14、18 键一个键上几个字母，注音、仓颉的键上不是字母，都打不了英文
+        capsTempEnglish && capsState == CapsState.None && typingChinese &&
+            (fixedLayoutId == null || fixedLayoutId == ShapeKeyboards.WUBI) -> switchTempEnglish(true)
+        else -> switchCapsState()
+    }
+
+    private fun switchTempEnglish(on: Boolean) {
+        tempEnglish = on
+        updateCapsButtonIcon()
+        updateAlphabetKeys()
+        shownIme?.let(::updatePunct)
+    }
+
     private fun switchCapsState(lock: Boolean = false) {
         autoCapped = false
         capsState =
@@ -826,6 +883,11 @@ class TextKeyboard(
                 caps?.contentDescription = "分词"
                 return
             }
+            if (tempEnglish && capsState == CapsState.None) {
+                setImageDrawable(englishIcon)
+                caps?.contentDescription = "正在临时打英文，按空格回到中文"
+                return
+            }
             imageResource = when (capsState) {
                 CapsState.None -> R.drawable.ic_capslock_none
                 CapsState.Once -> R.drawable.ic_capslock_once
@@ -840,6 +902,10 @@ class TextKeyboard(
     private var separating = false
     private val separatorIcon by lazy {
         org.fcitx.fcitx5.android.input.status.GlyphDrawable("分词", resources.displayMetrics.density)
+    }
+
+    private val englishIcon by lazy {
+        org.fcitx.fcitx5.android.input.status.GlyphDrawable("英", resources.displayMetrics.density)
     }
 
     /** @param composing 正在打、还没上屏 */
@@ -858,11 +924,12 @@ class TextKeyboard(
     }
 
     private fun updateAlphabetKeys() {
+        val upper = !hangul && lettersCase.upper(typingChinese)
         textKeys.forEach {
             val def = it.def as? KeyDef.Appearance.AltText ?: return@forEach
             val str = def.displayText
             if (str.length != 1 || !str[0].isLetter()) return@forEach
-            val displayed = if (keepLettersUppercase && !hangul) {
+            val displayed = if (upper) {
                 KeyboardCatalog.uppercaseChar(str, layoutLocale)
             } else {
                 transformAlphabet(str)
@@ -882,20 +949,21 @@ class TextKeyboard(
     }
 
     private fun updatePunctuationKeys() {
+        val dir = AppPrefs.getInstance().keyboard.swipeSymbolDirection.getValue()
+        val onlyCustom = ThemeManager.prefs.hintOnlyCustom.getValue()
+        // 有一个键上下都有小字，整个键盘的字母就都放中间，同一排才一样高
+        val center = ThemeManager.prefs.dualHintLetter.getValue() == ThemePrefs.DualHintLetter.Center &&
+            textKeys.any {
+                val def = it.def as? KeyDef.Appearance.AltText ?: return@any false
+                def.root.isNotEmpty() || SwipeHints.of(def.displayText.singleOrNull()?.lowercaseChar(), def.altText, dir, onlyCustom).lower.isNotEmpty()
+            }
         textKeys.forEach {
             if (it is AltTextKeyView) {
                 it.def as KeyDef.Appearance.AltText
-                val dir = AppPrefs.getInstance().keyboard.swipeSymbolDirection.getValue()
                 val letter = it.def.displayText.singleOrNull()?.lowercaseChar()
                 val symbol = transformPunctuation(it.def.altText)
-                val down = letter?.let { c -> KeySwipeActions.get(c, false, dir) }
-                val up = if (dir == SwipeSymbolDirection.Both) letter?.let { c -> KeySwipeActions.get(c, true, dir) } else down
-                if (dir == SwipeSymbolDirection.Both && up?.short != down?.short) {
-                    // 上滑和下滑不一样：上滑的标在上面，下滑的标在下面
-                    it.setHint(up?.short ?: symbol, up != null, down?.short ?: symbol)
-                } else {
-                    it.setHint(down?.short ?: symbol, down != null)
-                }
+                val hint = SwipeHints.of(letter, symbol, dir, onlyCustom)
+                it.setHint(hint.upper, hint.action, hint.lower, center || hint.middle, hint.symbol)
             } else {
                 it.def as KeyDef.Appearance.Text
                 val str = it.def.displayText

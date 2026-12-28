@@ -331,7 +331,27 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         prefs.keyboard.candidateShowPinyin,
     )
 
+    /** 设置页里「试打」弹着键盘时，改了这些马上重建键盘；没弹着的话下次弹出自己会按新的来 */
+    @Keep
+    private val liveLayoutPrefs: Array<ManagedPreference<*>> = arrayOf(
+        prefs.internal.bottomRow, prefs.internal.bottomRowT9, prefs.internal.numberStrip, prefs.internal.t9Strip,
+        prefs.internal.keySwipeActions, prefs.internal.keySwipeEnabled, prefs.internal.keySwipeRestSilent,
+        prefs.keyboard.lettersCase, prefs.keyboard.capsTempEnglish, prefs.keyboard.swipeSymbolDirection,
+        prefs.keyboard.splitSymbolKey, prefs.keyboard.splitKeyShape, prefs.keyboard.numberKeyFirst,
+        prefs.keyboard.langKeyRight, prefs.keyboard.langKeyWords, prefs.keyboard.showLangSwitchKey
+    )
+
     private var inputViewStarted = false
+
+    private val rebuildShown = Runnable { if (inputViewStarted) replaceInputView(ThemeManager.activeTheme) }
+
+    @Keep
+    private val liveLayoutListener = ManagedPreference.OnChangeListener<Any> { _, _ ->
+        if (!inputViewStarted) return@OnChangeListener
+        // 一次可能改好几项，合成一次重建
+        contentView.removeCallbacks(rebuildShown)
+        contentView.post(rebuildShown)
+    }
 
     private fun replaceInputView(theme: Theme): InputView {
         // 键盘窗口加上去以后系统会把语言换回系统语言，建键盘前再固定一次
@@ -461,6 +481,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         recreateInputViewPrefs.forEach {
             it.registerOnChangeListener(recreateInputViewListener)
         }
+        liveLayoutPrefs.forEach { it.registerOnChangeListener(liveLayoutListener) }
         prefs.candidates.registerOnChangeListener(recreateCandidatesViewListener)
         ThemeManager.addOnChangedListener(onThemeChangeListener)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -2086,6 +2107,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         recreateInputViewPrefs.forEach {
             it.unregisterOnChangeListener(recreateInputViewListener)
         }
+        liveLayoutPrefs.forEach { it.unregisterOnChangeListener(liveLayoutListener) }
         prefs.candidates.unregisterOnChangeListener(recreateCandidatesViewListener)
         ThemeManager.removeOnChangedListener(onThemeChangeListener)
         super.onDestroy()

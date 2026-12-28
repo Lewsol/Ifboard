@@ -6,8 +6,12 @@ package org.fcitx.fcitx5.android.ui.main.settings.category
 
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
 import androidx.annotation.CallSuper
 import androidx.annotation.StringRes
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
@@ -19,6 +23,7 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceVisibilityEvaluator
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
+import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.utils.LongClickPreference
 
 /**
@@ -50,6 +55,25 @@ abstract class CategoryPreferenceFragment(
     }
 
     protected abstract fun buildPreferenceScreen(screen: PreferenceScreen)
+
+    /** 改了能在键盘上看到效果的页面，右下角放「试打」 */
+    protected open val canTryKeyboard: Boolean get() = false
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        if (!canTryKeyboard) return
+        val frame = listView?.parent as? FrameLayout ?: return
+        val side = WarmPaperUi.dp(frame.context, 16f)
+        frame.addView(
+            TryKeyboardBar(requireActivity()),
+            FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(side, 0, side, side) }
+        )
+    }
+
+    override fun listBottom(insets: WindowInsetsCompat): Int = super.listBottom(insets).let {
+        if (!canTryKeyboard) it
+        else maxOf(it, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom) + WarmPaperUi.dp(requireContext(), TryKeyboardBar.ROOM_DP)
+    }
 
     @CallSuper
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {

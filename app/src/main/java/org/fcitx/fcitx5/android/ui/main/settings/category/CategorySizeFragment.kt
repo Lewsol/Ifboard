@@ -23,6 +23,8 @@ class CategorySizeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
 
     private val args by lazyRoute<SettingsRoute.CategorySize>()
 
+    override val canTryKeyboard get() = true
+
     override fun highlightTargetKey(): String? = args.highlightKey
 
     override fun buildPreferenceScreen(screen: PreferenceScreen) {

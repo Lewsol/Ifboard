@@ -7,14 +7,18 @@ package org.fcitx.fcitx5.android.ui.main.settings.category
 import android.os.Bundle
 import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
+import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import org.fcitx.fcitx5.android.utils.lazyRoute
+import org.fcitx.fcitx5.android.utils.navigateWithAnim
 
 class CategoryKeysFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyboard) {
 
     private val args by lazyRoute<SettingsRoute.CategoryKeys>()
+
+    override val canTryKeyboard get() = true
 
     private val split = AppPrefs.getInstance().keyboard.splitSymbolKey
 
@@ -44,10 +48,14 @@ class CategoryKeysFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
             addManaged(kb, "ifb_smart_target", "ifb_touch_model", "expand_keypress_area")
         }
         screen.addSection("按键") {
-            addManaged(kb, "keyboard_long_press_delay", "keep_keyboard_letters_uppercase", "ifb_caps_separator")
+            addManaged(kb, "keyboard_long_press_delay", "ifb_letters_case", "ifb_caps_separator", "ifb_caps_temp_english")
         }
         screen.addSection("最下面一排") {
-            addManaged(kb, "ifb_split_symbol_key", "ifb_number_key_first", SHAPE, "ifb_return_long_press")
+            addKeyedPreference(
+                key = "ifb_keys_bottom_row", titleRes = R.string.ifb_route_bottom_row,
+                summary = "拖动换顺序，也能调每个键的宽度"
+            ) { navigateWithAnim(SettingsRoute.BottomRow) }
+            addManaged(kb, "ifb_split_symbol_key", SHAPE, "ifb_return_long_press")
             findPreference<Preference>(SHAPE)?.isVisible = split.getValue()
         }
     }

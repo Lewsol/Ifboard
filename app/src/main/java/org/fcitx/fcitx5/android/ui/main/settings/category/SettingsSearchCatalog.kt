@@ -91,7 +91,7 @@ enum class SettingsCategory(
         R.string.ifb_cat_keys,
         "按键与纠错",
         R.drawable.ic_ifb_cat_keys,
-        "盲打纠正、长按快慢、大写键帽",
+        "盲打纠正、大写键帽、底排按键",
         "按键"
     ),
     Feedback(
@@ -623,11 +623,11 @@ object SettingsSearchCatalog {
         ),
         SearchableSettingItem(
             id = "lang_key_right",
-            category = SettingsCategory.Languages,
-            sectionTitle = "切换语言",
+            category = SettingsCategory.Keys,
+            sectionTitle = "最下面一排",
             title = "地球键放到右边",
-            subtitle = "放在句号和回车中间",
-            targetKey = "ifb_lang_key_right",
+            subtitle = "在「底排按键」里拖动",
+            targetKey = "ifb_keys_bottom_row",
             keywords = "中英 地球键 切换键 右边 位置 zy dqj yb"
         ),
         SearchableSettingItem(
@@ -895,10 +895,28 @@ object SettingsSearchCatalog {
             id = "keys_uppercase",
             category = SettingsCategory.Keys,
             sectionTitle = "按键",
-            title = "键帽始终显示大写字母",
-            subtitle = "键帽固定显示大写，实际输入仍遵循大小写状态",
-            targetKey = "keep_keyboard_letters_uppercase",
-            keywords = "大写 键帽 字母 uppercase caps dx jm"
+            title = "键盘字母显示大写",
+            subtitle = "关、只在中文时，或总是；只改键帽样子",
+            targetKey = "ifb_letters_case",
+            keywords = "大写 小写 键帽 字母 中文 uppercase caps dx jm"
+        ),
+        SearchableSettingItem(
+            id = "keys_caps_temp_english",
+            category = SettingsCategory.Keys,
+            sectionTitle = "按键",
+            title = "点大写键临时打英文",
+            subtitle = "打中文时点一下大写键打英文，按空格回到中文",
+            targetKey = "ifb_caps_temp_english",
+            keywords = "大写键 临时 英文 中英 shift caps ls yw dxj"
+        ),
+        SearchableSettingItem(
+            id = "keys_bottom_row",
+            category = SettingsCategory.Keys,
+            sectionTitle = "最下面一排",
+            title = "底排按键",
+            subtitle = "拖动换顺序，调每个键的宽度",
+            targetKey = "ifb_keys_bottom_row",
+            keywords = "底排 最下面 空格 居中 逗号 句号 地球键 交换 位置 顺序 宽度 排列 布局 dp kg jz dh jh kd"
         ),
         SearchableSettingItem(
             id = "keys_floating",
@@ -950,8 +968,8 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Keys,
             sectionTitle = "最下面一排",
             title = "交换符号键和数字键的位置",
-            subtitle = "分成两个键后，左下角放「123」，右边放「符」",
-            targetKey = "ifb_number_key_first",
+            subtitle = "在「底排按键」里拖动",
+            targetKey = "ifb_keys_bottom_row",
             keywords = "符号 数字 分离 互换 顺序 左下角 123 fh sz jh"
         ),
         SearchableSettingItem(
@@ -1479,6 +1497,42 @@ object SettingsSearchCatalog {
             keywords = "数字键盘 九宫格 小键盘 逗号 句号 小数点 宽 大 退格 布局 排列 sz szjp dh jh"
         ),
         SearchableSettingItem(
+            id = "look_number_strip",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "数字键盘",
+            title = "数字键盘左边的符号",
+            subtitle = "换成自己常用的，能增能减",
+            targetKey = "ifb_number_strip",
+            keywords = "数字键盘 左边 符号 自定义 常用 加减乘除 记账 sz zb fh zdy"
+        ),
+        SearchableSettingItem(
+            id = "look_t9_strip",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "数字键盘",
+            title = "九键左边的标点",
+            subtitle = "换成自己常用的，能增能减",
+            targetKey = "ifb_t9_strip",
+            keywords = "九键 九宫格 左边 标点 符号 自定义 常用 t9 jj zb bd zdy"
+        ),
+        SearchableSettingItem(
+            id = "look_dual_hint_letter",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "角标与效果",
+            title = "上下都有小字时，字母放在",
+            subtitle = "靠上，或居中",
+            targetKey = "ifb_dual_hint_letter",
+            keywords = "上滑 下滑 小字 字母 居中 靠上 压住 对齐 角标 sh xh jz"
+        ),
+        SearchableSettingItem(
+            id = "look_hint_only_custom",
+            category = SettingsCategory.KeyStyle,
+            sectionTitle = "角标与效果",
+            title = "上下滑只标自己设过的",
+            subtitle = "没改过的方向照样能滑，只是不标",
+            targetKey = "ifb_hint_only_custom",
+            keywords = "上滑 下滑 小字 角标 隐藏 干净 自定义 sh xh jb"
+        ),
+        SearchableSettingItem(
             id = "look_key_radius",
             category = SettingsCategory.KeyStyle,
             sectionTitle = "形状",
@@ -1519,7 +1573,7 @@ object SettingsSearchCatalog {
             category = SettingsCategory.KeyStyle,
             sectionTitle = "角标与效果",
             title = "滑动的内容标在键上哪里",
-            subtitle = "字母键上的小数字、小符号放在右上、底部，或不显示",
+            subtitle = "字母键上的小数字、小符号放在右上、正上方、底部，或不显示",
             targetKey = "punctuation_position",
             keywords = "标点位置 上滑 下滑 显示 角标 副标 数字 符号 提示 键帽 右上角 punctuation position fb sz"
         ),

@@ -141,4 +141,22 @@
     <string name="ifb_unified_color_summary">打开：换主色，键盘跟着变。关掉：键盘用下面选的皮肤</string>
     <string name="ifb_unified_dark">键盘一直用深色</string>
     <string name="ifb_accent_scope_all">设置界面和整块键盘都用它</string>
+    <string name="ifb_letters_case">键盘字母显示大写</string>
+    <string name="ifb_letters_case_off">关</string>
+    <string name="ifb_letters_case_chinese">只在中文时</string>
+    <string name="ifb_letters_case_always">总是</string>
+    <string name="ifb_caps_temp_english">点大写键临时打英文</string>
+    <string name="ifb_punctuation_pos_top">正上方</string>
+    <string name="ifb_dual_hint_letter">上下都有小字时，字母放在</string>
+    <string name="ifb_dual_hint_upper">靠上</string>
+    <string name="ifb_dual_hint_center">居中</string>
+    <string name="ifb_hint_only_custom">上下滑只标自己设过的</string>
+    <string name="ifb_route_bottom_row">底排按键</string>
+    <string name="ifb_bottom_row_letters">顺序和宽度</string>
+    <string name="ifb_bottom_row_letters_summary">按住一个键左右拖动换位置。14 键、18 键、五笔也按这个排</string>
+    <string name="ifb_bottom_row_t9">顺序</string>
+    <string name="ifb_bottom_row_t9_summary">按住一个键左右拖动换位置。宽度要和上面的格子对齐，不能调</string>
+    <string name="ifb_number_strip">数字键盘左边的符号</string>
+    <string name="ifb_t9_strip">九键左边的标点</string>
+    <string name="ifb_strip_hint">用空格隔开，从上到下排</string>
 </resources>

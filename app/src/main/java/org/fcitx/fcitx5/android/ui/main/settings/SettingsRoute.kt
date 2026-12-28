@@ -56,6 +56,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryKeyStyleFragme
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategorySizeFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryBackupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.FuzzyFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.BottomRowFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.KeySwipeFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.KeyboardStoreFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.QuickActionFragment
@@ -150,6 +151,9 @@ sealed class SettingsRoute : Parcelable {
 
     @Serializable
     data object KeySwipe : SettingsRoute()
+
+    @Serializable
+    data object BottomRow : SettingsRoute()
 
     @Serializable
     data object QuickActions : SettingsRoute()
@@ -395,6 +399,9 @@ sealed class SettingsRoute : Parcelable {
 
             fragment<KeySwipeFragment, KeySwipe> {
                 label = ctx.getString(R.string.ifb_route_swipe_actions)
+            }
+            fragment<BottomRowFragment, BottomRow> {
+                label = ctx.getString(R.string.ifb_route_bottom_row)
             }
             fragment<QuickActionFragment, QuickActions> {
                 label = ctx.getString(R.string.ifb_route_quick_actions)

@@ -289,9 +289,9 @@ class T9Keyboard(
                 }, LinearLayout.LayoutParams(-1, cellH))
             }
         } else {
-            for (sym in DEFAULT_PUNCTUATION) {
+            for (sym in StripSymbols.T9.now()) {
                 stripColumn.addView(makeStripCell(sym, 20f) {
-                    super.onAction(KeyAction.CommitAction(sym), KeyActionListener.Source.Keyboard)
+                    super.onAction(KeyAction.CommitAction(StripSymbols.typed(sym)), KeyActionListener.Source.Keyboard)
                 }, LinearLayout.LayoutParams(-1, cellH))
             }
         }
@@ -306,6 +306,7 @@ class T9Keyboard(
             val ink = Rect().also { paint.getTextBounds(label, 0, label.length, it) }
             val shift = (paint.measureText(label) / 2f - ink.exactCenterX()).toInt()
             setPadding(maxOf(0, shift * 2), 0, maxOf(0, -shift * 2), 0)
+            shrinkLong()
         }
 
     private fun layoutStrip() {
@@ -405,8 +406,6 @@ class T9Keyboard(
 
         /** 半个数字键宽：(1 - 左列 0.15 - 右列 0.15) / 3 / 2 */
         private const val HALF_COLUMN = 0.7f / 6
-
-        private val DEFAULT_PUNCTUATION = listOf("，", "。", "？", "！", "、", "：", "；", "“", "”", "……", "～", "@")
 
         val Layout: List<List<KeyDef>> = listOf(
             listOf(

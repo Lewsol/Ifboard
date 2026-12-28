@@ -7,6 +7,9 @@ package org.fcitx.fcitx5.android.ui.main.settings.category
 import android.text.InputType
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
@@ -17,6 +20,7 @@ import org.fcitx.fcitx5.android.input.keyboard.AlphabetKey
 import org.fcitx.fcitx5.android.input.keyboard.KeySwipeActions
 import org.fcitx.fcitx5.android.input.keyboard.KeySwipeBinding
 import org.fcitx.fcitx5.android.input.keyboard.KeySwipeCommand
+import org.fcitx.fcitx5.android.input.keyboard.KeySwipeRows
 import org.fcitx.fcitx5.android.input.keyboard.SwipeKey
 import org.fcitx.fcitx5.android.input.keyboard.SwipeSymbolDirection
 import org.fcitx.fcitx5.android.input.keyboard.TextKeyboard
@@ -49,6 +53,8 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             .associate { it.character[0].lowercaseChar() to it.punctuation }
     }
 
+    override val canTryKeyboard get() = true
+
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
         val kb = AppPrefs.getInstance().keyboard
         directionPref.registerOnChangeListener(directionListener)
@@ -56,7 +62,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
         screen.addSection("怎么滑") {
             addManaged(kb, "swipe_symbol_behavior", "key_swipe_distance")
             // 找「怎么让它显示在按键上」的人会先来这页
-            addManaged(ThemeManager.prefs, "punctuation_position")
+            addManaged(ThemeManager.prefs, "punctuation_position", "ifb_hint_only_custom")
         }
         screen.addSection("自定义动作") {
             addPreference(MySwitchPreference(context).apply {
@@ -101,6 +107,22 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
                 render()
             }
             addKeyedPreference(
+                key = "ifb_swipe_letter_up",
+                title = "上滑出字母，下滑出符号",
+                summary = "上滑直接打出键上的字母，不进拼音；按过大写键就出大写"
+            ) {
+                confirmApply(title = "上滑出字母，下滑出符号") {
+                    applyLetters(SwipeSymbolDirection.Both, emptyMap(), KeySwipeActions.LetterUp)
+                }
+            }
+            addKeyedPreference(
+                key = "ifb_swipe_sogou",
+                title = "搜狗习惯",
+                summary = "往上滑，符号按搜狗 26 键的位置排：~ ! @ # % “ ” * ?，( ) - _ : ; /"
+            ) {
+                confirmApply(title = "搜狗习惯") { applyLetters(SwipeSymbolDirection.Up, KeySwipeActions.Sogou, emptyMap()) }
+            }
+            addKeyedPreference(
                 key = "ifb_swipe_clear",
                 title = "全部恢复默认",
                 summary = "清掉每个键上设过的动作和文字"
@@ -123,6 +145,9 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
         rowSections.clear()
         for (row in listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")) {
             val section = screen.addSection(row.uppercase()) {
+                addKeyedPreference(
+                    key = "ifb_swipe_row_${row[0]}", title = "整排填写", summary = "一次填完这 ${row.length} 个键"
+                ) { editRow(row) }
                 for (c in row) {
                     letterPrefs[c] = addKeyedPreference(key = "ifb_swipe_$c", title = c.uppercase()) { if (both) chooseSide(c) else choose(c) }
                 }
@@ -201,13 +226,17 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
     private fun choose(c: Char, up: Boolean = false) {
         val how = if (SwipeKey.ofCode(c) == null && !both) "滑动" else if (up) "上滑" else "下滑"
         val commands = KeySwipeCommand.entries.filter {
-            it != KeySwipeCommand.Clipboard || Features.clipboardAvailable
+            when (it) {
+                KeySwipeCommand.Clipboard -> Features.clipboardAvailable
+                KeySwipeCommand.Letter -> SwipeKey.ofCode(c) == null
+                else -> true
+            }
         }
         val current = (if (up) KeySwipeActions.allUp() else KeySwipeActions.all())[c]
         val items = listOf("默认：${labelOf(c, null, up)}", "输入自定义文字或符号…") + commands.map { it.label }
         val checked = when (current) {
             null -> 0
-            is KeySwipeBinding.Text -> 1
+            is KeySwipeBinding.Text, is KeySwipeBinding.Symbol -> 1
             is KeySwipeBinding.Command -> 2 + commands.indexOf(current.command)
         }
         AlertDialog.Builder(requireContext())
@@ -216,7 +245,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
                 dialog.dismiss()
                 when (which) {
                     0 -> set(c, null, up)
-                    1 -> editText(c, (current as? KeySwipeBinding.Text)?.text.orEmpty(), up)
+                    1 -> editText(c, (current as? KeySwipeBinding.Text)?.text ?: (current as? KeySwipeBinding.Symbol)?.text.orEmpty(), up)
                     else -> set(c, KeySwipeBinding.Command(commands[which - 2]), up)
                 }
             }
@@ -253,6 +282,86 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             .create()
             .showWarm()
         editor.requestFocus()
+    }
+
+    /** 26 个键一起改，设过的先问一声 */
+    private fun confirmApply(title: String, apply: () -> Unit) {
+        val touched = ('a'..'z').count { KeySwipeActions.all()[it] != null || KeySwipeActions.allUp()[it] != null }
+        if (touched == 0 && !KeySwipeActions.restSilent) return apply()
+        AlertDialog.Builder(requireContext())
+            .setTitle("套用「$title」？")
+            .setMessage(
+                if (touched > 0) "有 $touched 个字母键已经设过动作，会换成新的。其他按键不变。"
+                else "「没指定动作的字母键不起作用」会关掉，没设动作的键才能滑出符号。"
+            )
+            .setPositiveButton("套用") { _, _ -> apply() }
+            .setNegativeButton("取消", null)
+            .create()
+            .showWarm()
+    }
+
+    private fun applyLetters(direction: SwipeSymbolDirection, main: Map<Char, KeySwipeBinding>, up: Map<Char, KeySwipeBinding>) {
+        fun rest(map: Map<Char, KeySwipeBinding>) = map.filterKeys { !it.isLowerCase() }
+        // 先换方向：换方向时会把原来的动作搬到上滑或下滑，后存的才算数
+        directionPref.setValue(direction)
+        KeySwipeActions.restSilent = false
+        (restPref as? MySwitchPreference)?.isChecked = false
+        KeySwipeActions.save(rest(KeySwipeActions.all()) + main, rest(KeySwipeActions.allUp()) + up)
+        findPreference<androidx.preference.ListPreference>(directionPref.key)?.value = direction.name
+        lastDirection = direction
+        render()
+    }
+
+    private fun editRow(row: String) {
+        val ctx = requireContext()
+        val silent = KeySwipeActions.restSilent
+        val sides = if (both) listOf(true, false) else listOf(false)
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = WarmPaperUi.dp(ctx, 20f)
+            setPadding(pad, WarmPaperUi.dp(ctx, 8f), pad, 0)
+        }
+        fun bindings(up: Boolean) = if (up) KeySwipeActions.allUp() else KeySwipeActions.all()
+        val fields = sides.map { up ->
+            if (both) box.addView(TextView(ctx).apply {
+                text = if (up) "上滑" else "下滑"
+                setTextColor(WarmPaperUi.palette(ctx).textSecondary)
+                setPadding(WarmPaperUi.dp(ctx, 4f), WarmPaperUi.dp(ctx, 12f), 0, 0)
+            })
+            EditText(ctx).apply {
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                maxLines = 4
+                setText(KeySwipeRows.format(row, bindings(up), symbols, silent))
+                box.addView(this)
+            }
+        }
+        val dialog = AlertDialog.Builder(ctx)
+            .setTitle(row.uppercase().toList().joinToString(" "))
+            .setMessage("从左到右，一个键一个，用空格隔开。{复制} 这样的是动作，不改就留着。")
+            .setView(ScrollView(ctx).apply { addView(box) })
+            .setPositiveButton("保存", null)
+            .setNegativeButton("取消", null)
+            .create()
+        dialog.showWarm()
+        // 填错了要留在这里改，不能一点就关
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val results = sides.zip(fields).map { (up, field) ->
+                when (val r = KeySwipeRows.parse(field.text.toString(), row, bindings(up), symbols, silent)) {
+                    is KeySwipeRows.Result.Ok -> up to r.bindings
+                    is KeySwipeRows.Result.WrongCount -> {
+                        field.error = "要 ${r.want} 个，现在是 ${r.got} 个"
+                        return@setOnClickListener
+                    }
+                    is KeySwipeRows.Result.Unknown -> {
+                        field.error = "没有 ${r.name} 这个动作"
+                        return@setOnClickListener
+                    }
+                }
+            }.toMap()
+            KeySwipeActions.save(results.getValue(false), results[true] ?: KeySwipeActions.allUp())
+            render()
+            dialog.dismiss()
+        }
     }
 
     private fun set(c: Char, binding: KeySwipeBinding?, up: Boolean) {

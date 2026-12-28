@@ -33,6 +33,8 @@ class CategoryAppearanceFragment : CategoryPreferenceFragment(
 
     private val args by lazyRoute<SettingsRoute.CategoryAppearance>()
 
+    override val canTryKeyboard get() = true
+
     private val followSystemDayNightTheme = ThemeManager.prefs.followSystemDayNightTheme
     private var followSwitchPref: SwitchPreference? = null
     private var skinPref: SkinPreference? = null

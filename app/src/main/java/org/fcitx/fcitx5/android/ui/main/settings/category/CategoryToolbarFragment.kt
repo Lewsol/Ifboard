@@ -14,6 +14,8 @@ class CategoryToolbarFragment : CategoryPreferenceFragment(AppPrefs.getInstance(
 
     private val args by lazyRoute<SettingsRoute.CategoryToolbar>()
 
+    override val canTryKeyboard get() = true
+
     override fun highlightTargetKey(): String? = args.highlightKey
 
     override fun buildPreferenceScreen(screen: PreferenceScreen) {

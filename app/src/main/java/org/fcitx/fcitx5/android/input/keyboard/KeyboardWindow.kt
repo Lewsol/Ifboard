@@ -511,6 +511,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
     private fun currentRowSettings(): List<Any> =
         with(AppPrefs.getInstance().keyboard) { listOf(BottomRow.current(), langKeyWords.getValue()) }
 
+    /** 数字键盘是建好就留着的，左边的符号改了要重新建 */
+    private var numberStrip = StripSymbols.Number.now()
+
     /**
      * 键盘视图是缓存着的，尺寸没变系统就不会重新测量。在设置里改了分开、数字区或设备类型，
      * 下次弹出要自己要求重排一遍，不然看着还是老样子
@@ -519,6 +522,15 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         val row = currentRowSettings()
         val before = rowSettings
         rowSettings = row
+        val strip = StripSymbols.Number.now()
+        if (strip != numberStrip) {
+            numberStrip = strip
+            val showing = currentKeyboardName == NumberKeyboard.Name
+            if (showing) detachCurrentLayout()
+            numberPads.clear()
+            numberPad = null
+            if (showing) attachLayout(NumberKeyboard.Name)
+        }
         // 底排的键换了，字母键盘要重新建
         if (before != null && before != row) {
             if (currentKeyboardName == TextKeyboard.Name) {

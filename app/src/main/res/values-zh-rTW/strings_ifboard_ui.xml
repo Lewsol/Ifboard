@@ -134,4 +134,22 @@
     <string name="ifb_unified_color_summary">開啟：換主色，鍵盤跟著變。關閉：鍵盤用下面選的皮膚</string>
     <string name="ifb_unified_dark">鍵盤一直用深色</string>
     <string name="ifb_accent_scope_all">設定介面和整塊鍵盤都用它</string>
+    <string name="ifb_letters_case">鍵盤字母顯示大寫</string>
+    <string name="ifb_letters_case_off">關</string>
+    <string name="ifb_letters_case_chinese">只在中文時</string>
+    <string name="ifb_letters_case_always">總是</string>
+    <string name="ifb_caps_temp_english">點大寫鍵臨時打英文</string>
+    <string name="ifb_punctuation_pos_top">正上方</string>
+    <string name="ifb_dual_hint_letter">上下都有小字時，字母放在</string>
+    <string name="ifb_dual_hint_upper">靠上</string>
+    <string name="ifb_dual_hint_center">居中</string>
+    <string name="ifb_hint_only_custom">上下滑只標自己設過的</string>
+    <string name="ifb_route_bottom_row">底排按鍵</string>
+    <string name="ifb_bottom_row_letters">順序和寬度</string>
+    <string name="ifb_bottom_row_letters_summary">按住一個鍵左右拖動換位置。14 鍵、18 鍵、五筆也按這個排</string>
+    <string name="ifb_bottom_row_t9">順序</string>
+    <string name="ifb_bottom_row_t9_summary">按住一個鍵左右拖動換位置。寬度要和上面的格子對齊，不能調</string>
+    <string name="ifb_number_strip">數字鍵盤左邊的符號</string>
+    <string name="ifb_t9_strip">九鍵左邊的標點</string>
+    <string name="ifb_strip_hint">用空格隔開，從上到下排</string>
 </resources>
