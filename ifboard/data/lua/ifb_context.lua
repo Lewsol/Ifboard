@@ -26,8 +26,12 @@ end
 function M.before_key(env)
   if not env.field then return end
   local ctx = env.engine.context
-  if ctx:is_composing() or ctx.commit_history:empty() then return end
+  if ctx:is_composing() then return end
   local now = read() or ""
+  if ctx.commit_history:empty() then
+    env.field = now -- 前面还没打过字：记住是哪个输入框就行，不然头一个词会被当成换了输入框，白白清掉
+    return
+  end
   if now == env.field and os.time() - env.last_commit < STALE then return end
   env.field = now
   ctx.commit_history:clear()
