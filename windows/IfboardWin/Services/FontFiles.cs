@@ -139,8 +139,23 @@ public static class FontFiles
     {
         void GetFontCollection(out IntPtr collection);
         [PreserveSig] uint GetFontCount();
-        void GetFont(uint index, out IntPtr font);
+        void GetFont(uint index, out IDWriteFont font);
         void GetFamilyNames(out IDWriteLocalizedStrings names);
+    }
+
+    [ComImport, Guid("acd16696-8c14-4f5d-877e-fe3fc1d32737"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDWriteFont
+    {
+        void GetFontFamily(out IntPtr family);
+        [PreserveSig] int GetWeight();
+        [PreserveSig] int GetStretch();
+        [PreserveSig] int GetStyle();
+        [PreserveSig] [return: MarshalAs(UnmanagedType.Bool)] bool IsSymbolFont();
+        void GetFaceNames(out IntPtr names);
+        void GetInformationalStrings(int id, out IntPtr strings, [MarshalAs(UnmanagedType.Bool)] out bool exists);
+        [PreserveSig] int GetSimulations();
+        [PreserveSig] void GetMetrics(IntPtr metrics);
+        void HasCharacter(uint code, [MarshalAs(UnmanagedType.Bool)] out bool exists);
     }
 
     [ComImport, Guid("08256209-099a-4b34-b86d-c22b110e7771"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -154,7 +169,52 @@ public static class FontFiles
         void GetString(uint index, [Out, MarshalAs(UnmanagedType.LPArray)] char[] text, uint size);
     }
 
-    private static void ReadDirectWrite(HashSet<string> into)
+    /// <summary>能选来当候选字体的一种。Name 写进配置，Label 给人看（有中文名就用中文名）</summary>
+    public sealed record Choice(string Name, string Label, ChineseSupport Chinese);
+
+    public enum ChineseSupport { Full, Partial, None }
+
+    /// <summary>名字里有逗号、冒号、引号的，配置里没法写</summary>
+    public static bool UsableName(string name) => name.Length is > 0 and <= 100 && !name.Any(c => c is ',' or ':' or '"' or '\\' || char.IsControl(c));
+
+    /// <summary>可以选的字体：中文齐全的在前，图标字体不列。读不到时返回空</summary>
+    public static List<Choice> Choices()
+    {
+        var list = new List<Choice>();
+        try
+        {
+            EachFamily((names, family) =>
+            {
+                string? Pick(string locale) => names.FirstOrDefault(n => n.Locale.Equals(locale, StringComparison.OrdinalIgnoreCase)).Name;
+                var name = Pick("en-us") ?? names.FirstOrDefault().Name;
+                if (name == null || !UsableName(name) || family.GetFontCount() == 0) return;
+                family.GetFont(0, out var font);
+                try
+                {
+                    if (font.IsSymbolFont()) return;
+                    bool Has(char c) { font.HasCharacter(c, out var yes); return yes; }
+                    // 「的」繁简日文都有，「们」只有简体有
+                    var chinese = !Has('的') ? ChineseSupport.None : Has('们') ? ChineseSupport.Full : ChineseSupport.Partial;
+                    if (chinese == ChineseSupport.None && !Has('a')) return;
+                    list.Add(new Choice(name, Pick("zh-cn") ?? name, chinese));
+                }
+                finally { Marshal.ReleaseComObject(font); }
+            });
+        }
+        catch { }
+        return Sort(list);
+    }
+
+    internal static List<Choice> Sort(IEnumerable<Choice> list)
+    {
+        var zh = StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("zh-CN"), true);
+        return list.DistinctBy(c => c.Name, StringComparer.OrdinalIgnoreCase).OrderBy(c => c.Chinese).ThenBy(c => c.Label, zh).ToList();
+    }
+
+    private static void ReadDirectWrite(HashSet<string> into) =>
+        EachFamily((names, _) => { foreach (var n in names) into.Add(n.Name); });
+
+    private static void EachFamily(Action<List<(string Locale, string Name)>, IDWriteFontFamily> visit)
     {
         Marshal.ThrowExceptionForHR(DWriteCreateFactory(0, typeof(IDWriteFactory).GUID, out var factory));
         factory.GetSystemFontCollection(out var fonts, true);
@@ -163,13 +223,18 @@ public static class FontFiles
         {
             fonts.GetFontFamily(i, out var family);
             family.GetFamilyNames(out var names);
+            var all = new List<(string, string)>();
             for (uint k = 0, n = names.GetCount(); k < n; k++)
             {
+                names.GetLocaleNameLength(k, out var localeLen);
+                var locale = new char[localeLen + 1];
+                names.GetLocaleName(k, locale, localeLen + 1);
                 names.GetStringLength(k, out var len);
                 var buf = new char[len + 1];
                 names.GetString(k, buf, len + 1);
-                into.Add(new string(buf, 0, (int)len));
+                all.Add((new string(locale, 0, (int)localeLen), new string(buf, 0, (int)len)));
             }
+            visit(all, family);
             Marshal.ReleaseComObject(names);
             Marshal.ReleaseComObject(family);
         }
@@ -201,6 +266,25 @@ public static class FontFiles
         using (var key = Registry.CurrentUser.CreateSubKey(FontsKey))
             key.SetValue($"{info.FullName} ({(info.OpenTypeCff ? "OpenType" : "TrueType")})", path);
         if (AddFontResourceW(path) == 0) throw new InvalidOperationException($"Windows 没有接受字体「{info.FullName}」。");
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegQueryInfoKeyW(Microsoft.Win32.SafeHandles.SafeRegistryHandle key, IntPtr cls, IntPtr clsLen, IntPtr reserved,
+        IntPtr subKeys, IntPtr maxSubKey, IntPtr maxClass, IntPtr values, IntPtr maxName, IntPtr maxValue, IntPtr security, out long lastWrite);
+
+    /// <summary>这个时间之后电脑上装过或删过字体（开着的引擎要重新启动才认得）</summary>
+    public static bool ChangedSince(DateTime time)
+    {
+        foreach (var root in new[] { Registry.CurrentUser, Registry.LocalMachine })
+        {
+            try
+            {
+                using var key = root.OpenSubKey(FontsKey);
+                if (key != null && RegQueryInfoKeyW(key.Handle, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, out var ft) == 0 && DateTime.FromFileTime(ft) > time) return true;
+            }
+            catch { }
+        }
+        return false;
     }
 
     /// <summary>告诉开着的程序字体变了（装完一批后调一次）</summary>

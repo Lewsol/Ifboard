@@ -606,9 +606,28 @@
                                     </theme:SettingRow>
                                 </StackPanel>
                             </Border>
-                            <TextBlock Text="大小与形状" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="字体、大小与形状" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
+                                    <theme:SettingRow Title="候选字体" Hint="默认跟着皮肤走。选了以后，换皮肤也一直用它；它没有的字用微软雅黑补上。" Keywords="字体 font 微软雅黑 苹方 宋体 楷体 换字体">
+                                        <!-- 字体多的电脑有几百种，只画看得见的几行 -->
+                                        <ComboBox x:Name="CandFontCombo" Width="260" MaxDropDownHeight="380" TextSearch.TextPath="Label"
+                                                  ScrollViewer.CanContentScroll="True" VirtualizingPanel.ScrollUnit="Pixel"
+                                                  DropDownOpened="CandFontCombo_DropDownOpened" SelectionChanged="CandFontCombo_SelectionChanged">
+                                            <ComboBox.ItemsPanel>
+                                                <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                                            </ComboBox.ItemsPanel>
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel MaxWidth="206">
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Note}" FontSize="11.5" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource WpMutedBrush}" />
+                                                        <TextBlock Text="{Binding Label}" FontFamily="{Binding Face}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                    </theme:SettingRow>
                                     <theme:SettingRow Title="候选字号" Hint="编号和注释会跟着一起变。" Keywords="字号 字体大小 font">
                                         <StackPanel Orientation="Horizontal">
                                             <Button x:Name="FontMinusBtn" Style="{StaticResource StepperButtonStyle}" Content="−" Click="FontStep_Click" />

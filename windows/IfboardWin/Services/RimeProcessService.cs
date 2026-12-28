@@ -35,6 +35,18 @@ public static class RimeProcessService
         await Task.Delay(900);
     }
 
+    /// <summary>引擎是什么时候启动的；没开着或问不到时是 null</summary>
+    public static DateTime? EngineStartTime()
+    {
+        try
+        {
+            var all = Process.GetProcessesByName(Paths.EngineProcess);
+            try { return all.Length > 0 ? all.Min(p => p.StartTime) : null; }
+            finally { foreach (var p in all) p.Dispose(); }
+        }
+        catch { return null; }
+    }
+
     public static async Task StopEngineAsync()
     {
         var server = Paths.FindEngine();

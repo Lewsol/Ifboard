@@ -937,7 +937,7 @@
                                     <Border MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
                                             CornerRadius="14" Padding="5" BorderThickness="1"
                                             Background="{DynamicResource WpSurfaceBrush}" BorderBrush="{DynamicResource WpBorderStrongBrush}">
-                                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto" CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}">
                                             <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
                                         </ScrollViewer>
                                     </Border>

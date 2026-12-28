@@ -71,6 +71,8 @@ public sealed class AppSettings
     public ThemePresetKind WeaselTheme { get; set; } = ThemePresetKind.ClaudeTerracotta;
     public LayoutDensity Density { get; set; } = LayoutDensity.Compact;
     public int FontPoint { get; set; } = 12;
+    /// <summary>用户自己选的候选字体（家族名）；空 = 跟随皮肤</summary>
+    public string? CandidateFont { get; set; }
     public int CornerRadius { get; set; } = 7;
     /// <summary>导入的候选窗皮肤（Services/SkinImport.cs）；SkinId 是正在用的那个，空 = 用内置皮肤 WeaselTheme</summary>
     public List<ImportedSkin>? Skins { get; set; }

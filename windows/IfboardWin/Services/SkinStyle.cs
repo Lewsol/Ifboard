@@ -87,8 +87,11 @@ public static class SkinStyle
         if (!own.ContainsKey("layout/type")) SetOr("horizontal", "true");
         SetOr("inline_preedit", "true");
 
+        // 自己选了字体就都用它（编号和注释也是），没选才用皮肤写的
+        var picked = PickedFont(s);
         foreach (var k in SkinImport.FontKeys)
-            if (own.TryGetValue(k, out var faces)) Set(k, WithFallbackFont(faces));
+            if (picked != null) Set(k, WithFallbackFont(picked));
+            else if (own.TryGetValue(k, out var faces)) Set(k, WithFallbackFont(faces));
 
         var font = FontPoint(s, skin);
         Set("font_point", font);
@@ -121,6 +124,10 @@ public static class SkinStyle
         FontFiles.ParseFaces(faces).Any(f => f.Family.Equals(FallbackFont, StringComparison.OrdinalIgnoreCase)) ? faces : faces + ", " + FallbackFont;
 
     // ---------------------------------------------------------------- 字体
+
+    /// <summary>用户自己选的候选字体；没选或写得不对时是 null</summary>
+    public static string? PickedFont(AppSettings s) =>
+        s.CandidateFont?.Trim() is { Length: > 0 } f && FontFiles.UsableName(f) ? f : null;
 
     /// <summary>这个皮肤要用、这台电脑又没有的字体（微软雅黑排在它前面的不算，根本轮不到它）</summary>
     public static List<string> MissingFonts(ImportedSkin skin, IReadOnlyCollection<string> installed)

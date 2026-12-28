@@ -254,6 +254,8 @@ public partial class MainWindow : Window
             AnimatedGlowCheck.IsChecked = _settings.AnimatedBackground;
 
             BindSkinSizes();
+            FillFontCombo();
+            _ = LoadFontChoicesAsync();
 
             AutoAccentTrayCheck.IsChecked = _settings.AutoFollowSystemAccentTray;
             AutoStartCheck.IsChecked = AppSettingsService.IsAutoStartEnabled();
@@ -1121,12 +1123,75 @@ public partial class MainWindow : Window
 
     private HashSet<string>? _installedFonts;
 
+    // ---- 候选字体 ----
+
+    /// <summary>下拉框里的一行；Name 空 = 跟随皮肤</summary>
+    internal sealed record FontItem(string? Name, string Label, string Note, FontFamily Face)
+    {
+        public override string ToString() => Label; // 读屏软件念的
+    }
+
+    private static readonly FontFamily UiFace = new("Microsoft YaHei UI, Segoe UI");
+    private List<FontFiles.Choice> _fontChoices = [];
+    private bool _fontsLoaded, _fontPicked;
+
+    /// <summary>按读到的字体重新列一遍；还没读完，或者选的那个已经不在了，也要显示出来</summary>
+    private void FillFontCombo()
+    {
+        var picked = SkinStyle.PickedFont(_settings);
+        var items = new List<FontItem> { new(null, "跟随皮肤", "", UiFace) };
+        items.AddRange(_fontChoices.Select(c => new FontItem(c.Name, c.Label,
+            c.Chinese switch { FontFiles.ChineseSupport.Full => "", FontFiles.ChineseSupport.Partial => "中文不全", _ => "不含中文" },
+            new FontFamily($"{c.Name}, Microsoft YaHei UI"))));
+        if (picked != null && !items.Any(i => string.Equals(i.Name, picked, StringComparison.OrdinalIgnoreCase)))
+            items.Insert(1, new FontItem(picked, picked, _fontsLoaded ? "没装" : "", UiFace));
+
+        var prev = _isBindingUi;
+        _isBindingUi = true;
+        try
+        {
+            CandFontCombo.ItemsSource = items;
+            CandFontCombo.SelectedItem = items.First(i => string.Equals(i.Name, picked, StringComparison.OrdinalIgnoreCase));
+        }
+        finally { _isBindingUi = prev; }
+    }
+
+    private async Task LoadFontChoicesAsync()
+    {
+        var fresh = await Task.Run(FontFiles.Choices);
+        if (fresh.Count == 0 || (_fontsLoaded && fresh.SequenceEqual(_fontChoices))) return;
+        _fontChoices = fresh;
+        _fontsLoaded = true;
+        FillFontCombo();
+    }
+
+    /// <summary>每次点开都重新看一眼，刚装的字体不用重开控制中心就能选</summary>
+    private void CandFontCombo_DropDownOpened(object? sender, EventArgs e) => _ = LoadFontChoicesAsync();
+
+    private void CandFontCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded || CandFontCombo.SelectedItem is not FontItem item) return;
+        if (string.Equals(item.Name, SkinStyle.PickedFont(_settings), StringComparison.OrdinalIgnoreCase)) return;
+        _settings.CandidateFont = item.Name;
+        _fontPicked = true;
+        UpdateSkinPreview();
+        RefreshSkinFontNote();
+        ScheduleSkinApply();
+    }
+
     /// <summary>当前皮肤缺字体时说清楚缺哪个</summary>
     private async void RefreshSkinFontNote()
     {
         if (SkinStyle.Active(_settings) is not { } skin) { SkinFontNote.Visibility = Visibility.Collapsed; return; }
+        if (SkinStyle.PickedFont(_settings) != null)
+        {
+            // 皮肤的字体没用上，说清楚去哪里改回来
+            SkinFontNoteText.Text = "你在「候选窗」里自己选了字体，所以没有用这个皮肤的字体。想用皮肤的，就把「候选字体」改回「跟随皮肤」。";
+            SkinFontNote.Visibility = SkinImport.FontKeys.Any(skin.Style.ContainsKey) ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
         _installedFonts ??= await Task.Run(FontFiles.InstalledFamilies);
-        if (SkinStyle.Active(_settings) != skin) return;
+        if (SkinStyle.Active(_settings) != skin || SkinStyle.PickedFont(_settings) != null) return;
         var missing = _installedFonts.Count == 0 ? [] : SkinStyle.MissingFonts(skin, _installedFonts);
         SkinFontNoteText.Text = $"这个皮肤用的字体，这台电脑上没有：{string.Join("、", missing)}。现在用微软雅黑代替，装上字体后重新打开控制中心就会用上。";
         SkinFontNote.Visibility = missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1294,6 +1359,12 @@ public partial class MainWindow : Window
                     await Task.Run(() => RimeProcessService.ApplyTaskbarImeIconState(show));
                 }
                 WeaselSkinService.WriteWeaselCustomYaml(_settings);
+                if (_fontPicked)
+                {
+                    _fontPicked = false;
+                    // 引擎启动以后才装的字体，它要重新启动才认得
+                    if (RimeProcessService.EngineStartTime() is { } since && FontFiles.ChangedSince(since)) await RimeProcessService.StopEngineAsync();
+                }
                 var code = await RimeProcessService.DeployAsync();
                 SetStatus(code == 0 ? "已生效" : $"已保存，部署返回码 {code}", isError: code != 0, detail: DateTime.Now.ToString("HH:mm:ss"));
                 ShowToast(code == 0 ? "已生效" : $"部署返回码 {code}", isError: code != 0);
@@ -1446,6 +1517,10 @@ public partial class MainWindow : Window
 
         CandPreviewHost.Child = BuildPreviewPair(light, dark, count, fontPx, radius, compact);
         LookPreviewHost.Child = BuildPreviewPair(light, dark, count, fontPx, radius, compact);
+        if (SkinStyle.PickedFont(_settings) is not { } font) return;
+        foreach (var host in new[] { CandPreviewHost, LookPreviewHost })
+            foreach (var window in ((StackPanel)host.Child).Children.OfType<WrapPanel>())
+                System.Windows.Documents.TextElement.SetFontFamily(window, new FontFamily($"{font}, {SkinStyle.FallbackFont}"));
     }
 
     private FrameworkElement BuildPreviewPair(WeaselColorSchemeSpec light, WeaselColorSchemeSpec dark, int count, double fontPx, int radius, bool compact) =>
