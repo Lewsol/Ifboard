@@ -174,7 +174,7 @@
                                                Style="{StaticResource HintTextStyle}" Margin="0,4,0,10" />
                                     <WrapPanel>
                                         <Button x:Name="BannerDownloadGrammarBtn" Style="{StaticResource BrandButtonStyle}"
-                                                Content="下载语法模型（约 400 MB，推荐）" Margin="0,0,8,0"
+                                                Content="下载语法模型" Margin="0,0,8,0"
                                                 Click="BannerDownloadGrammar_Click" />
                                         <Button Style="{StaticResource TextButtonStyle}" Content="暂不需要"
                                                 Click="DismissGrammarBanner_Click" />
@@ -314,7 +314,7 @@
                                 </StackPanel>
                             </Border>
                             <Grid>
-                                <TextBlock Text="万象语法模型" Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock Text="语法模型" Style="{StaticResource SectionTitleStyle}" />
                                 <Border x:Name="GrammarBadge" Style="{StaticResource BadgeStyle}" HorizontalAlignment="Right" Margin="0,0,0,8">
                                     <TextBlock x:Name="GrammarBadgeText" Text="检测中" FontSize="12" FontFamily="{StaticResource WpMonoFont}" />
                                 </Border>
@@ -322,15 +322,26 @@
                             </Grid>
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="用万象语法模型排序整句" Hint="打开后，长句和双拼的首选更准。要先在下面下载模型。" Keywords="语法模型 万象 gram 长句 预测">
+                                    <theme:SettingRow Title="用语法模型排序整句" Hint="打开后，长句和双拼的首选更准。要先在下面下载模型。" Keywords="语法模型 万象 Qwen gram 长句 预测">
                                         <CheckBox x:Name="GrammarEnabledCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
+                                    <theme:SettingRow x:Name="ContextRow" Title="参考刚打的字" Hint="一个词一个词地打时，会看你刚打出的字来排候选，更准。同样的拼音，候选顺序可能随前文变化。" Keywords="上文 前文 语境 接上文 语法模型 contextual">
+                                        <CheckBox x:Name="ContextCheck" Style="{StaticResource PillSwitchStyle}" Checked="ContextCheck_Changed" Unchecked="ContextCheck_Changed" />
+                                    </theme:SettingRow>
+                                    <theme:SettingRow x:Name="GrammarKindRow" Title="用哪个模型" Keywords="语法模型 万象 Qwen 小模型 省空间">
+                                        <Border Style="{StaticResource SegmentHostStyle}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <RadioButton x:Name="GrammarWanxiangRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="GrammarKind" Content="万象 · 最准" Checked="GrammarKind_Changed" />
+                                                <RadioButton x:Name="GrammarQwenRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="GrammarKind" Content="Qwen · 省空间" Checked="GrammarKind_Changed" />
+                                            </StackPanel>
+                                        </Border>
+                                    </theme:SettingRow>
                                     <StackPanel Margin="0,14,0,10">
-                                        <TextBlock Text="打整句时更会选词。我们测过，日常句子一次打对的比例从约六成升到约七成；只打单个词的话不用装。雾凇和万象词库都能配它。约 400 MB，断了能接着下，GitHub 连不上会自动换国内镜像。" Style="{StaticResource HintTextStyle}"
+                                        <TextBlock Text="打整句时更会选词。我们测过，日常句子一次打对的比例从约六成升到约七成；只打单个词的话不用装。断了能接着下。" Style="{StaticResource HintTextStyle}"
                                                    Foreground="{DynamicResource WpTextSecondaryBrush}" FontSize="13" />
                                         <TextBlock x:Name="GrammarDetailText" Text="正在读取本地模型…" Style="{StaticResource HintTextStyle}" Margin="0,6,0,14" />
                                         <WrapPanel>
-                                            <Button x:Name="DownloadGrammarBtn" Style="{StaticResource BrandButtonStyle}" Content="下载语法模型（约 400 MB，推荐）" Margin="0,0,8,6" Click="DownloadGrammar_Click" />
+                                            <Button x:Name="DownloadGrammarBtn" Style="{StaticResource BrandButtonStyle}" Content="下载语法模型" Margin="0,0,8,6" Click="DownloadGrammar_Click" />
                                             <Button x:Name="CheckGrammarBtn" Style="{StaticResource GhostButtonStyle}" Content="检查更新" Margin="0,0,8,6" Click="CheckGrammar_Click" />
                                             <Button x:Name="CancelGrammarBtn" Style="{StaticResource GhostButtonStyle}" Content="暂停（保留进度）" Margin="0,0,8,6" Visibility="Collapsed" Click="CancelGrammar_Click" />
                                             <Button x:Name="DeleteGrammarBtn" Style="{StaticResource DangerButtonStyle}" Content="卸载模型" Margin="0,0,0,6" Click="DeleteGrammar_Click" />
@@ -347,7 +358,7 @@
                                     <theme:SettingRow Title="双拼短语" Hint="自己加的常用短语（双拼用），保存后点左下角「重新部署」。" Keywords="短语 自定义 双拼 custom_phrase_double">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditDoublePhrase_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="个人补全词条" Hint="邮箱、常用地址等，打到前 4 个字母就会出现在候选里；也可以写「缩写 = 内容」。和手机共用，保存即生效并马上同步。" Keywords="补全 邮箱 自学习 个人词条 completions ifb_completions">
+                                    <theme:SettingRow Title="常用语" Hint="邮箱、常用地址等，打到前 4 个字母就会出现在候选里；也可以写「缩写 = 内容」。和手机共用，保存即生效并马上同步。" Keywords="常用语 个人补全词条 补全词条 补全 邮箱 自学习 个人词条 completions ifb_completions">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditCompletions_Click" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="学到的词" Hint="查看或删除自动学到的中文和英文词，也可以恢复忘记过的词；改动会同步到其他设备。" Keywords="学到的词 自学习 新词 屏蔽 删除 清除 learned block 中文 英文">
@@ -542,6 +553,12 @@
                                         <RadioButton x:Name="SkinTerracottaRadio" Style="{StaticResource SkinCardStyle}" GroupName="SkinPreset" Checked="SkinCard_Checked" />
                                         <RadioButton x:Name="SkinSystemAccentRadio" Style="{StaticResource SkinCardStyle}" GroupName="SkinPreset" Checked="SkinCard_Checked" />
                                         <RadioButton x:Name="SkinAmberRadio" Style="{StaticResource SkinCardStyle}" GroupName="SkinPreset" Checked="SkinCard_Checked" />
+                                        <RadioButton x:Name="SkinMistBlueRadio" Style="{StaticResource SkinCardStyle}" GroupName="SkinPreset" Checked="SkinCard_Checked" />
+                                        <RadioButton x:Name="SkinPineGreenRadio" Style="{StaticResource SkinCardStyle}" GroupName="SkinPreset" Checked="SkinCard_Checked" />
+                                        <RadioButton x:Name="SkinRosePinkRadio" Style="{StaticResource SkinCardStyle}" GroupName="SkinPreset" Checked="SkinCard_Checked" />
+                                        <RadioButton x:Name="SkinGrapePurpleRadio" Style="{StaticResource SkinCardStyle}" GroupName="SkinPreset" Checked="SkinCard_Checked" />
+                                        <RadioButton x:Name="SkinLakeTealRadio" Style="{StaticResource SkinCardStyle}" GroupName="SkinPreset" Checked="SkinCard_Checked" />
+                                        <RadioButton x:Name="SkinGraphiteGrayRadio" Style="{StaticResource SkinCardStyle}" GroupName="SkinPreset" Checked="SkinCard_Checked" />
                                     </WrapPanel>
                                     <Border x:Name="SkinFontNote" Style="{StaticResource NoteBoxStyle}" Margin="0,6,0,4" Visibility="Collapsed">
                                         <TextBlock x:Name="SkinFontNoteText" TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource WpTextSecondaryBrush}" />
@@ -1022,7 +1039,10 @@
                                 <TextBlock Text="自动同步时间" Style="{StaticResource SectionTitleStyle}" />
                                 <Border Style="{StaticResource CardStyle}">
                                     <StackPanel>
-                                        <theme:SettingRow Title="自动同步词库与设置" Hint="开启后按下方规则在后台自动同步；个人补全词条和删掉的学词改完就会马上同步。" Keywords="自动同步 定时 间隔 频率">
+                                        <theme:SettingRow Title="哪些会同步" Hint="看看哪些自动带到别的设备，哪些留在这台电脑。" Keywords="同步范围 同步什么 备份 换电脑">
+                                            <Button Style="{StaticResource GhostButtonStyle}" Content="查看" Click="SyncScope_Click" />
+                                        </theme:SettingRow>
+                                        <theme:SettingRow Title="自动同步词库与设置" Hint="开启后按下方规则在后台自动同步；常用语和删掉的学词改完就会马上同步。" Keywords="自动同步 定时 间隔 频率">
                                             <CheckBox x:Name="DailyAutoSyncCheck" Style="{StaticResource PillSwitchStyle}" Checked="AutoSyncControl_Changed" Unchecked="AutoSyncControl_Changed" />
                                         </theme:SettingRow>
                                         <theme:SettingRow x:Name="AutoSyncModeRow" Title="同步时机" Hint="可选按固定间隔，或每天在几个固定时间自动同步。" Keywords="自动同步 模式 间隔 固定时间">
@@ -1151,7 +1171,7 @@
                                 <TextBlock Style="{StaticResource HintTextStyle}" Foreground="{DynamicResource WpTextSecondaryBrush}" LineHeight="22">
                                     <Run Text="输入引擎：Rime 1.18.0，基于小狼毫 Weasel 0.18.0 修改（GPL-3.0）" /><LineBreak />
                                     <Run x:Name="LicenseDictRun" Text="词库与方案：雾凇拼音 rime-ice（全拼、多种双拼、英文混输）" /><LineBreak />
-                                    <Run Text="语法模型：amzxyz/rime-wanxiang-data 万象中文语法模型 LTS" />
+                                    <Run Text="语法模型（可选下载）：amzxyz/rime-wanxiang-data 万象中文语法模型 LTS；LufsX/rime 的 qwen-zh-hans（GPL-3.0）" />
                                 </TextBlock>
                             </Border>
                         </StackPanel>

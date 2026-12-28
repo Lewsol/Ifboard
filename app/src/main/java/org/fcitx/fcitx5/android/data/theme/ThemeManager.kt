@@ -212,6 +212,7 @@ object ThemeManager {
         isDarkMode = configuration.isDarkMode()
         prefs.decideUnifiedColor(usedBefore)
         prefs.decidePreeditPlace(usedBefore)
+        AppPrefs.getInstance().keyboard.decideSymbolPageChinese(usedBefore)
         prefs.decideThemePanel()
         // fire all `OnThemeChangedListener`s on theme preferences change
         prefs.registerOnChangeListener(onThemePrefsChange)

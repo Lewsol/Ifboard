@@ -155,6 +155,7 @@ class T9Keyboard(
     /** 逗号、句号写成真正打出来的样子 */
     private fun updatePunct() {
         chinesePunct = shownIme?.let(PunctCaps::chinese) == true
+        KeySwipeActions.english = shownIme?.let(LangGlyph::stateOf) == false
         punctKeys.forEach { PunctCaps.show(it, PunctCaps.of((it.def as KeyDef.Appearance.Text).displayText, chinesePunct)) }
     }
 

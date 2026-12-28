@@ -57,7 +57,7 @@ object KeySwipeRows {
             }
             out[c] = if (word.length > 2 && word.startsWith("{") && word.endsWith("}")) {
                 KeySwipeBinding.Command(KeySwipeCommand.entries.firstOrNull { nameOf(it) == word } ?: return Result.Unknown(word))
-            } else KeySwipeBinding.Text(word)
+            } else KeySwipeBinding.Text(word, (bindings[c] as? KeySwipeBinding.Text)?.en)
         }
         return Result.Ok(out)
     }

@@ -135,8 +135,9 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
             }.also { addPreference(it) }
 
             autoTogglePref = switchPref(
-                SyncPlan.PREF_AUTO, "自动同步词库和设置", "改了补全词条会马上同步，其余的按下面的时间", true
+                SyncPlan.PREF_AUTO, "自动同步词库和设置", "改了常用语会马上同步，其余的按下面的时间", true
             ).also { addPreference(it) }
+            addKeyedPreference(key = "ifb_sync_scope", title = "哪些会同步", summary = "看看哪些自动带过去，哪些要靠备份") { showScope() }
             schedulePref = addKeyedPreference(key = SyncPlan.PREF_AUTO_INTERVAL, title = "自动同步的时间") { showSchedule(ctx) }
             wifiPref = switchPref(
                 SyncPlan.PREF_AUTO_WIFI, "只在 Wi-Fi 下自动同步", "用流量时不自动同步词库和设置，手动同步不受影响", false
@@ -310,7 +311,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
     private fun syncNow(ctx: Context, pref: Preference) {
         if (syncing) return
         syncing = true
-        pref.summary = "正在同步词库、个人设置、补全词条与触摸习惯…"
+        pref.summary = "正在同步词库、个人设置、常用语与触摸习惯…"
         val app = ctx.applicationContext
         lifecycleScope.launch {
             val text = try {
@@ -320,7 +321,7 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
                     buildString {
                         append("已同步（经 ${IfboardSync.lastVia(app)}）：词库上传 ${r.uploaded} 个，合并 ${r.downloaded} 个，${r.devices.size} 台其他设备")
                         if (r.settingsUploaded + r.settingsDownloaded > 0) append("，设置上传 ${r.settingsUploaded} 项、取回 ${r.settingsDownloaded} 项")
-                        if (r.completionsSynced) append("，补全词条已同步")
+                        if (r.completionsSynced) append("，常用语已同步")
                     }
                 }, { it.message ?: "同步失败" })
             } finally {
@@ -487,5 +488,27 @@ class CategorySyncFragment : CategoryPreferenceFragment() {
         return if (t == 0L) "还没有同步过"
         else "上次同步：" + SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(t)) +
             " · " + IfboardSync.lastVia(ctx)
+    }
+
+    private fun showScope() {
+        androidx.appcompat.app.AlertDialog.Builder(requireContext())
+            .setTitle("哪些会同步")
+            .setMessage(
+                "会同步\n" +
+                    "· 剪贴板（打开时）\n" +
+                    "· 学到的词、不再显示的词\n" +
+                    "· 常用语、自定义短语\n" +
+                    "· 打字习惯\n" +
+                    "· 全拼和小鹤双拼的方案设置，比如模糊音，以及启用了哪些方案（只在安卓手机之间）\n\n" +
+                    "不会同步，换手机时要用「备份与恢复」带过去\n" +
+                    "· 主题、颜色和背景图\n" +
+                    "· 键盘布局、高度和按键间距\n" +
+                    "· 上滑下滑、长按等手势\n" +
+                    "· 菜单栏、磁贴和其他开关\n\n" +
+                    "词库和语法模型文件比较大，两样都不带，在新手机上重新下载就好。"
+            )
+            .setPositiveButton("知道了", null)
+            .create()
+            .showWarm()
     }
 }

@@ -64,22 +64,41 @@ public static class SystemThemeService
         return Color.FromRgb(0xD9, 0x77, 0x57);
     }
 
-    public static (WeaselColorSchemeSpec Light, WeaselColorSchemeSpec Dark) BuildSystemAccentSchemes(Color? overrideAccent = null)
-    {
-        var accent = overrideAccent ?? GetWindowsAccentColor();
+    public static (WeaselColorSchemeSpec Light, WeaselColorSchemeSpec Dark) BuildSystemAccentSchemes(Color? overrideAccent = null) =>
+        BuildAccentSchemes(
+            overrideAccent ?? GetWindowsAccentColor(),
+            lightId: "ifboard_system_accent",
+            lightName: "跟随系统主题色／System Accent",
+            darkId: "ifboard_system_accent_dark",
+            darkName: "跟随系统主题色·暗色／System Accent Dark",
+            preserveLowSaturation: false,
+            ensureWcagContrast: false);
 
+    /// <summary>
+    /// 按与系统主体色相同的算法派生浅/深两套候选窗配色；
+    /// 预设配色可开启低饱和保留（避免中性灰被拉成彩色）和 WCAG 对比度兜底，不影响跟随 Windows 主体色的既有结果。
+    /// </summary>
+    internal static (WeaselColorSchemeSpec Light, WeaselColorSchemeSpec Dark) BuildAccentSchemes(
+        Color accent,
+        string lightId,
+        string lightName,
+        string darkId,
+        string darkName,
+        bool preserveLowSaturation = false,
+        bool ensureWcagContrast = false)
+    {
         // 浅色候选窗：温润微染色纸面 + 高饱和明确高亮胶囊 + 高对比墨色文字
-        var lightAccent = ClampLightness(accent, 0.34, 0.52);
+        var lightAccent = ClampLightness(accent, 0.34, 0.52, preserveLowSaturation);
         var lightBack = Blend(Color.FromRgb(0xFA, 0xF9, 0xF5), accent, 0.055);
         var lightBorder = Blend(Color.FromRgb(0xE2, 0xDC, 0xD2), accent, 0.16);
         var lightInk = Color.FromRgb(0x14, 0x14, 0x13);
         var lightMuted = Blend(Color.FromRgb(0x6C, 0x6A, 0x64), lightAccent, 0.18);
-        var lightHiliteFg = PickContrastText(lightAccent);
+        var lightHiliteFg = PickContrastText(lightAccent, ensureWcagContrast);
         var lightHiliteSub = Blend(lightHiliteFg, lightAccent, 0.20);
 
         var lightSpec = new WeaselColorSchemeSpec(
-            Id: "ifboard_system_accent",
-            Name: "跟随系统主题色／System Accent",
+            Id: lightId,
+            Name: lightName,
             BackColor: Opaque(lightBack),
             BorderColor: Opaque(lightBorder),
             TextColor: Opaque(lightInk),
@@ -92,17 +111,17 @@ public static class SystemThemeService
         );
 
         // 深色候选窗：深炭微染色底面 + 提亮防暗沉主体色高亮
-        var darkAccent = ClampLightness(accent, 0.48, 0.66);
+        var darkAccent = ClampLightness(accent, 0.48, 0.66, preserveLowSaturation);
         var darkBack = Blend(Color.FromRgb(0x1F, 0x1F, 0x1D), accent, 0.075);
         var darkBorder = Blend(Color.FromRgb(0x36, 0x36, 0x33), accent, 0.20);
         var darkInk = Color.FromRgb(0xF6, 0xF4, 0xEE);
         var darkMuted = Blend(Color.FromRgb(0x98, 0x96, 0x8E), darkAccent, 0.18);
-        var darkHiliteFg = PickContrastText(darkAccent);
+        var darkHiliteFg = PickContrastText(darkAccent, ensureWcagContrast);
         var darkHiliteSub = Blend(darkHiliteFg, darkAccent, 0.22);
 
         var darkSpec = new WeaselColorSchemeSpec(
-            Id: "ifboard_system_accent_dark",
-            Name: "跟随系统主题色·暗色／System Accent Dark",
+            Id: darkId,
+            Name: darkName,
             BackColor: Opaque(darkBack),
             BorderColor: Opaque(darkBorder),
             TextColor: Opaque(darkInk),
@@ -117,11 +136,16 @@ public static class SystemThemeService
         return (lightSpec, darkSpec);
     }
 
-    public static Color ClampLightness(Color c, double minL, double maxL)
+    public static Color ClampLightness(Color c, double minL, double maxL) =>
+        ClampLightness(c, minL, maxL, preserveLowSaturation: false);
+
+    public static Color ClampLightness(Color c, double minL, double maxL, bool preserveLowSaturation)
     {
         var (h, s, l) = RgbToHsl(c);
         var nl = Math.Clamp(l, minL, maxL);
-        return HslToRgb(h, Math.Max(s, 0.28), nl);
+        // 仅在调用方明确要求时保留极低饱和度（如内置石墨灰），避免跟随系统主体色行为变化
+        var ns = preserveLowSaturation && s < 0.06 ? s : Math.Max(s, 0.28);
+        return HslToRgb(h, ns, nl);
     }
 
     public static Color Blend(Color a, Color b, double ratioB)
@@ -139,6 +163,18 @@ public static class SystemThemeService
         // WCAG 相对亮度判定，浅色主体自动切换黑字保证清晰度
         double lum = (0.2126 * bg.R + 0.7152 * bg.G + 0.0722 * bg.B) / 255.0;
         return lum > 0.62 ? Color.FromRgb(0x14, 0x14, 0x13) : Colors.White;
+    }
+
+    private static Color PickContrastText(Color bg, bool ensureWcagContrast)
+    {
+        var fg = PickContrastText(bg);
+        if (!ensureWcagContrast) return fg;
+        // 预设深色高亮可能出现亮青等色相，原阈值下白字对比度不足 3，此时改用对比度更高的一侧
+        if (IfboardWin.Theme.Accent.Contrast(bg, fg) >= 3.0) return fg;
+        var dark = Color.FromRgb(0x14, 0x14, 0x13);
+        return IfboardWin.Theme.Accent.Contrast(bg, dark) >= IfboardWin.Theme.Accent.Contrast(bg, Colors.White)
+            ? dark
+            : Colors.White;
     }
 
     public static Color Opaque(Color c) => Color.FromArgb(0xFF, c.R, c.G, c.B);

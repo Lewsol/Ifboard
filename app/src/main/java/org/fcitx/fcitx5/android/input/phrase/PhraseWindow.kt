@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 键盘里的「快捷短语」面板：点一下就输入。和「词库与联想 → 个人补全词条」是同一份。
+ * Ifboard: 键盘里的「常用语」面板：点一下就输入。和「词库与联想 → 常用语」是同一份。
  */
 package org.fcitx.fcitx5.android.input.phrase
 
@@ -43,7 +43,7 @@ class PhraseWindow : InputWindow.ExtendedInputWindow<PhraseWindow>() {
     private val theme by manager.theme()
     private val keyActions: CommonKeyActionListener by manager.must()
 
-    override val title = "快捷短语"
+    override val title = "常用语"
 
     private val adapter by lazy {
         Adapter(theme) { keyActions.listener.onKeyAction(KeyAction.CommitAction(it), KeyActionListener.Source.Keyboard) }
@@ -60,7 +60,7 @@ class PhraseWindow : InputWindow.ExtendedInputWindow<PhraseWindow>() {
 
     private val empty by lazy {
         TextView(context).apply {
-            text = "还没有短语\n点右上角的「＋」，把常用的一句话、邮箱、地址存进来"
+            text = "还没有常用语\n点右上角的「＋」，把常用的一句话、邮箱、地址存进来"
             textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(theme.altTextOnPanel)
@@ -78,7 +78,7 @@ class PhraseWindow : InputWindow.ExtendedInputWindow<PhraseWindow>() {
 
     private val addButton by lazy {
         ToolButton(context, R.drawable.ic_baseline_plus_24, theme).apply {
-            contentDescription = "添加和管理短语"
+            contentDescription = "添加和管理常用语"
             setOnClickListener { openEditor() }
         }
     }
@@ -160,7 +160,7 @@ class PhraseWindow : InputWindow.ExtendedInputWindow<PhraseWindow>() {
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val e = entries[position]
-            holder.value.text = e.value
+            holder.value.text = CompletionsStore.singleLine(e.value)
             holder.trigger.text = e.trigger
             holder.trigger.visibility = if (e.isAlias) View.VISIBLE else View.GONE
             holder.card.setOnClickListener { onPick(e.value) }

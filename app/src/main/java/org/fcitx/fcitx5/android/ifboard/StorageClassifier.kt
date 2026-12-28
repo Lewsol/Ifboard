@@ -31,13 +31,13 @@ enum class StorageCategory(
 ) {
     APP_SELF("软件本身", "安装包和内置运行文件，这部分删不掉"),
     CHINESE_DICT_AND_SCHEMA("中文词库和方案", "已编译词库缓存、下载的方案、万象词库和雾凇更新"),
-    GRAMMAR_MODEL("万象语法模型", "整句与长句联想模型，删掉不影响正常打字"),
+    GRAMMAR_MODEL("语法模型", "整句与长句联想模型，删掉不影响正常打字"),
     OFFLINE_VOICE("离线语音", "离线说话打字与精准识别模型"),
     OFFLINE_TRANSLATE("离线翻译", "不联网翻译用的语言包"),
     HANDWRITING("手写识别", "离线手写认字模型"),
     JAPANESE_DICT("日语词典", "日语罗马字转换词典"),
     LANGUAGE_PACKS("其他语言词典", "已下载的外语键盘联想词典"),
-    LEARNED_AND_PERSONAL("学过的词和个人词库", "打字学到的词、个人词库、补全词条和短语，不在此处一键删除"),
+    LEARNED_AND_PERSONAL("学过的词和个人词库", "打字学到的词、个人词库、常用语，不在此处一键删除"),
     CLIPBOARD_AND_SYNC("剪贴板与同步文件", "剪贴板记录、缓存图片和同步收到的文件"),
     THEMES_AND_FONTS("主题图片、字体与皮肤", "自定义背景图、键盘皮肤和字体"),
     TEMP_CACHE("临时缓存", "下载残留、图片裁剪和传输临时文件，清理不影响使用"),
@@ -392,7 +392,7 @@ object StorageClassifier {
             return FileClassification(StorageCategory.TEMP_CACHE, SUB_TEMP_DOWNLOAD)
         }
 
-        // 2. 万象语法模型（*.gram）
+        // 2. 语法模型（*.gram）
         if ('/' !in tail && fileName.endsWith(".gram")) {
             return FileClassification(StorageCategory.GRAMMAR_MODEL, SUB_GRAMMAR)
         }

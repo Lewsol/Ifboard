@@ -126,4 +126,15 @@ class LetterLongPressTest {
         assertEquals(LetterLongPress.MAX_COUNT, LetterLongPress.split((1..20).joinToString(" ")).size)
         assertEquals(listOf("a", "b"), LetterLongPress.split("  a b\n a "))
     }
+
+    @Test
+    fun englishSymbolsAreKeptApart() {
+        val map = mapOf('a' to listOf("。", "，"), 'b' to emptyList(), 'c' to listOf("谢谢"))
+        val en = mapOf('a' to listOf(".", ","))
+        val raw = LetterLongPress.serialize(map, en)
+        assertEquals(map, LetterLongPress.parse(raw))
+        assertEquals(en, LetterLongPress.parse(raw, "~="))
+        // 没填英文的，存下来和以前一样
+        assertEquals("a=。 ，\nb=\nc=谢谢", LetterLongPress.serialize(map))
+    }
 }

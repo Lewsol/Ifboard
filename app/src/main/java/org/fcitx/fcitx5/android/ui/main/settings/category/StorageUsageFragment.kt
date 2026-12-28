@@ -586,7 +586,7 @@ class StorageUsageFragment : Fragment() {
         StorageCategory.LEARNED_AND_PERSONAL -> when (subKey) {
             StorageClassifier.SUB_RIME_USERDB -> "中文学过的词与词频" to "打字习惯与同步快照"
             StorageClassifier.SUB_LEARNED_WORDS -> "英文学到的词与屏蔽表" to null
-            StorageClassifier.SUB_PERSONAL_PHRASES -> "个人补全词条与短语" to null
+            StorageClassifier.SUB_PERSONAL_PHRASES -> "常用语与短语" to null
             StorageClassifier.SUB_PERSONAL_DICTS -> "导入的个人词库" to null
             StorageClassifier.SUB_GLIDE_LEARNED -> "滑行学习记录" to null
             else -> "个人词库数据" to null
@@ -717,7 +717,7 @@ class StorageUsageFragment : Fragment() {
             return
         }
         AlertDialog.Builder(ctx)
-            .setTitle("删除万象语法模型？")
+            .setTitle("删除语法模型？")
             .setMessage(
                 "将释放约 ${StorageClassifier.formatBytes(bytes)}。删除后整句联想准确度会略降，正常打字不受影响。\n\n" +
                     "以后随时可以在「词库与联想」里重新下载。"

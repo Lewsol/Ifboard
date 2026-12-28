@@ -782,14 +782,16 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     fun showGlideCandidates(candidates: List<String>) {
         val fontSize = prefs.keyboard.candidateFontSize.getValue().toFloat()
+        val weight = prefs.keyboard.candidateWeight.getValue()
         glidePreviewRow.removeAllViews()
 
         candidates.forEachIndexed { i, word ->
             glidePreviewRow.addView(AutoScaleTextView(context).apply {
                 scaleMode = AutoScaleTextView.Mode.Fit
-                text = word
+                text = org.fcitx.fcitx5.android.ifboard.CompletionsStore.singleLine(word)
                 textSize = fontSize
                 typeface = if (i == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                weight.applyTo(this)
                 setTextColor(
                     if (i == 0) (theme.genericActiveBackgroundColor or 0xFF000000.toInt())
                     else theme.candidateTextColor

@@ -1289,7 +1289,7 @@ public partial class App : System.Windows.Application
             var settingsPart = (res.SettingsUploaded > 0 || res.SettingsDownloaded > 0)
                 ? $"；设置上传 {res.SettingsUploaded} 项，拉取 {res.SettingsDownloaded} 项"
                 : "";
-            if (res.CompletionsSynced) settingsPart += "（含个人补全词条）";
+            if (res.CompletionsSynced) settingsPart += "（含常用语）";
             ShowBalloon(
                 3000,
                 $"Ifboard 同步完成（{res.Via}）",

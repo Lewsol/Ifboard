@@ -10,6 +10,7 @@ import androidx.core.text.buildSpannedString
 import androidx.core.text.color
 import org.fcitx.fcitx5.android.core.CandidateWord
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.ifboard.CompletionsStore
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.AutoScaleTextView
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
@@ -40,7 +41,7 @@ class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
 
         /** 屏幕上真正会出现的文字；量宽度要用它，藏起来的注释不能占地方 */
         fun visibleText(candidate: CandidateWord, showPinyin: Boolean): String =
-            if (showsComment(candidate, showPinyin)) candidate.textWithComment() else candidate.text
+            CompletionsStore.singleLine(if (showsComment(candidate, showPinyin)) candidate.textWithComment() else candidate.text)
     }
 
     private val text = view(::AutoScaleTextView) {
@@ -50,6 +51,7 @@ class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
         gravity = gravityCenter
         setTextColor(theme.candidateTextColor)
         typeface = org.fcitx.fcitx5.android.input.keyboard.GboardFont.get(ctx) ?: typeface
+        keyboard.candidateWeight.getValue().applyTo(this)
     }
 
     override val root = view(::CustomGestureView) {
@@ -105,7 +107,7 @@ class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
         val showComment = showsComment(candidate, showPinyin)
         text.text = buildSpannedString {
             color(fg) {
-                append(candidate.text)
+                append(CompletionsStore.singleLine(candidate.text))
             }
             if (showComment) {
                 if (candidate.spaceBetweenComment) {

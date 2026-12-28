@@ -72,7 +72,8 @@ class LongPressFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyb
         letterPrefs.forEach { (c, pref) ->
             val own = LetterLongPress.customOf(c)
             pref.isEnabled = LetterLongPress.enabled
-            pref.summary = if (own == null) "默认：${defaultOf(c)}" else describe(own)
+            pref.summary = if (own == null) "默认：${defaultOf(c)}"
+            else describe(own) + LetterLongPress.englishOf(c)?.let { "，打英文时：" + describe(it) }.orEmpty()
         }
         clearPref?.isVisible = LetterLongPress.custom().isNotEmpty()
     }
@@ -112,17 +113,29 @@ class LongPressFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyb
             setText((own ?: LetterLongPress.marksOf(c, symbols[c].orEmpty(), custom = null).map { it.text }).joinToString(" "))
             setSelection(text.length)
         }
+        val english = EditText(ctx).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            maxLines = 4
+            hint = "打英文时出（可以不填）"
+            setText(LetterLongPress.englishOf(c).orEmpty().joinToString(" "))
+        }
         val box = FrameLayout(ctx).apply {
             val pad = WarmPaperUi.dp(ctx, 20f)
             setPadding(pad, WarmPaperUi.dp(ctx, 8f), pad, 0)
             minimumWidth = WarmPaperUi.dp(ctx, 320f)
-            addView(editor)
+            addView(android.widget.LinearLayout(ctx).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                addView(editor, android.widget.LinearLayout.LayoutParams(-1, -2))
+                addView(english, android.widget.LinearLayout.LayoutParams(-1, -2))
+            })
         }
         AlertDialog.Builder(ctx)
             .setTitle("长按 ${c.uppercase()} 时的符号")
             .setMessage("符号或短句都行，用空格隔开，最多 ${LetterLongPress.MAX_COUNT} 个。写什么就打出什么。")
             .setView(box)
-            .setPositiveButton("保存") { _, _ -> set(c, LetterLongPress.split(editor.text.toString())) }
+            .setPositiveButton("保存") { _, _ -> 
+                set(c, LetterLongPress.split(editor.text.toString()), LetterLongPress.split(english.text.toString()))
+            }
             .setNegativeButton("取消", null)
             .create()
             .showWarm()
@@ -142,8 +155,8 @@ class LongPressFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyb
             .showWarm(destructive = true)
     }
 
-    private fun set(c: Char, items: List<String>?) {
-        LetterLongPress.setCustom(c, items)
+    private fun set(c: Char, items: List<String>?, english: List<String>? = null) {
+        LetterLongPress.setCustom(c, items, english)
         render()
     }
 }

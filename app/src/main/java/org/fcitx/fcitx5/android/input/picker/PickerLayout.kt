@@ -6,7 +6,12 @@ package org.fcitx.fcitx5.android.input.picker
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
@@ -14,14 +19,20 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.keyboard.*
 import splitties.dimensions.dp
+import splitties.views.backgroundColor
 import splitties.views.dsl.constraintlayout.above
+import splitties.views.dsl.constraintlayout.after
 import splitties.views.dsl.constraintlayout.below
 import splitties.views.dsl.constraintlayout.bottomOfParent
 import splitties.views.dsl.constraintlayout.centerHorizontally
+import splitties.views.dsl.constraintlayout.constraintLayout
+import splitties.views.dsl.constraintlayout.endOfParent
 import splitties.views.dsl.constraintlayout.lParams
 import splitties.views.dsl.constraintlayout.matchConstraints
+import splitties.views.dsl.constraintlayout.startOfParent
 import splitties.views.dsl.constraintlayout.topOfParent
 import splitties.views.dsl.core.add
+import splitties.views.dsl.core.matchParent
 import splitties.views.dsl.core.view
 import splitties.views.imageResource
 
@@ -32,7 +43,9 @@ class PickerLayout(
     switchKey: KeyDef,
     current: PickerWindow.Key? = null,
     /** Gboard style: scroll the grid vertically instead of paging horizontally */
-    val vertical: Boolean = false
+    val vertical: Boolean = false,
+    /** 符号面板采用左侧竖排分类 + 右侧网格的左右分栏布局 */
+    val sidebar: Boolean = false
 ) : ConstraintLayout(context) {
 
     /** vertical layout manager that can be frozen while a popup keyboard is shown */
@@ -41,15 +54,21 @@ class PickerLayout(
         override fun canScrollVertically() = scrollEnabled && super.canScrollVertically()
     }
 
+    /** 弹出长按关联符号小窗时冻结网格滚动，防止手势冲突 */
+    class SymbolGridLayoutManager(context: Context, spanCount: Int) : GridLayoutManager(context, spanCount) {
+        var scrollEnabled = true
+        override fun canScrollVertically() = scrollEnabled && super.canScrollVertically()
+    }
+
     class Keyboard(context: Context, theme: Theme, switchKey: KeyDef, current: PickerWindow.Key?) : BaseKeyboard(
         context, theme, listOf(bottomRow(switchKey, current))
     ) {
 
-        class PunctuationKey(val symbol: String) : KeyDef(
+        class PunctuationKey(val symbol: String, percentWidth: Float = 0.1f) : KeyDef(
             Appearance.Text(
                 displayText = symbol,
                 textSize = 23f,
-                percentWidth = 0.1f,
+                percentWidth = percentWidth,
                 variant = Appearance.Variant.Alternative
             ),
             setOf(
@@ -76,9 +95,14 @@ class PickerLayout(
                     if (backRight) listOf(emoji, emoticon, SpaceKey(), back, BackspaceKey())
                     else listOf(back, emoji, emoticon, SpaceKey(), BackspaceKey())
                 } else {
-                    val back = LayoutSwitchKey("ABC", TextKeyboard.Name)
-                    if (backRight) listOf(PunctuationKey(","), switchKey, SpaceKey(), PunctuationKey("."), back, ReturnKey())
-                    else listOf(back, PunctuationKey(","), switchKey, SpaceKey(), PunctuationKey("."), ReturnKey())
+                    // 符号面板改为滚动网格后右侧不再固定退格键，统一补在回车左侧支持长按连删
+                    val back = LayoutSwitchKey("ABC", TextKeyboard.Name, 0.14f)
+                    val comma = PunctuationKey(",", 0.09f)
+                    val period = PunctuationKey(".", 0.09f)
+                    val backspace = BackspaceKey(0.13f)
+                    val enter = ReturnKey(0.14f)
+                    if (backRight) listOf(comma, switchKey, SpaceKey(), period, back, backspace, enter)
+                    else listOf(back, comma, switchKey, SpaceKey(), period, backspace, enter)
                 }
             }
         }
@@ -101,12 +125,90 @@ class PickerLayout(
         itemAnimator = null
     }
 
+    val symbolCategoryList by lazy {
+        RecyclerView(context).apply {
+            id = View.generateViewId()
+            layoutManager = LinearLayoutManager(context)
+            overScrollMode = OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            itemAnimator = null
+            clipToPadding = false
+            setPadding(0, dp(2), 0, dp(2))
+        }
+    }
+
+    val symbolGridLayoutManager by lazy {
+        SymbolGridLayoutManager(context, SymbolData.MIN_COLUMNS)
+    }
+
+    val symbolGrid by lazy {
+        RecyclerView(context).apply {
+            layoutManager = symbolGridLayoutManager
+            overScrollMode = OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            itemAnimator = null
+            clipToPadding = false
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+    }
+
+    val symbolEmptyView by lazy {
+        TextView(context).apply {
+            text = "用过的符号会出现在这里"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(theme.altTextOnPanel)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            visibility = View.GONE
+        }
+    }
+
+    val symbolRightPane by lazy {
+        FrameLayout(context).apply {
+            addView(symbolGrid, FrameLayout.LayoutParams(matchParent, matchParent))
+            addView(symbolEmptyView, FrameLayout.LayoutParams(matchParent, matchParent))
+        }
+    }
+
+    private val symbolDivider by lazy {
+        View(context).apply {
+            id = View.generateViewId()
+            backgroundColor = theme.dividerColor
+        }
+    }
+
+    val symbolContent by lazy {
+        constraintLayout {
+            add(symbolCategoryList, lParams(matchConstraints, matchConstraints) {
+                topOfParent()
+                bottomOfParent()
+                startOfParent()
+                matchConstraintPercentWidth = 0.18f
+            })
+            add(symbolDivider, lParams(dp(1), matchConstraints) {
+                topOfParent(dp(6))
+                bottomOfParent(dp(6))
+                after(symbolCategoryList)
+            })
+            add(symbolRightPane, lParams(matchConstraints, matchConstraints) {
+                topOfParent()
+                bottomOfParent()
+                after(symbolDivider)
+                endOfParent()
+            })
+        }
+    }
+
     val tabsUi = PickerTabsUi(context, theme)
 
     val paginationUi = PickerPaginationUi(context, theme)
 
     init {
-        val content = if (vertical) list else pager
+        val content: View = when {
+            sidebar -> symbolContent
+            vertical -> list
+            else -> pager
+        }
         add(content, lParams {
             topOfParent()
             centerHorizontally()
@@ -118,7 +220,7 @@ class PickerLayout(
             bottomOfParent()
             matchConstraintPercentHeight = 0.25f
         })
-        if (!vertical) add(paginationUi.root, lParams(matchConstraints, dp(2)) {
+        if (!vertical && !sidebar) add(paginationUi.root, lParams(matchConstraints, dp(2)) {
             centerHorizontally()
             below(pager, dp(-1))
         })

@@ -422,6 +422,17 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             switch(R.string.auto_space_after_period, "auto_space_after_period", false)
         val autoPairSymbols =
             switch(R.string.ifb_auto_pair, "ifb_auto_pair", false)
+
+        /** 打中文时「?123」页的标点出中文的；没存过的见 [decideSymbolPageChinese] */
+        val symbolPageChinese = switch(R.string.ifb_symbol_page_chinese, "ifb_symbol_page_chinese", false)
+
+        /** 新装的默认出中文标点；更新上来的、恢复了旧备份的保持原样 */
+        fun decideSymbolPageChinese(usedBefore: Boolean) {
+            if (!sharedPreferences.contains(symbolPageChinese.key)) symbolPageChinese.setValue(!usedBefore)
+        }
+
+        /** 打出 @ 后提示常用的邮箱后缀 */
+        val emailSuffix = switch(R.string.ifb_email_suffix, "ifb_email_suffix", false)
         val showLangSwitchKey =
             switch(R.string.show_lang_switch_key, "show_lang_switch_key", true)
         /** 地球键放到右边，挨着回车 */
@@ -515,6 +526,11 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
 
         val candidateFontSize =
             int(R.string.candidates_font_size, "ifb_candidate_font_size", 20, 12, 28, "sp")
+
+        val candidateWeight = enumList(
+            R.string.ifb_candidate_weight, "ifb_candidate_weight",
+            org.fcitx.fcitx5.android.input.candidates.CandidateWeight.Normal
+        )
 
         /** 候选词后面显示拼音（九键等方案会把拼音写在词后面）；默认关，关着时只藏拼音，其他提示照常显示 */
         val candidateShowPinyin =

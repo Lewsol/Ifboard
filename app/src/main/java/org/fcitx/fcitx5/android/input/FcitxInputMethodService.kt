@@ -328,6 +328,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         // 重建键盘视图，让面板返回键位置、候选字号和拼音显示设置生效
         prefs.keyboard.panelBackButtonRight,
         prefs.keyboard.candidateFontSize,
+        prefs.keyboard.candidateWeight,
         prefs.keyboard.candidateShowPinyin,
     )
 
@@ -1689,6 +1690,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         selection.resetTo(attribute.initialSelStart, attribute.initialSelEnd)
         resetComposingState()
         org.fcitx.fcitx5.android.ifboard.PrivateMode.onField(attribute)
+        if (!restarting) org.fcitx.fcitx5.android.ifboard.ContextSuggest.onField(attribute)
         val flags = CapabilityFlags.fromEditorInfo(attribute).forPrivacy()
         capabilityFlags = flags
         // EditorInfo may change between onStartInput and onStartInputView

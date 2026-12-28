@@ -16,7 +16,7 @@ class PrivacyFragment : PaddingPreferenceFragment() {
             addCategory("本地与离线优先") {
                 addPreference(
                     title = "日常输入与词库完全离线运行",
-                    summary = "Ifboard 的 Rime 拼音引擎、小鹤双拼、万象语法模型、滑行输入解码与个人用户词库全部保存在本机应用私有目录，不会向任何第三方服务器上传您的按键内容或打字记录。"
+                    summary = "Ifboard 的 Rime 拼音引擎、小鹤双拼、语法模型、滑行输入解码与个人用户词库全部保存在本机应用私有目录，不会向任何第三方服务器上传您的按键内容或打字记录。"
                 )
                 addPreference(
                     title = "剪贴板与密码框保护",

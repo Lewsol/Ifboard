@@ -23,6 +23,34 @@ public static class GrammarModelService
         "https://cnb.cool/amzxyz/rime-wanxiang/-/releases/tags/model";
 
     private const string ModelFileName = "wanxiang-lts-zh-hans.gram";
+
+    /// <summary>
+    /// Qwen 小模型：LufsX/rime 仓库里的文件（GPL-3.0），没有发布页。平时去查最新的那次提交；
+    /// 第一次下载时查不到（接口限流、作者挪了文件），就用这里记的这次提交，地址带提交号，不会变
+    /// </summary>
+    internal static readonly GrammarRemoteInfo QwenModel = new(
+        "https://raw.githubusercontent.com/LufsX/rime/62e9db4a91b40b147cc71e089f9726d86abf50b8/qwen-zh-hans.gram",
+        21_443_628,
+        "a8f3b5ca80dd1754b103bb760b24472a022bf45bc6d2f5f3f9bd60c1726ab173",
+        "2026-12-13");
+
+    private const string QwenFileName = "qwen-zh-hans.gram";
+    private const string QwenApi = "https://api.github.com/repos/LufsX/rime";
+    private const string QwenUnavailable = "暂时查不到更新，已经装好的照常能用。";
+
+    /// <summary>万象有三百多兆，小模型二十来兆：看大小就分得清，手动放进来的也认得</summary>
+    internal static GrammarKind KindOfSize(long bytes) =>
+        bytes < 100L * 1024 * 1024 ? GrammarKind.Qwen : GrammarKind.Wanxiang;
+
+    /// <summary>现在装着哪个；没装就是 null</summary>
+    public static GrammarKind? InstalledKind() =>
+        IsLocalModelValid() ? KindOfSize(GetLocalModelSizeBytes()) : null;
+
+    public static string NameOf(GrammarKind kind) => kind == GrammarKind.Qwen ? "Qwen 小模型" : "万象语法模型";
+
+    /// <summary>下载前显示的大小</summary>
+    public static string SizeOf(GrammarKind kind) => kind == GrammarKind.Qwen ? "约 20 MB" : "约 366 MB";
+
     private const string HeaderMagic = "Rime::Grammar/";
     private const int MaxTransferAttempts = 6;
     private const int ReadStallTimeoutMs = 30_000;
@@ -75,7 +103,55 @@ public static class GrammarModelService
         }
     }
 
-    public static async Task<GrammarRemoteInfo> FetchRemoteInfoAsync(CancellationToken ct = default)
+    /// <summary>已经装着的那个模型的最新版</summary>
+    public static Task<GrammarRemoteInfo> FetchInstalledRemoteInfoAsync(CancellationToken ct = default) =>
+        FetchRemoteInfoAsync(InstalledKind() ?? GrammarKind.Wanxiang, ct);
+
+    public static Task<GrammarRemoteInfo> FetchRemoteInfoAsync(GrammarKind kind, CancellationToken ct = default) =>
+        kind == GrammarKind.Qwen ? FetchQwenRemoteInfoAsync(ct) : FetchRemoteInfoAsync(ct);
+
+    /// <summary>小模型只在仓库的文件列表里：查这个文件现在的摘要，下载地址用最后改它的那次提交，中途再变也不会下错</summary>
+    private static async Task<GrammarRemoteInfo> FetchQwenRemoteInfoAsync(CancellationToken ct) =>
+        ParseQwen(await GithubApiAsync($"{QwenApi}/contents/{QwenFileName}", ct),
+            await GithubApiAsync($"{QwenApi}/commits?path={QwenFileName}&per_page=1", ct));
+
+    internal static GrammarRemoteInfo ParseQwen(string contents, string commits)
+    {
+        using var file = JsonDocument.Parse(contents);
+        using var log = JsonDocument.Parse(commits);
+        if (file.RootElement.ValueKind != JsonValueKind.Object || log.RootElement.ValueKind != JsonValueKind.Array ||
+            log.RootElement.GetArrayLength() == 0 ||
+            !file.RootElement.TryGetProperty("sha", out var sha) || sha.GetString() is not { Length: 40 } digest ||
+            !file.RootElement.TryGetProperty("size", out var sz) || sz.GetInt64() is var size && (size <= 0 || KindOfSize(size) != GrammarKind.Qwen))
+            throw new InvalidOperationException(QwenUnavailable);
+        var last = log.RootElement[0];
+        var date = last.GetProperty("commit").GetProperty("committer").GetProperty("date").GetString() ?? "";
+        return new GrammarRemoteInfo(
+            $"https://raw.githubusercontent.com/LufsX/rime/{last.GetProperty("sha").GetString()}/{QwenFileName}",
+            file.RootElement.GetProperty("size").GetInt64(), digest, date.Length > 10 ? date[..10] : date);
+    }
+
+    private static async Task<string> GithubApiAsync(string url, CancellationToken ct)
+    {
+        using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        reqCts.CancelAfter(MetadataTimeoutMs);
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Accept.ParseAdd("application/vnd.github+json");
+        try
+        {
+            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseContentRead, reqCts.Token);
+            if (resp.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                throw new HttpRequestException($"GitHub API 访问受限（HTTP {(int)resp.StatusCode}），请稍后再试。", null, resp.StatusCode);
+            if (!resp.IsSuccessStatusCode) throw new InvalidOperationException(QwenUnavailable);
+            return await resp.Content.ReadAsStringAsync(reqCts.Token);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new HttpRequestException("连接 GitHub 查询模型版本超时，请检查网络连接后重试。", ex);
+        }
+    }
+
+    private static async Task<GrammarRemoteInfo> FetchRemoteInfoAsync(CancellationToken ct = default)
     {
         try
         {
@@ -218,6 +294,10 @@ public static class GrammarModelService
     public static bool HasUpdateAvailable(GrammarRemoteInfo remote)
     {
         if (!IsLocalModelValid()) return true;
+        // GitHub 对小模型给的是 git 的文件摘要，存的记录里可能是另一种，直接算一遍（二十来兆，很快）
+        if (remote.Sha256 is { Length: 40 } git)
+            return GetLocalModelSizeBytes() != remote.SizeBytes ||
+                   !string.Equals(git, GitBlobSha(Paths.GrammarFile), StringComparison.OrdinalIgnoreCase);
         var localMeta = ReadLocalMeta();
         if (localMeta == null)
         {
@@ -236,15 +316,18 @@ public static class GrammarModelService
         GrammarRemoteInfo? remoteInfo = null,
         IProgress<(long Downloaded, long Total, double BytesPerSec, string Stage)>? progress = null,
         CancellationToken ct = default,
-        bool deployAfter = true)
+        bool deployAfter = true,
+        GrammarKind kind = GrammarKind.Wanxiang)
     {
         Directory.CreateDirectory(Paths.RimeUserDir);
         Directory.CreateDirectory(Paths.IfboardDataDir);
         // 若上次替换中途被杀留下 .ifbold，先自动恢复再开始
         SafeFileReplacer.RecoverFile(Paths.GrammarFile);
 
-        progress?.Report((0, 0, 0, "正在查询万象语法模型版本信息..."));
-        var info = remoteInfo ?? await TryFetchOrFallbackAsync(ct);
+        if (remoteInfo is { SizeBytes: > 0 }) kind = KindOfSize(remoteInfo.SizeBytes);
+        var name = NameOf(kind);
+        progress?.Report((0, 0, 0, $"正在查询{name}版本信息..."));
+        var info = remoteInfo ?? await TryFetchOrFallbackAsync(kind, ct);
 
         var partPath = Paths.GrammarPartFile;
         var partTagPath = partPath + ".tag";
@@ -261,11 +344,11 @@ public static class GrammarModelService
         if (!string.IsNullOrEmpty(remoteTag))
             File.WriteAllText(partTagPath, remoteTag, new UTF8Encoding(false));
 
-        info = await TransferWithRetryAsync(info, partPath, partTagPath, progress, ct);
+        info = await TransferWithRetryAsync(info, kind, partPath, partTagPath, progress, ct);
 
         var partSize = new FileInfo(partPath).Length;
         var verifyTotal = info.SizeBytes > 0 ? info.SizeBytes : partSize;
-        progress?.Report((verifyTotal, verifyTotal, 0, "正在校验文件头与 SHA-256 指纹..."));
+        progress?.Report((verifyTotal, verifyTotal, 0, "正在校验文件..."));
         if (!VerifyGrammarHeader(partPath))
         {
             File.Delete(partPath);
@@ -273,14 +356,14 @@ public static class GrammarModelService
             throw new InvalidOperationException("下载的文件不是有效的 Rime 语法模型（缺少 Rime::Grammar/ 头）。");
         }
 
-        var actualSha = await ComputeSha256Async(partPath, ct);
+        var actualSha = info.Sha256 is { Length: 40 } ? GitBlobSha(partPath) : await ComputeSha256Async(partPath, ct);
         if (!string.IsNullOrEmpty(info.Sha256) &&
             !string.Equals(actualSha, info.Sha256, StringComparison.OrdinalIgnoreCase))
         {
             File.Delete(partPath);
             if (File.Exists(partTagPath)) File.Delete(partTagPath);
             throw new InvalidOperationException(
-                $"SHA-256 校验失败：期望 {info.Sha256[..12]}...，实际 {actualSha[..12]}...");
+                $"文件校验失败：期望 {info.Sha256[..12]}...，实际 {actualSha[..12]}...");
         }
 
         progress?.Report((verifyTotal, verifyTotal, 0, deployAfter ? "正在替换模型、启用配置并重新部署..." : "正在替换模型并启用配置..."));
@@ -313,11 +396,11 @@ public static class GrammarModelService
         if (deployAfter)
         {
             await RimeProcessService.DeployOrThrowAsync();
-            progress?.Report((finalLen, finalLen, 0, "万象语法模型已启用并部署完成"));
+            progress?.Report((finalLen, finalLen, 0, $"{name}已启用并部署完成"));
         }
         else
         {
-            progress?.Report((finalLen, finalLen, 0, "万象语法模型已替换，等待统一部署..."));
+            progress?.Report((finalLen, finalLen, 0, $"{name}已替换，等待统一部署..."));
         }
     }
 
@@ -343,11 +426,13 @@ public static class GrammarModelService
 
     private static async Task<GrammarRemoteInfo> TransferWithRetryAsync(
         GrammarRemoteInfo info,
+        GrammarKind kind,
         string partPath,
         string partTagPath,
         IProgress<(long Downloaded, long Total, double BytesPerSec, string Stage)>? progress,
         CancellationToken ct)
     {
+        var name = NameOf(kind);
         Exception? lastErr = null;
         for (int attempt = 1; attempt <= MaxTransferAttempts; attempt++)
         {
@@ -405,7 +490,7 @@ public static class GrammarModelService
                 long bytesSinceSample = 0;
                 double speed = 0;
 
-                progress?.Report((written, totalBytes, 0, $"正在从 {info.Source} 下载万象语法模型..."));
+                progress?.Report((written, totalBytes, 0, $"正在从 {info.Source} 下载{name}..."));
 
                 while (true)
                 {
@@ -440,7 +525,7 @@ public static class GrammarModelService
                         if (dt > 0) speed = bytesSinceSample / dt;
                         lastReportMs = elapsedMs;
                         bytesSinceSample = 0;
-                        progress?.Report((written, totalBytes, speed, $"正在从 {info.Source} 下载万象语法模型..."));
+                        progress?.Report((written, totalBytes, speed, $"正在从 {info.Source} 下载{name}..."));
                     }
                 }
 
@@ -454,7 +539,7 @@ public static class GrammarModelService
             catch (Exception ex)
             {
                 lastErr = ex;
-                if (!string.Equals(info.Source, "CNB 国内镜像", StringComparison.Ordinal) && attempt >= 2)
+                if (kind != GrammarKind.Qwen && !string.Equals(info.Source, "CNB 国内镜像", StringComparison.Ordinal) && attempt >= 2)
                 {
                     try
                     {
@@ -491,14 +576,20 @@ public static class GrammarModelService
         throw new IOException($"下载中断次数过多（已保留 .part 断点缓存）：{lastErr?.Message}", lastErr);
     }
 
-    private static async Task<GrammarRemoteInfo> TryFetchOrFallbackAsync(CancellationToken ct)
+    private static async Task<GrammarRemoteInfo> TryFetchOrFallbackAsync(GrammarKind kind, CancellationToken ct)
     {
         try
         {
-            return await FetchRemoteInfoAsync(ct);
+            return await FetchRemoteInfoAsync(kind, ct);
         }
-        catch
+        catch (Exception) when (!ct.IsCancellationRequested)
         {
+            // 更新查不到就算了，第一次装要装得上
+            if (kind == GrammarKind.Qwen)
+            {
+                if (InstalledKind() == GrammarKind.Qwen) throw;
+                return QwenModel;
+            }
             return new GrammarRemoteInfo(DirectFallbackUrl, 0, null, "");
         }
     }
@@ -517,6 +608,17 @@ public static class GrammarModelService
         {
             return false;
         }
+    }
+
+    /// <summary>和 <c>git hash-object</c> 一样的摘要</summary>
+    internal static string GitBlobSha(string path)
+    {
+        using var fs = File.OpenRead(path);
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+        sha.AppendData(Encoding.ASCII.GetBytes($"blob {fs.Length}\0"));
+        var buf = new byte[131072];
+        for (int n; (n = fs.Read(buf, 0, buf.Length)) > 0;) sha.AppendData(buf, 0, n);
+        return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
     }
 
     private static async Task<string> ComputeSha256Async(string path, CancellationToken ct)

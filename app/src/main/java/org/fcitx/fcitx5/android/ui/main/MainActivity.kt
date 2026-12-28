@@ -287,17 +287,19 @@ open class MainActivity : AppCompatActivity() {
         if (gm.installed(this) || gm.busy) {
             sp.edit().putBoolean(gm.PREF_ASKED, true).apply(); return
         }
+        fun download(kind: org.fcitx.fcitx5.android.ifboard.GrammarModel.Kind) {
+            gm.start(this, kind)
+            android.widget.Toast.makeText(this, "已开始下载，进度可在「词库与联想」里查看", android.widget.Toast.LENGTH_LONG).show()
+        }
         gramDialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("下载语法模型？")
             .setMessage(
-                "万象语法模型能让整句输入的候选更准确，约 400 MB，建议连接 Wi-Fi 后下载。\n\n" +
+                "装上以后打整句更会选词。有两个可以选：万象模型最准，约 366 MB；Qwen 小模型省空间，约 20 MB，准确率接近。\n\n" +
                         "下载后自动配置好，保存在应用内，以后升级 Ifboard 不用重新下载。" +
                         "不下载也能正常打字，之后可以在「词库与联想」里随时下载。"
             )
-            .setPositiveButton("下载") { _, _ ->
-                gm.start(this)
-                android.widget.Toast.makeText(this, "已开始下载，进度可在「词库与联想」里查看", android.widget.Toast.LENGTH_LONG).show()
-            }
+            .setPositiveButton("小模型") { _, _ -> download(org.fcitx.fcitx5.android.ifboard.GrammarModel.Kind.QWEN) }
+            .setNeutralButton("万象") { _, _ -> download(org.fcitx.fcitx5.android.ifboard.GrammarModel.Kind.WANXIANG) }
             .setNegativeButton("暂不") { _, _ -> }
             .setOnDismissListener { sp.edit().putBoolean(gm.PREF_ASKED, true).apply() }
             .create()

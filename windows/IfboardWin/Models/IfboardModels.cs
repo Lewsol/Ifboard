@@ -6,7 +6,13 @@ public enum ThemePresetKind
 {
     ClaudeTerracotta,
     SystemAccent,
-    WarmAmber
+    WarmAmber,
+    MistBlue,
+    PineGreen,
+    RosePink,
+    GrapePurple,
+    LakeTeal,
+    GraphiteGray
 }
 
 public enum UiThemeMode
@@ -50,6 +56,16 @@ public sealed record ProfileTransferResult(
     string Summary
 );
 
+/// <summary>能选的语法模型。同一时间只装一个，都放在引擎认的那个文件名下，方案配置和设置同步不用跟着变</summary>
+public enum GrammarKind
+{
+    /// <summary>万象：最准，约 366 MB</summary>
+    Wanxiang,
+    /// <summary>LufsX 用 Qwen 蒸馏的小模型：约 20 MB</summary>
+    Qwen
+}
+
+/// <param name="Sha256">64 位是文件的 SHA-256；40 位是 git 给文件算的 SHA-1（小模型只查得到这个）</param>
 public sealed record GrammarRemoteInfo(
     string DownloadUrl,
     long SizeBytes,

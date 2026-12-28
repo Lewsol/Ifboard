@@ -1,0 +1,11 @@
+{
+    "uniqueId": "LufsX/rime-qwen-gram",
+    "artifactVersion": "2026-12-13",
+    "description": "small grammar model for Rime distilled from Qwen, downloaded on request",
+    "name": "LufsX/rime",
+    "website": "https://github.com/LufsX/rime",
+    "tag": "native",
+    "licenses": [
+        "GPL-3.0-only"
+    ]
+}

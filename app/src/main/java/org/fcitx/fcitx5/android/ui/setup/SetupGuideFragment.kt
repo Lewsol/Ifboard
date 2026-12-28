@@ -47,6 +47,7 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.ifboard.handwriting.HandwritingEngine
 import org.fcitx.fcitx5.android.input.candidates.horizontal.CandidatePullAction
+import org.fcitx.fcitx5.android.ifboard.ContextSuggest
 import org.fcitx.fcitx5.android.ifboard.GrammarModel
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
 import org.fcitx.fcitx5.android.ifboard.RimeSchemas
@@ -411,18 +412,34 @@ class SetupGuideFragment : Fragment() {
             if (!WanxiangDict.busy && WanxiangDict.active(app)) WanxiangDict.disable(app, delete = false)
         }
         // Wi-Fi 下直接下载；用流量时先问一句
-        fun getGrammar(first: () -> Unit = {}) {
-            if (GrammarModel.installed(app) || GrammarModel.busy) return first()
+        fun getGrammar(kind: GrammarModel.Kind) {
+            if (GrammarModel.installedKind(app) == kind || GrammarModel.busy) return
             UpdateUi.confirmDownload(
-                requireContext(), "下载语法模型", GRAMMAR_SIZE, alreadyConfirmedSize = true
-            ) { first(); GrammarModel.start(app) }
+                requireContext(), kind.after("下载"), kind.size, alreadyConfirmedSize = true
+            ) { GrammarModel.start(app, kind) }
+        }
+        fun useWanxiang() {
+            if (!WanxiangDict.busy && !WanxiangDict.active(app)) WanxiangDict.enable(app)
         }
 
-        val quick = ui.button(this, "一键推荐配置", primary = true) { getGrammar(::useIce) }
-        val quickNote = ui.label(this, "雾凇词库 + 语法模型，要下载约 400 MB。打整句最省心的搭配。")
+        val quickSmall = ui.button(this, "省空间 · 推荐（约 20 MB）", primary = true) {
+            UpdateUi.confirmDownload(
+                requireContext(), "一键配置", GrammarModel.Kind.QWEN.size, alreadyConfirmedSize = true
+            ) { useIce(); GrammarModel.start(app, GrammarModel.Kind.QWEN) }
+        }
+        val quickSmallNote = ui.label(this, "一键配好：雾凇词库 + Qwen 小模型。小巧省空间，准确率接近最准的那套。")
+        val quickBest = ui.button(this, "打整句最准 · 推荐（约 392 MB）", primary = true) {
+            UpdateUi.confirmDownload(
+                requireContext(), "一键配置", GrammarModel.Kind.WANXIANG.size + WanxiangDict.SIZE, alreadyConfirmedSize = true
+            ) { useWanxiang(); GrammarModel.start(app, GrammarModel.Kind.WANXIANG) }
+        }
+        val quickBestNote = ui.label(this, "一键配好：万象词库 + 万象模型。手机空间够、常打长句就选它。")
+        val quick = listOf(quickSmall, quickSmallNote)
+        val quickLarge = listOf(quickBest, quickBestNote)
 
+        ui.label(this, "想自己搭配，就在下面分开选。")
         ui.label(this, "第 1 步 · 词库（二选一）")
-        val ice = card("雾凇词库 · 推荐", "自带，不用下载。日常聊天和网络用语都有。不确定就选它") { useIce() }
+        val ice = card("雾凇词库", "自带，不用下载。日常聊天和网络用语都有。不确定就选它") { useIce() }
         val wanxiang = card("万象词库", "") {
             if (WanxiangDict.busy || WanxiangDict.active(app)) return@card
             if (WanxiangDict.downloaded(app)) WanxiangDict.enable(app)
@@ -430,11 +447,13 @@ class SetupGuideFragment : Fragment() {
                 requireContext(), "下载万象词库", WanxiangDict.SIZE, alreadyConfirmedSize = true
             ) { WanxiangDict.enable(app) }
         }
-        val pairNote = ui.label(this, "配上语法模型效果更好，单独用万象时长句会差一点。")
-        val pair = ui.button(this, "一起下载语法模型", primary = false) { getGrammar() }
+        val pairNote = ui.label(this, "万象词库配万象模型效果更好；不装模型，或者配小模型，长句会差一点。")
+        val pair = ui.button(this, "一起下载万象模型", primary = false) { getGrammar(GrammarModel.Kind.WANXIANG) }
 
-        ui.label(this, "第 2 步 · 语法模型（可以不装）")
-        val grammar = card(if (roomy) "语法模型 · 推荐" else "语法模型", "") { getGrammar() }
+        ui.label(this, "第 2 步 · 语法模型（二选一，可以不装）。打整句时更会选词：我们测过，日常句子一次打对的比例从约六成升到约七成。只打单个词的话不用装。")
+        val grammars = GrammarModel.Kind.entries.associateWith { kind -> card(kind.label, "") { getGrammar(kind) } }
+        val contextNote = "一个词一个词地打时，会看你刚打出的字来排候选，更准。同样的拼音，候选顺序可能随前文变化。"
+        val contextRow = ui.toggle(this, "参考刚打的字", contextNote, ContextSuggest.wanted(app)) { ContextSuggest.set(app, it) }
         ui.button(this, "看个例子", primary = false) {
             AlertDialog.Builder(requireContext())
                 .setTitle("同一串拼音，装了有什么不同")
@@ -461,9 +480,13 @@ class SetupGuideFragment : Fragment() {
         /** 已经配好、正在下载或空间不够时，收起用不上的按钮 */
         fun renderLinks() {
             val on = WanxiangDict.active(app)
-            val need = !GrammarModel.installed(app) && !GrammarModel.busy && roomy
-            for (v in listOf(quick, quickNote)) v.isVisible = need
-            for (v in listOf(pairNote, pair)) v.isVisible = on && need
+            val kind = GrammarModel.installedKind(app)
+            val need = kind == null && !GrammarModel.busy
+            for (v in quick) v.isVisible = need
+            for (v in quickLarge) v.isVisible = need && roomy
+            for (v in listOf(pairNote, pair)) v.isVisible = on && !GrammarModel.busy && roomy && kind != GrammarModel.Kind.WANXIANG
+            // 没有模型时这个开关不起作用，先收着
+            contextRow.root.isVisible = kind != null
         }
         fun renderDict(s: WanxiangDict.State) {
             val on = WanxiangDict.active(app)
@@ -472,9 +495,9 @@ class SetupGuideFragment : Fragment() {
             wanxiang.note.text = when {
                 s is WanxiangDict.State.Downloading ->
                     "正在下载 ${s.done * 100 / WanxiangDict.SIZE}%，可以先继续下一步"
-                s is WanxiangDict.State.Converting -> "正在切换，约一两分钟，可以先继续下一步"
+                s is WanxiangDict.State.Converting || s is WanxiangDict.State.Restoring -> "正在切换，约一两分钟，可以先继续下一步"
                 s is WanxiangDict.State.Failed -> "下载失败：${s.message}。点按重试"
-                else -> "人名、地名更全，建议和语法模型一起用" +
+                else -> "人名、地名更全，建议配万象模型一起用" +
                     if (WanxiangDict.downloaded(app)) "" else "。点按下载（约 26 MB）"
             }
             renderLinks()
@@ -493,17 +516,21 @@ class SetupGuideFragment : Fragment() {
             }
         }
         fun renderGrammar(s: GrammarModel.State) {
-            grammar.select(GrammarModel.installed(app))
-            grammar.note.text = when {
-                s is GrammarModel.State.Checking -> "正在连接…"
-                s is GrammarModel.State.Downloading ->
-                    "正在下载 ${GrammarModel.mb(s.done)} / ${GrammarModel.mb(s.total)}，可以先继续下一步"
-                s is GrammarModel.State.Verifying -> "正在校验…"
-                GrammarModel.installed(app) -> "已就绪"
-                s is GrammarModel.State.Failed -> "下载失败：${s.message}。点按重试"
-                !roomy -> "约 400 MB。手机空间不多，可以以后再装"
-                else -> "打整句时更会选词。我们测过，日常句子一次打对的比例从约六成升到约七成。" +
-                    "只打单个词的话不用装。点按下载（约 400 MB）"
+            val now = GrammarModel.installedKind(app)
+            for ((kind, card) in grammars) {
+                card.select(kind == now)
+                val mine = GrammarModel.loading == kind
+                card.note.text = when {
+                    mine && s is GrammarModel.State.Checking -> "正在连接…"
+                    mine && s is GrammarModel.State.Downloading ->
+                        "正在下载 ${GrammarModel.mb(s.done)} / ${GrammarModel.mb(s.total)}，可以先继续下一步"
+                    mine && s is GrammarModel.State.Verifying -> "正在校验…"
+                    kind == now -> "已就绪"
+                    mine && s is GrammarModel.State.Failed -> "下载失败：${s.message}。点按重试"
+                    kind == GrammarModel.Kind.QWEN -> "省空间，准确率接近万象，建议配雾凇词库。点按下载（${kind.sizeText}）"
+                    !roomy -> "${kind.sizeText}。手机空间不多，可以以后再装"
+                    else -> "打整句最准，配万象词库最好。点按下载（${kind.sizeText}）"
+                }
             }
             renderLinks()
         }
@@ -708,8 +735,7 @@ class SetupGuideFragment : Fragment() {
     }
 
     companion object {
-        private const val GRAMMAR_SIZE = 400L * 1024 * 1024
-        /** 剩余空间低于这个数就不推荐装语法模型 */
+        /** 剩余空间低于这个数就不推荐装万象模型 */
         private const val MODEL_MIN_FREE = 1024L * 1024 * 1024
         /** 拼音、不装模型的首选、装了模型的首选：取自雾凇词库的实测结果，不要自己编 */
         private val GRAMMAR_EXAMPLES = listOf(

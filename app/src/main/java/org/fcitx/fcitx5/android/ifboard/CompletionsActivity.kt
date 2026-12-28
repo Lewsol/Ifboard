@@ -101,7 +101,7 @@ class CompletionsActivity : AppCompatActivity() {
             }
             Toast.makeText(
                 this@CompletionsActivity,
-                if (ok) "已导出 ${document.entries.size} 条词条" else "导出失败",
+                if (ok) "已导出 ${document.entries.size} 条" else "导出失败",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -147,7 +147,7 @@ class CompletionsActivity : AppCompatActivity() {
             setPadding(dp(16f), dp(8f), dp(16f), dp(8f))
         }
         searchInput = EditText(this).apply {
-            hint = "搜索词条或触发字母"
+            hint = "搜索内容或触发字母"
             textSize = 14.5f
             isSingleLine = true
             setTextColor(p.text)
@@ -195,7 +195,7 @@ class CompletionsActivity : AppCompatActivity() {
 
         emptyScroll = buildEmptyGuideView()
         noMatchText = TextView(this).apply {
-            text = "没有找到匹配的词条"
+            text = "没有找到"
             textSize = 14.5f
             setTextColor(p.muted)
             gravity = Gravity.CENTER
@@ -219,7 +219,7 @@ class CompletionsActivity : AppCompatActivity() {
             setImageResource(R.drawable.ic_baseline_plus_24)
             imageTintList = ColorStateList.valueOf(p.onBrand)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            contentDescription = "添加词条"
+            contentDescription = "添加常用语"
             elevation = dpf(6f)
             background = WarmPaperUi.pillRipple(this@CompletionsActivity, p.brand)
             setOnClickListener { openEditorSheet(editing = null) }
@@ -261,7 +261,7 @@ class CompletionsActivity : AppCompatActivity() {
         setContentView(root)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        title = "个人补全词条"
+        title = "常用语"
         WarmPaperUi.styleGlassToolbar(toolbar)
 
         loadData()
@@ -269,7 +269,7 @@ class CompletionsActivity : AppCompatActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, MENU_IMPORT, 0, "批量导入").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, MENU_EXPORT, 1, "导出词条").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, MENU_EXPORT, 1, "导出").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, MENU_MULTI_SELECT, 2, "多选删除").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
@@ -285,7 +285,7 @@ class CompletionsActivity : AppCompatActivity() {
         }
         MENU_MULTI_SELECT -> {
             if (document.entries.isEmpty()) {
-                Toast.makeText(this, "当前没有词条可管理", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "还没有常用语", Toast.LENGTH_SHORT).show()
             } else if (selectionMode) {
                 exitSelectionMode()
             } else {
@@ -328,7 +328,7 @@ class CompletionsActivity : AppCompatActivity() {
     }
 
     private fun loadData() {
-        if (!loaded) summaryText.text = "正在读取词条…"
+        if (!loaded) summaryText.text = "正在读取…"
         val seq = editSeq
         lifecycleScope.launch {
             val (text, counts) = withContext(Dispatchers.IO) {
@@ -390,7 +390,7 @@ class CompletionsActivity : AppCompatActivity() {
             }
             visibleEntries.isEmpty() -> {
                 summaryText.visibility = View.VISIBLE
-                summaryText.text = "共 $total 条词条，当前无搜索结果"
+                summaryText.text = "共 $total 条，没有搜到"
                 recycler.visibility = View.GONE
                 emptyScroll.visibility = View.GONE
                 noMatchText.visibility = View.VISIBLE
@@ -398,7 +398,7 @@ class CompletionsActivity : AppCompatActivity() {
             else -> {
                 summaryText.visibility = View.VISIBLE
                 summaryText.text = if (q.isBlank()) {
-                    "共 $total 条词条 · 左滑或长按可删除，改动自动同步"
+                    if (canReorder()) "共 $total 条 · 按住拖动排序，左滑删除" else "共 $total 条 · 左滑删除，长按多选"
                 } else {
                     "找到 ${visibleEntries.size} / $total 条"
                 }
@@ -533,7 +533,7 @@ class CompletionsActivity : AppCompatActivity() {
         if (removedCount == 0) return
         val after = before.removeByIds(ids)
         saveDocument(after)
-        val msg = if (removedCount == 1) "已删除 1 条词条" else "已删除 $removedCount 条词条"
+        val msg = if (removedCount == 1) "已删除 1 条" else "已删除 $removedCount 条"
         Snackbar.make(coordinator, msg, Snackbar.LENGTH_LONG)
             .setBackgroundTint(p.dialogBg)
             .setTextColor(p.text)
@@ -541,7 +541,7 @@ class CompletionsActivity : AppCompatActivity() {
             .setAction("撤销") {
                 // 只把删掉的放回去，这几秒里别处加的词不动
                 val restored = CompletionsStore.merge(after.serialize(), before.serialize(), document.serialize())
-                saveDocument(CompletionsStore.parse(restored), "已恢复 $removedCount 条词条")
+                saveDocument(CompletionsStore.parse(restored), "已恢复 $removedCount 条")
             }
             .apply {
                 val lp = view.layoutParams as? ViewGroup.MarginLayoutParams
@@ -553,6 +553,10 @@ class CompletionsActivity : AppCompatActivity() {
             .show()
     }
 
+    /** 搜索结果和按别的方式排的列表不是真正的先后，拖了也说不清放哪儿 */
+    private fun canReorder() = !selectionMode && sortMode == CompletionsStore.SortMode.DEFAULT &&
+        searchInput.text.isNullOrBlank()
+
     private fun attachSwipeToDelete() {
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = WarmPaperUi.ERROR_FILL }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -561,7 +565,38 @@ class CompletionsActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.RIGHT
         }
-        val helper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT) {
+        val helper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
+            ItemTouchHelper.UP or ItemTouchHelper.DOWN, ItemTouchHelper.LEFT
+        ) {
+            private var dragged: CompletionsStore.Entry? = null
+            private var moved = false
+
+            override fun getDragDirs(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder): Int =
+                if (canReorder()) super.getDragDirs(recyclerView, viewHolder) else 0
+
+            override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?, actionState: Int) {
+                super.onSelectedChanged(viewHolder, actionState)
+                if (actionState != ItemTouchHelper.ACTION_STATE_DRAG || viewHolder == null) return
+                dragged = visibleEntries.getOrNull(viewHolder.bindingAdapterPosition)
+                moved = false
+                viewHolder.itemView.animate().scaleX(1.03f).scaleY(1.03f).setDuration(120).start()
+            }
+
+            override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
+                super.clearView(recyclerView, viewHolder)
+                val entry = dragged ?: return
+                dragged = null
+                viewHolder.itemView.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                if (!moved) {
+                    currentIdOf(entry)?.let { enterSelectionMode(initialId = it) }
+                    return
+                }
+                val at = visibleEntries.indexOfFirst { it.id == entry.id }
+                val previous = visibleEntries.getOrNull(at - 1)
+                val id = currentIdOf(entry) ?: return
+                if (at >= 0) saveDocument(document.moveAfter(id, previous?.let(::currentIdOf)))
+            }
+
             override fun getSwipeDirs(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder): Int {
                 return if (selectionMode) 0 else super.getSwipeDirs(recyclerView, viewHolder)
             }
@@ -570,7 +605,15 @@ class CompletionsActivity : AppCompatActivity() {
                 recyclerView: RecyclerView,
                 viewHolder: RecyclerView.ViewHolder,
                 target: RecyclerView.ViewHolder
-            ): Boolean = false
+            ): Boolean {
+                val from = viewHolder.bindingAdapterPosition
+                val to = target.bindingAdapterPosition
+                if (from !in visibleEntries.indices || to !in visibleEntries.indices) return false
+                visibleEntries = visibleEntries.toMutableList().apply { add(to, removeAt(from)) }
+                adapter.notifyItemMoved(from, to)
+                moved = true
+                return true
+            }
 
             override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {
                 val pos = viewHolder.bindingAdapterPosition
@@ -630,7 +673,7 @@ class CompletionsActivity : AppCompatActivity() {
         }
         val titleTv = TextView(this).apply {
             WarmPaperUi.applyTitle(this, 18f)
-            text = "把常打的长内容存成快捷词条"
+            text = "把常打的长内容存起来"
         }
         val subTv = TextView(this).apply {
             text = "邮箱、地址、常用回复都可以存进来。中英文输入时打出触发字母就会出现在候选栏，并自动同步到电脑和其他设备。"
@@ -652,7 +695,7 @@ class CompletionsActivity : AppCompatActivity() {
         val examples = listOf(
             Example("邮箱", "mail", "someone@example.com"),
             Example("地址", "dz", "上海市浦东新区世纪大道 100 号"),
-            Example("常用语", "ty", "收到，谢谢！稍后回复你")
+            Example("回复", "ty", "收到，谢谢！稍后回复你")
         )
         for (ex in examples) {
             val row = LinearLayout(this).apply {
@@ -690,7 +733,7 @@ class CompletionsActivity : AppCompatActivity() {
         }
 
         val addBtn = TextView(this).apply {
-            text = "添加第一条词条"
+            text = "添加第一条"
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -742,13 +785,13 @@ class CompletionsActivity : AppCompatActivity() {
 
         val sheetTitle = TextView(this).apply {
             WarmPaperUi.applyTitle(this, 18.5f)
-            text = if (editing == null) "添加补全词条" else "编辑补全词条"
+            text = if (editing == null) "添加常用语" else "编辑常用语"
         }
         content.addView(sheetTitle, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14f) })
 
         // 字段 1：词条
         val valueLabel = TextView(this).apply {
-            text = "词条内容"
+            text = "内容（可以换行）"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(p.textSecondary)
@@ -758,8 +801,9 @@ class CompletionsActivity : AppCompatActivity() {
             textSize = 15f
             setTextColor(p.text)
             setHintTextColor(p.muted)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines = 6
             setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
             background = GradientDrawable().apply {
                 cornerRadius = dpf(14f)
@@ -773,7 +817,7 @@ class CompletionsActivity : AppCompatActivity() {
 
         // 字段 2：打这些字母时出现
         val triggerLabel = TextView(this).apply {
-            text = "打这些字母时出现（留空则打词条前 4 个字母出现）"
+            text = "打这些字母时出现（留空则打内容的前 4 个字母）"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(p.textSecondary)
@@ -919,7 +963,7 @@ class CompletionsActivity : AppCompatActivity() {
                 else -> "mail"
             }
             previewTypedTv.text = "输入：$typedPreview"
-            candPrimary.text = vTrim.ifEmpty { "候选词条预览" }
+            candPrimary.text = CompletionsStore.singleLine(vTrim).ifEmpty { "候选预览" }
             candPrimary.alpha = if (vTrim.isEmpty()) 0.55f else 1f
 
             when (validation) {
@@ -1007,7 +1051,7 @@ class CompletionsActivity : AppCompatActivity() {
             setPadding(dp(20f), dp(12f), dp(20f), dp(4f))
         }
         val tip = TextView(this).apply {
-            text = "每行一条，支持直接粘贴词条或「触发字母 = 内容」格式。重复和太短的行会自动跳过。"
+            text = "每行一条，可以只写内容，也可以写「触发字母 = 内容」。重复和太短的行会自动跳过。"
             textSize = 13f
             setTextColor(p.textSecondary)
             setLineSpacing(0f, 1.25f)
@@ -1033,7 +1077,7 @@ class CompletionsActivity : AppCompatActivity() {
         box.addView(edit, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10f) })
 
         AlertDialog.Builder(this)
-            .setTitle("批量导入词条")
+            .setTitle("批量导入")
             .setView(box)
             .setPositiveButton("导入") { _, _ ->
                 val raw = edit.text?.toString().orEmpty()
@@ -1059,17 +1103,17 @@ class CompletionsActivity : AppCompatActivity() {
 
     private fun showExportDialog() {
         if (document.entries.isEmpty()) {
-            Toast.makeText(this, "还没有词条可导出", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "还没有常用语可导出", Toast.LENGTH_SHORT).show()
             return
         }
         val text = CompletionsStore.exportEntries(document.entries)
         AlertDialog.Builder(this)
-            .setTitle("导出 ${document.entries.size} 条词条")
+            .setTitle("导出 ${document.entries.size} 条常用语")
             .setMessage("可复制到剪贴板，或保存为纯文本文件方便备份和分享。")
             .setPositiveButton("复制到剪贴板") { _, _ ->
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("Ifboard 补全词条", text))
-                Toast.makeText(this, "已复制 ${document.entries.size} 条词条", Toast.LENGTH_SHORT).show()
+                cm.setPrimaryClip(ClipData.newPlainText("Ifboard 常用语", text))
+                Toast.makeText(this, "已复制 ${document.entries.size} 条", Toast.LENGTH_SHORT).show()
             }
             .setNeutralButton("保存为文件") { _, _ ->
                 exportLauncher.launch("ifb_completions.txt")
@@ -1165,7 +1209,7 @@ class CompletionsActivity : AppCompatActivity() {
                 )
             }
 
-            holder.valueTv.text = entry.value
+            holder.valueTv.text = CompletionsStore.singleLine(entry.value)
             holder.triggerPill.text = if (entry.isAlias) {
                 "触发：${entry.trigger}"
             } else {
@@ -1173,7 +1217,7 @@ class CompletionsActivity : AppCompatActivity() {
             }
 
             val count = usageCounts[entry.value.lowercase()] ?: 0
-            val sourceLabel = if (entry.isAlias) "个人词条 · 缩写" else "个人词条 · 前缀"
+            val sourceLabel = if (entry.isAlias) "缩写" else "前缀"
             holder.sourceTv.text = if (count > 0) "$sourceLabel · 用过 $count 次" else sourceLabel
 
             holder.card.setOnClickListener {
@@ -1186,9 +1230,8 @@ class CompletionsActivity : AppCompatActivity() {
                 }
             }
             holder.card.setOnLongClickListener {
-                if (!selectionMode) {
-                    enterSelectionMode(initialId = entry.id)
-                }
+                // 能拖动排序时，按住不动再松手才是多选（见 attachSwipeToDelete）
+                if (!selectionMode && !canReorder()) enterSelectionMode(initialId = entry.id)
                 true
             }
         }

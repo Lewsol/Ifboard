@@ -223,6 +223,8 @@ local function reload_manual(force)
     for line in string.gmatch(text, "[^\r\n]+") do
       local s = string.match(line, "^%s*(.-)%s*$")
       if s ~= "" and string.sub(s, 1, 1) ~= "#" then
+        -- 文件里一行一条，内容里的换行存成 U+2028，上屏时要是真的换行
+        s = string.gsub(s, "\226\128\168", "\n")
         -- 「缩写<Tab>内容」或「缩写 = 内容」
         local trig, value = string.match(s, "^([^\t]-)%s*\t%s*(.+)$")
         if not trig then trig, value = string.match(s, "^(.-) = (.+)$") end

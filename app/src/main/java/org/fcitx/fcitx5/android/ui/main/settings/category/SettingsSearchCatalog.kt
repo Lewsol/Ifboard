@@ -559,6 +559,33 @@ object SettingsSearchCatalog {
             keywords = "标点 英文标点 中文标点 逗号 句号 半角 punctuation bd ywbd dh jh"
         ),
         SearchableSettingItem(
+            id = "sync_scope",
+            category = SettingsCategory.Sync,
+            sectionTitle = "同步内容",
+            title = "哪些会同步",
+            subtitle = "哪些自动带到别的设备，哪些要靠备份",
+            targetKey = "ifb_sync_scope",
+            keywords = "同步范围 同步什么 备份什么 换手机 主题 布局 nxhtb"
+        ),
+        SearchableSettingItem(
+            id = "dict_context_suggest",
+            category = SettingsCategory.Dictionary,
+            sectionTitle = "语法模型",
+            title = "参考刚打的字",
+            subtitle = "一个词一个词地打时，看前面打的字来排候选",
+            targetKey = "ifb_context_suggest",
+            keywords = "上文 前文 语境 接上文 语法模型 context ckgddz"
+        ),
+        SearchableSettingItem(
+            id = "keys_symbol_page_chinese",
+            category = SettingsCategory.Languages,
+            sectionTitle = "标点",
+            title = "打中文时 ?123 页出中文标点",
+            subtitle = "「!」「?」「:」「(」等打成中文的",
+            targetKey = "ifb_symbol_page_chinese",
+            keywords = "中文标点 符号页 123 全角 感叹号 问号 冒号 括号 zwbd fhy"
+        ),
+        SearchableSettingItem(
             id = "keys_auto_pair",
             category = SettingsCategory.Languages,
             sectionTitle = "标点",
@@ -1125,6 +1152,15 @@ object SettingsSearchCatalog {
             subtitle = "调整软键盘候选栏和展开面板的字号",
             targetKey = "ifb_candidate_font_size",
             keywords = "候选字号 候选字大小 候选词大小 候选栏字号 candidate font size hxzh ztdx"
+        ),
+        SearchableSettingItem(
+            id = "cand_weight",
+            category = SettingsCategory.Candidates,
+            sectionTitle = "候选栏",
+            title = "候选字粗细",
+            subtitle = "常规、稍粗、粗",
+            targetKey = "ifb_candidate_weight",
+            keywords = "候选字粗细 加粗 粗体 字太细 看不清 bold weight hxzcx cuxi"
         ),
         SearchableSettingItem(
             id = "cand_show_pinyin",
@@ -1961,7 +1997,7 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Sync,
             sectionTitle = "同步",
             title = "立即同步词库、设置与习惯",
-            subtitle = "双向同步 Rime 词频、个人配置、自定义短语、补全词条与触摸习惯",
+            subtitle = "双向同步 Rime 词频、个人配置、自定义短语、常用语与触摸习惯",
             targetKey = "ifb_webdav_sync_now",
             keywords = "立即同步 同步 词库 词频 上传 下载 sync now ljtb tb"
         ),
@@ -2050,16 +2086,16 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "dict_gram_status",
             category = SettingsCategory.Dictionary,
-            sectionTitle = "万象语法模型",
-            title = "万象语法模型（下载 / 状态）",
-            subtitle = "约 400 MB 中文语言模型，大幅提升整句与双拼首选准确率",
+            sectionTitle = "语法模型",
+            title = "语法模型（下载 / 换一个）",
+            subtitle = "万象最准（约 366 MB），Qwen 小模型省空间（约 20 MB）",
             targetKey = "ifb_gram_status",
-            keywords = "万象 语法模型 语言模型 长句 整句 下载 grammar wanxiang yfmx wx yufamoxing"
+            keywords = "万象 Qwen 小模型 省空间 语法模型 语言模型 长句 整句 下载 grammar wanxiang yfmx wx yufamoxing"
         ),
         SearchableSettingItem(
             id = "dict_gram_update",
             category = SettingsCategory.Dictionary,
-            sectionTitle = "万象语法模型",
+            sectionTitle = "语法模型",
             title = "检查语法模型更新",
             subtitle = "从万象官方检查模型更新，支持国内镜像与断点续传",
             targetKey = "ifb_gram_update",
@@ -2068,9 +2104,9 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "dict_gram_delete",
             category = SettingsCategory.Dictionary,
-            sectionTitle = "万象语法模型",
+            sectionTitle = "语法模型",
             title = "删除语法模型",
-            subtitle = "卸载本地语法模型释放约 400 MB 存储空间",
+            subtitle = "腾出模型占的空间",
             targetKey = "ifb_gram_delete",
             keywords = "删除 卸载 语法模型 释放空间 delete grammar sc yfmx"
         ),
@@ -2204,10 +2240,19 @@ object SettingsSearchCatalog {
             id = "dict_completions",
             category = SettingsCategory.Dictionary,
             sectionTitle = "补全与短语",
-            title = "个人补全词条",
+            title = "常用语",
             subtitle = "邮箱、地址等打到前 4 个字母就提示；常打的新词自动学习",
             targetKey = "ifb_dict_completions",
-            keywords = "补全 邮箱 地址 常用语 缩写 批量导入 导出 自学习 新词 学习 个人词条 completions bq yx zxx sx"
+            keywords = "补全 邮箱 地址 常用语 快捷短语 个人补全词条 换行 排序 缩写 批量导入 导出 自学习 新词 学习 个人词条 completions bq yx zxx sx"
+        ),
+        SearchableSettingItem(
+            id = "dict_email_suffix",
+            category = SettingsCategory.Dictionary,
+            sectionTitle = "补全与短语",
+            title = "邮箱后缀",
+            subtitle = "打出 @ 后提示 qq.com、gmail.com 等，可以自己加",
+            targetKey = "ifb_dict_email_suffix",
+            keywords = "邮箱 后缀 @ 域名 email domain gmail qq 163 yxhz yx"
         ),
         SearchableSettingItem(
             id = "dict_learned_words",

@@ -18,6 +18,18 @@ object PunctCaps {
         else -> p
     }
 
+    private val symbolPage = mapOf(
+        "," to "，", "." to "。", "?" to "？", "!" to "！", ":" to "：", ";" to "；",
+        "(" to "（", ")" to "）", "[" to "【", "]" to "】", "<" to "《", ">" to "》"
+    )
+
+    /** 「?123」页打中文时的写法 */
+    fun ofSymbolPage(p: String, chinese: Boolean) = if (chinese) symbolPage[p] ?: p else p
+
+    /** 紧跟在数字后面的「.」「:」多半是小数、时间，照旧出英文的 */
+    fun typedOnSymbolPage(p: String, before: Char?, chinese: Boolean) =
+        if ((p == "." || p == ":") && before != null && before in '0'..'9') p else ofSymbolPage(p, chinese)
+
     /** 全角标点的墨迹偏在格子左下角。AutoScaleTextView 对单个字本来就按墨迹左右居中，这里不用再挪 */
     fun show(key: TextKeyView, text: String) {
         key.mainText.text = text

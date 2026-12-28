@@ -7,6 +7,8 @@ package org.fcitx.fcitx5.android.input.keyboard
 import android.content.Context
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef.Appearance.Variant
+import org.fcitx.fcitx5.android.input.picker.PickerWindow
+import org.fcitx.fcitx5.android.input.popup.PopupAction
 
 /** A symbol key that commits its text directly (also finishes any pending composition) */
 class GbSymKey(
@@ -43,6 +45,7 @@ class GboardSymbolKeyboard(
             LayoutSwitchKey("返回", TextKeyboard.Name, 0.15f, Variant.Alternative),
             GbSymKey(left, 0.1f, Variant.Alternative, 26f),
             LayoutSwitchKey("12\n34", NumberKeyboard.Name, 0.1f, Variant.Normal),
+            LayoutSwitchKey("符", PickerWindow.Key.Symbol.name, 0.1f, Variant.Normal),
             SpaceKey(),
             GbSymKey(right, 0.1f, Variant.Alternative, 26f),
             ReturnKey()
@@ -117,7 +120,30 @@ class GboardSymbolKeyboard(
         `return`.img.setImageResource(returnDrawable)
     }
 
+    private val chinesePref = org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance().keyboard.symbolPageChinese
+
+    /** 现在是不是出中文标点 */
+    var chinese = false
+        private set
+
+    private val symbolKeys by lazy {
+        allViewsCompat(this).filterIsInstance<TextKeyView>().filter { it.id != org.fcitx.fcitx5.android.R.id.button_space }
+    }
+
+    override fun onPopupAction(action: PopupAction) = super.onPopupAction(
+        when (action) {
+            is PopupAction.PreviewAction -> action.copy(content = PunctCaps.ofSymbolPage(action.content, chinese))
+            is PopupAction.PreviewUpdateAction -> action.copy(content = PunctCaps.ofSymbolPage(action.content, chinese))
+            else -> action
+        }
+    )
+
     override fun onInputMethodUpdate(ime: org.fcitx.fcitx5.android.core.InputMethodEntry) {
+        chinese = chinesePref.getValue() && PunctCaps.chinese(ime)
+        symbolKeys.forEach { key ->
+            val own = (key.def as? KeyDef.Appearance.Text)?.displayText ?: return@forEach
+            if (own.length == 1) PunctCaps.show(key, PunctCaps.ofSymbolPage(own, chinese))
+        }
         space.mainText.text = TextKeyboard.spaceLabel(ime)
         space.setSignatureDot(0xB3D97757.toInt(), 3f)
     }

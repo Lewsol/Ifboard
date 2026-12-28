@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  * Ifboard: 长按字母弹出的小窗里放什么。
  * 默认和键帽上标的、滑出来的一样；也可以给每个键自己填，存成一段文本，每行「字母=符号 符号」，等号后面空着就是不带。
+ * 打英文时另有一套的，多记一行「字母~=符号 符号」（旧版本不认识就跳过）。
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
@@ -81,7 +82,7 @@ object LetterLongPress {
     }
 
     /** 按现在的设置来 */
-    fun marksOf(letter: Char, symbol: String, custom: List<String>? = customOf(letter)): List<Mark> {
+    fun marksOf(letter: Char, symbol: String, custom: List<String>? = customNow(letter)): List<Mark> {
         val kb = AppPrefs.getInstance().keyboard
         val dir = kb.swipeSymbolDirection.getValue()
         // 上滑、下滑只能给 26 个字母设
@@ -117,11 +118,28 @@ object LetterLongPress {
 
     fun customOf(letter: Char): List<String>? = custom()[letter.lowercaseChar()]
 
+    @Volatile
+    private var englishCache: Pair<String, Map<Char, List<String>>> = "" to emptyMap()
+
+    private fun english(): Map<Char, List<String>> {
+        val raw = pref.getValue()
+        englishCache.let { if (it.first == raw) return it.second }
+        return parse(raw, "~=").also { englishCache = raw to it }
+    }
+
+    /** 打英文时另外填的；null 是和平时一样 */
+    fun englishOf(letter: Char): List<String>? = english()[letter.lowercaseChar()]
+
+    private fun customNow(letter: Char): List<String>? =
+        customOf(letter)?.let { own -> if (KeySwipeActions.english) englishOf(letter) ?: own else own }
+
     /** @param items 空的是什么都不带；null 是改回默认 */
-    fun setCustom(letter: Char, items: List<String>?) {
+    fun setCustom(letter: Char, items: List<String>?, inEnglish: List<String>? = null) {
         val map = LinkedHashMap(custom())
+        val en = LinkedHashMap(english())
         if (items == null) map.remove(letter) else map[letter] = items
-        pref.setValue(serialize(map))
+        if (items == null || inEnglish.isNullOrEmpty() || inEnglish == items) en.remove(letter) else en[letter] = inEnglish
+        pref.setValue(serialize(map, en))
     }
 
     fun clearCustom() = pref.setValue("")
@@ -130,10 +148,13 @@ object LetterLongPress {
     fun split(text: String): List<String> =
         text.split(Regex("\\s+")).filter { it.isNotEmpty() }.distinct().take(MAX_COUNT)
 
-    internal fun serialize(map: Map<Char, List<String>>) =
-        map.entries.sortedBy { it.key }.joinToString("\n") { (c, items) -> "$c=" + items.joinToString(" ") }
+    internal fun serialize(map: Map<Char, List<String>>, english: Map<Char, List<String>> = emptyMap()): String {
+        fun lines(m: Map<Char, List<String>>, sep: String) =
+            m.entries.sortedBy { it.key }.map { (c, items) -> "$c$sep" + items.joinToString(" ") }
+        return (lines(map, "=") + lines(english, "~=")).joinToString("\n")
+    }
 
-    internal fun parse(raw: String): Map<Char, List<String>> = raw.lineSequence()
-        .filter { it.length >= 2 && it[0] in 'a'..'z' && it[1] == '=' }
-        .associate { it[0] to split(it.substring(2)) }
+    internal fun parse(raw: String, sep: String = "="): Map<Char, List<String>> = raw.lineSequence()
+        .filter { it.length > sep.length && it[0] in 'a'..'z' && it.startsWith(sep, 1) }
+        .associate { it[0] to split(it.substring(1 + sep.length)) }
 }

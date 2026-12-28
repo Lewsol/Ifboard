@@ -10,11 +10,26 @@ object CompletionsStore {
     const val MIN_DIRECT_TRIGGER_LENGTH = 4
     const val MIN_DIRECT_VALUE_LENGTH = 5
 
+    /**
+     * 内容里的换行在文件里存成这个字符（行分隔符），文件仍是一行一条，三端都认；
+     * 读出来的 [Entry.value] 里是普通的换行。
+     */
+    private const val LINE_BREAK = '\u2028'
+
+    fun decodeValue(stored: String): String = stored.replace(LINE_BREAK, '\n')
+
+    private val anyNewline = Regex("\r\n|\r|\n")
+
+    fun encodeValue(value: String): String = value.replace(anyNewline, LINE_BREAK.toString())
+
+    /** 候选栏、列表里只有一行的地方 */
+    fun singleLine(value: String): String = if ('\n' in value) value.replace("\n", " ⏎ ") else value
+
     enum class Separator { EQUALS, TAB }
 
     enum class SortMode(val label: String) {
         DEFAULT("默认顺序"),
-        VALUE_ASC("按词条 A-Z"),
+        VALUE_ASC("按内容 A-Z"),
         TRIGGER_ASC("按触发字母"),
         USAGE_DESC("按使用次数")
     }
@@ -38,11 +53,12 @@ object CompletionsStore {
         }
 
         /** 序列化回 ifb_completions.txt 的单行格式（与 WordLearner / ifb_learn.lua 保持一致） */
-        fun formatLine(): String = if (!isAlias) {
-            value
-        } else when (separator) {
-            Separator.TAB -> "$trigger\t$value"
-            Separator.EQUALS -> "$trigger = $value"
+        fun formatLine(): String {
+            val stored = encodeValue(value)
+            return if (!isAlias) stored else when (separator) {
+                Separator.TAB -> "$trigger\t$stored"
+                Separator.EQUALS -> "$trigger = $stored"
+            }
         }
     }
 
@@ -86,6 +102,18 @@ object CompletionsStore {
             if (ids.isEmpty()) return this
             return copy(lines = lines.filterNot { it is DocLine.Item && it.entry.id in ids })
         }
+
+        /** 把一条挪到 [afterId] 那条的后面（null 是最前面）；注释和认不出的行留在原处 */
+        fun moveAfter(id: Long, afterId: Long?): Document {
+            val order = entries.toMutableList()
+            val moving = order.firstOrNull { it.id == id } ?: return this
+            order.remove(moving)
+            val at = if (afterId == null) 0 else order.indexOfFirst { it.id == afterId } + 1
+            if (afterId != null && at == 0) return this
+            order.add(at, moving)
+            val next = order.iterator()
+            return copy(lines = lines.map { if (it is DocLine.Item) DocLine.Item(next.next()) else it })
+        }
     }
 
     sealed class Validation {
@@ -125,7 +153,7 @@ object CompletionsStore {
                     // 不认识的多列或空列写法，原样保留
                     out += DocLine.Raw(raw)
                 } else {
-                    out += DocLine.Item(Entry(nextId++, value = right, trigger = left, separator = Separator.TAB))
+                    out += DocLine.Item(Entry(nextId++, value = decodeValue(right), trigger = left, separator = Separator.TAB))
                 }
                 continue
             }
@@ -136,7 +164,7 @@ object CompletionsStore {
                 if (left.isEmpty() || right.isEmpty()) {
                     out += DocLine.Raw(raw)
                 } else {
-                    out += DocLine.Item(Entry(nextId++, value = right, trigger = left, separator = Separator.EQUALS))
+                    out += DocLine.Item(Entry(nextId++, value = decodeValue(right), trigger = left, separator = Separator.EQUALS))
                 }
                 continue
             }
@@ -145,7 +173,7 @@ object CompletionsStore {
                 out += DocLine.Raw(raw)
                 continue
             }
-            out += DocLine.Item(Entry(nextId++, value = trimmed, trigger = "", separator = Separator.EQUALS))
+            out += DocLine.Item(Entry(nextId++, value = decodeValue(trimmed), trigger = "", separator = Separator.EQUALS))
         }
         return Document(out, nextId)
     }
@@ -191,8 +219,18 @@ object CompletionsStore {
      */
     fun merge(base: String?, mine: String, current: String): String {
         val baseKeys = if (base.isNullOrBlank()) emptySet() else parseNormalized(base).lines.mapNotNullTo(HashSet(), ::mergeKey)
-        val mineDoc = parseNormalized(mine)
-        val currentDoc = parseNormalized(current)
+        var mineDoc = parseNormalized(mine)
+        var currentDoc = parseNormalized(current)
+        // 只有对面拖过顺序：按对面的顺序来，不然会被这边没动过的顺序盖回去
+        if (!base.isNullOrBlank()) {
+            fun keys(doc: Document) = doc.lines.filterIsInstance<DocLine.Item>().mapNotNull(::mergeKey).distinct()
+            val b = keys(parseNormalized(base)); val m = keys(mineDoc); val c = keys(currentDoc)
+            val common = b.toSet() intersect m.toSet() intersect c.toSet()
+            fun order(list: List<String>) = list.filter { it in common }
+            if (order(m) == order(b) && order(c) != order(b)) {
+                val t = mineDoc; mineDoc = currentDoc; currentDoc = t
+            }
+        }
         val mineKeys = mineDoc.lines.mapNotNullTo(HashSet(), ::mergeKey)
         val currentKeys = currentDoc.lines.mapNotNullTo(HashSet(), ::mergeKey)
         val out = mineDoc.lines.filterTo(ArrayList()) {
@@ -218,13 +256,13 @@ object CompletionsStore {
         val trigger = triggerRaw.trim()
 
         if (value.isEmpty()) {
-            return Validation.Invalid("请输入词条内容")
+            return Validation.Invalid("请输入内容")
         }
-        if (value.contains('\n') || value.contains('\r')) {
-            return Validation.Invalid("词条不能包含换行")
+        if (trigger.isEmpty() && value.contains('\n')) {
+            return Validation.Invalid("多行内容要填触发字母，打字时才找得到")
         }
         if (value.contains('\t')) {
-            return Validation.Invalid("词条不能包含制表符（Tab）")
+            return Validation.Invalid("内容不能包含制表符（Tab）")
         }
 
         if (trigger.isNotEmpty()) {
@@ -245,19 +283,19 @@ object CompletionsStore {
             }
         } else {
             if (value.startsWith("#")) {
-                return Validation.Invalid("# 开头的词条要填写触发字母，否则会被当成注释")
+                return Validation.Invalid("# 开头的内容要填写触发字母，否则会被当成注释")
             }
             if (value.contains(" = ")) {
-                return Validation.Invalid("词条含 \" = \" 时，请填写触发字母避免解析歧义")
+                return Validation.Invalid("内容含 \" = \" 时，请填写触发字母避免解析歧义")
             }
             if (value.length < MIN_DIRECT_VALUE_LENGTH) {
                 return Validation.Invalid(
-                    "不填触发字母时，词条至少需要 $MIN_DIRECT_VALUE_LENGTH 个字符（打前 4 个字母出现）；或填写 $MIN_ALIAS_LENGTH 位以上触发字母"
+                    "不填触发字母时，内容至少需要 $MIN_DIRECT_VALUE_LENGTH 个字符（打前 4 个字母出现）；或填写 $MIN_ALIAS_LENGTH 位以上触发字母"
                 )
             }
             val first4 = value.take(MIN_DIRECT_TRIGGER_LENGTH)
             if (first4.any { it.code > 0x7F || it.isWhitespace() }) {
-                return Validation.Invalid("中文或含空格词条请填写英文/数字触发字母（例如 dz、mail）")
+                return Validation.Invalid("中文或含空格的内容请填写英文/数字触发字母（例如 dz、mail）")
             }
         }
 
@@ -267,11 +305,11 @@ object CompletionsStore {
             it.effectiveTrigger == normalizedTrigger && it.value.equals(value, ignoreCase = false)
         }
         if (exactDuplicate) {
-            return Validation.Invalid("已存在相同的词条与触发字母")
+            return Validation.Invalid("已经有一条一样的了")
         }
 
         val sameTriggerWarning = if (trigger.isNotEmpty() && others.any { it.isAlias && it.effectiveTrigger == normalizedTrigger }) {
-            "已有其他词条使用「$normalizedTrigger」，候选栏会同时展示"
+            "已有其他常用语使用「$normalizedTrigger」，候选栏会同时展示"
         } else {
             null
         }
@@ -325,15 +363,15 @@ object CompletionsStore {
         if (tabIdx > 0) {
             val l = line.substring(0, tabIdx).trim()
             val r = line.substring(tabIdx + 1).trim()
-            return if (l.isNotEmpty() && r.isNotEmpty()) Triple(l, r, Separator.TAB) else null
+            return if (l.isNotEmpty() && r.isNotEmpty()) Triple(l, decodeValue(r), Separator.TAB) else null
         }
         val eqIdx = line.indexOf(" = ")
         if (eqIdx > 0) {
             val l = line.substring(0, eqIdx).trim()
             val r = line.substring(eqIdx + 3).trim()
-            return if (l.isNotEmpty() && r.isNotEmpty()) Triple(l, r, Separator.EQUALS) else null
+            return if (l.isNotEmpty() && r.isNotEmpty()) Triple(l, decodeValue(r), Separator.EQUALS) else null
         }
-        return Triple("", line, Separator.EQUALS)
+        return Triple("", decodeValue(line), Separator.EQUALS)
     }
 
     /** 导出全部词条为纯文本（适合复制分享或另存为文件） */

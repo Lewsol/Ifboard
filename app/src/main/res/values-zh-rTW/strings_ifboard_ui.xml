@@ -158,4 +158,11 @@
     <string name="ifb_number_strip">數字鍵盤左邊的符號</string>
     <string name="ifb_t9_strip">九鍵左邊的標點</string>
     <string name="ifb_strip_hint">用空格隔開，從上到下排</string>
+    <string name="ifb_candidate_weight">候選字粗細</string>
+    <string name="ifb_candidate_weight_normal">一般</string>
+    <string name="ifb_candidate_weight_medium">稍粗</string>
+    <string name="ifb_candidate_weight_bold">粗</string>
+    <string name="ifb_email_suffix">打出 @ 後提示郵箱後綴</string>
+    <string name="ifb_route_email_suffix">郵箱後綴</string>
+    <string name="ifb_symbol_page_chinese">打中文時 ?123 頁出中文標點</string>
 </resources>

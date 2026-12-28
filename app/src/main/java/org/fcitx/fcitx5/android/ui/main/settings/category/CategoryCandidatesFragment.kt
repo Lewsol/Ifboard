@@ -28,6 +28,7 @@ class CategoryCandidatesFragment : CategoryPreferenceFragment(
                 prefs.keyboard,
                 "horizontal_candidate_style",
                 "ifb_candidate_font_size",
+                "ifb_candidate_weight",
                 "ifb_candidate_show_pinyin",
                 "ifb_preedit_inline",
                 "expanded_candidate_style",

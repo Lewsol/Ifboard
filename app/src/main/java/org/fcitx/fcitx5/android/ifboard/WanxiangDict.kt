@@ -94,6 +94,8 @@ object WanxiangDict {
         data object Idle : State()
         data class Downloading(val done: Long, val total: Long = SIZE) : State()
         data object Converting : State()
+        /** 正在换回雾凇 */
+        data object Restoring : State()
         data class Failed(val message: String) : State()
     }
 
@@ -448,7 +450,7 @@ object WanxiangDict {
         if (busy) return
         val app = ctx.applicationContext
         // 必须先离开 Idle：StateFlow 前后值相同就不通知，词库页会一直显示旧状态
-        _state.value = State.Converting
+        _state.value = State.Restoring
         job = FcitxApplication.getInstance().coroutineScope.launch {
             try { withContext(Dispatchers.IO) { work.withLock {
                 val wasActive = active(app)

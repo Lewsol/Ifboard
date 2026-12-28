@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.ifboard.ContextSuggest
 import org.fcitx.fcitx5.android.ifboard.GrammarModel
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
 import org.fcitx.fcitx5.android.ifboard.RimeIceDict
@@ -37,13 +38,17 @@ import org.fcitx.fcitx5.android.utils.navigateWithAnim
 
 class CategoryDictionaryFragment : CategoryPreferenceFragment() {
 
+    override val canTryKeyboard get() = true
+
     private val args by lazyRoute<SettingsRoute.CategoryDictionary>()
 
     private var chineseDictPref: Preference? = null
+    private var emailPref: Preference? = null
     private var rimeIcePref: Preference? = null
     private var wanxiangUpdatePref: Preference? = null
     private var gramStatusPref: Preference? = null
     private var gramDeletePref: Preference? = null
+    private var contextPref: androidx.preference.SwitchPreferenceCompat? = null
     private var predictAmount: Preference? = null
     private var predictLearn: Preference? = null
     private var predictHidden: Preference? = null
@@ -105,10 +110,10 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             ) { onWanxiangUpdateClick() }
         }
 
-        screen.addSection("万象语法模型") {
+        screen.addSection("语法模型") {
             gramStatusPref = addKeyedPreference(
                 key = "ifb_gram_status",
-                title = "万象语法模型"
+                title = "语法模型"
             ) { onGramStatusClick() }
 
             addKeyedPreference(
@@ -117,10 +122,13 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                 summary = "可以在后台下载，中断了会接着下"
             ) { checkGramUpdate() }
 
+            contextPref = switch(ContextSuggest.PREF, "参考刚打的字", CONTEXT_NOTE, false) { ContextSuggest.set(ctx, it) }
+                .also { addPreference(it) }
+
             gramDeletePref = addKeyedPreference(
                 key = "ifb_gram_delete",
                 title = "删除语法模型",
-                summary = "腾出约 400 MB"
+                summary = "腾出它占的空间"
             ) {
                 AlertDialog.Builder(ctx)
                     .setTitle("删除语法模型？")
@@ -164,10 +172,13 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
         screen.addSection("补全与短语") {
             addKeyedPreference(
                 key = "ifb_dict_completions",
-                title = "个人补全词条",
+                title = "常用语",
                 summary = "邮箱、地址等，打出前 4 个字母就出现在候选里"
             ) {
                 ctx.startActivity(android.content.Intent(ctx, org.fcitx.fcitx5.android.ifboard.CompletionsActivity::class.java))
+            }
+            emailPref = addKeyedPreference(key = "ifb_dict_email_suffix", title = "邮箱后缀") {
+                navigateWithAnim(SettingsRoute.EmailSuffix)
             }
             addKeyedPreference(
                 key = "ifb_dict_learned_words",
@@ -250,6 +261,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
     }
 
     private fun renderAll() {
+        emailPref?.summary = if (org.fcitx.fcitx5.android.ifboard.EmailSuffix.enabled) "已打开，打完「名字@」就提示" else "已关闭"
         renderGram(GrammarModel.state.value)
         renderChineseDict(WanxiangDict.state.value)
         renderRimeIce(RimeIceDict.state.value)
@@ -264,6 +276,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                 "正在下载万象词库 $pct%（${UpdateUi.formatSize(s.done)} / ${UpdateUi.formatSize(s.total)}），点按可取消"
             }
             s is WanxiangDict.State.Converting -> "正在转换并应用万象词库，编译完会自动生效…"
+            s is WanxiangDict.State.Restoring -> "正在换回雾凇词库，编译完会自动生效…"
             s is WanxiangDict.State.Failed -> "万象词库操作失败：${s.message}。点按重试"
             d == null -> "正在读取…"
             d.wxActive -> {
@@ -305,6 +318,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                 "正在下载万象词库 $pct%（${UpdateUi.formatSize(s.done)} / ${UpdateUi.formatSize(s.total)}），点按可取消"
             }
             is WanxiangDict.State.Converting -> "正在校验并转换万象词库…"
+            is WanxiangDict.State.Restoring -> "正在换回雾凇词库…"
             is WanxiangDict.State.Failed -> "上次失败：${s.message}。点按重新检查"
             is WanxiangDict.State.Idle -> disk?.let { d ->
                 val ver = d.wxVersion
@@ -524,6 +538,11 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
 
     private fun renderGram(s: GrammarModel.State) {
         val d = disk
+        contextPref?.let {
+            val ready = d?.gramInstalled == true
+            it.isEnabled = ready
+            it.summary = if (ready || d == null) CONTEXT_NOTE else "要先装上面的语法模型。$CONTEXT_NOTE"
+        }
         when (s) {
             is GrammarModel.State.Checking -> {
                 gramStatusPref?.summary = "正在连接官方发布页…"
@@ -531,7 +550,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             }
             is GrammarModel.State.Downloading -> {
                 gramStatusPref?.summary =
-                    "正在下载 ${GrammarModel.mb(s.done)} / ${GrammarModel.mb(s.total)}（${s.done * 100 / s.total.coerceAtLeast(1)}%），点按可取消"
+                    "${GrammarModel.loading.after("正在下载")} ${GrammarModel.mb(s.done)} / ${GrammarModel.mb(s.total)}（${s.done * 100 / s.total.coerceAtLeast(1)}%），点按可取消"
                 gramDeletePref?.isEnabled = false
             }
             is GrammarModel.State.Verifying -> {
@@ -548,9 +567,9 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                     "正在读取…"
                 } else if (installed) {
                     val v = d.gramVersion?.take(10)
-                    "已安装（${GrammarModel.mb(d.gramSize)}${if (v != null) "，官方 $v 版" else ""}）"
+                    "${GrammarModel.Kind.ofSize(d.gramSize).label}（${GrammarModel.mb(d.gramSize)}${if (v != null) "，$v 版" else ""}）。点按可以换一个"
                 } else {
-                    "未下载。点按下载（约 400 MB，建议连接 Wi-Fi）"
+                    "没装也能打字，装了打整句更会选词。点按选一个下载"
                 }
                 gramDeletePref?.isEnabled = installed && !GrammarModel.busy
             }
@@ -567,47 +586,69 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                 .setNegativeButton("继续下载", null)
                 .create()
                 .showWarm(destructive = true)
-            !GrammarModel.installed(ctx) -> UpdateUi.confirmDownload(
-                ctx = ctx,
-                title = "下载万象语法模型",
-                sizeBytes = 402L * 1024 * 1024,
-                detail = "语法模型可大幅提升整句长句联想准确度。下载支持后台保活与断点续传。"
-            ) {
-                GrammarModel.start(ctx)
-            }
-            else -> checkGramUpdate()
+            else -> chooseGram()
         }
+    }
+
+    /** 两个里挑一个。装着的那个打勾，点它是检查更新 */
+    private fun chooseGram() {
+        val ctx = requireContext()
+        val now = GrammarModel.installedKind(ctx)
+        val kinds = GrammarModel.Kind.entries
+        val items = kinds.map { kind ->
+            val note = if (kind == GrammarModel.Kind.QWEN) "省空间，准确率接近万象，建议配雾凇词库。LufsX 制作，GPL-3.0，只能从 GitHub 下载"
+            else "打整句最准，配万象词库最好。amzxyz 制作，GitHub 连不上会换国内镜像"
+            WarmPaperUi.choice(ctx, "${kind.label} · ${kind.sizeText}", note)
+        }
+        AlertDialog.Builder(ctx)
+            .setTitle("用哪个语法模型")
+            .setSingleChoiceItems(items.toTypedArray(), kinds.indexOf(now)) { d, i ->
+                d.dismiss()
+                val kind = kinds[i]
+                if (kind == now) return@setSingleChoiceItems checkGramUpdate()
+                val warn = if (kind == GrammarModel.Kind.QWEN && WanxiangDict.active(ctx))
+                    "你现在用的是万象词库，配万象模型更合适；想用小模型，建议把词库换成雾凇。\n\n" else ""
+                UpdateUi.confirmDownload(
+                    ctx = ctx,
+                    title = kind.after("下载"),
+                    sizeBytes = kind.size,
+                    detail = warn + "可以在后台下载，中断了会接着下。" +
+                        if (now != null) "下载好以后才换过去，${now.after("原来的")}随后删掉。" else ""
+                ) { GrammarModel.start(ctx, kind) }
+            }
+            .setNegativeButton("取消", null)
+            .create()
+            .showWarm()
     }
 
     private fun checkGramUpdate() {
         val ctx = requireContext()
         if (GrammarModel.busy) return
+        val kind = GrammarModel.installedKind(ctx) ?: return chooseGram()
         Toast.makeText(ctx, "正在检查…", Toast.LENGTH_SHORT).show()
         viewLifecycleOwner.lifecycleScope.launch {
-            runCatching { GrammarModel.fetchRemote() }
+            runCatching { GrammarModel.fetchRemote(kind) }
                 .onSuccess { r ->
                     if (!GrammarModel.isNewer(ctx, r)) {
                         renderGram(GrammarModel.state.value)
-                        Toast.makeText(ctx, "语法模型已是最新（官方 ${r.updated.take(10)} 版）", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, "${kind.label}已是最新（${r.updated.take(10)} 版）", Toast.LENGTH_SHORT).show()
                         return@onSuccess
                     }
-                    val installed = GrammarModel.installed(ctx)
                     AlertDialog.Builder(ctx)
-                        .setTitle(if (installed) "语法模型有新版本" else "下载语法模型")
+                        .setTitle("${kind.label}有新版本")
                         .setMessage(
-                            "官方 ${r.updated.take(10)} 版，${GrammarModel.mb(r.size)}，来源：${r.source}。" +
-                                (if (installed) "\n\n下载完成前继续使用旧模型，完成后自动替换。" else "") +
-                                "\n\n建议连接 Wi-Fi 后下载。"
+                            "${r.updated.take(10)} 版，${GrammarModel.mb(r.size)}，来源：${r.source}。" +
+                                "\n\n下载完成前继续使用旧模型，完成后自动替换。\n\n建议连接 Wi-Fi 后下载。"
                         )
-                        .setPositiveButton(if (installed) "更新" else "下载") { _, _ ->
+                        .setPositiveButton("更新") { _, _ ->
                             UpdateUi.confirmDownload(
                                 ctx = ctx,
-                                title = if (installed) "更新万象语法模型" else "下载万象语法模型",
+                                title = kind.after("更新"),
                                 sizeBytes = r.size,
-                                detail = "官方 ${r.updated.take(10)} 版（来源：${r.source}）。",
+                                detail = "${r.updated.take(10)} 版（来源：${r.source}）。",
                                 alreadyConfirmedSize = true
                             ) {
-                                GrammarModel.start(ctx)
+                                GrammarModel.start(ctx, kind)
                             }
                         }
                         .setNegativeButton("以后再说", null)
@@ -685,5 +726,9 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
                 renderPredict()
             }
             .setNegativeButton("取消", null).create().showWarm(destructive = true)
+    }
+
+    private companion object {
+        const val CONTEXT_NOTE = "一个词一个词地打时，会看你刚打出的字来排候选，更准。同样的拼音，候选顺序可能随前文变化"
     }
 }

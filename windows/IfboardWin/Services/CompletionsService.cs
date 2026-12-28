@@ -16,8 +16,28 @@ public static class CompletionsService
     public const int MinTriggerLength = 2;
     public const int MaxTriggerLength = 32;
     public const int MinDirectTriggerPrefix = 4;
+    /// <summary>单行文件里用来保存内容换行的分隔符（三端共用约定）</summary>
+    public const char LineSeparator = '\u2028';
 
     private static readonly Regex TriggerRegex = new(@"^[A-Za-z][A-Za-z0-9\-_'@\.]*$", RegexOptions.Compiled);
+
+    /// <summary>写入文件前把各种换行换成 U+2028，保证文件仍是一行一条</summary>
+    public static string EncodeNewlines(string value) =>
+        value.Replace("\r\n", "\u2028", StringComparison.Ordinal)
+             .Replace('\n', '\u2028')
+             .Replace('\r', '\u2028');
+
+    /// <summary>读出后把 U+2028 还原成 \n</summary>
+    public static string DecodeNewlines(string value) =>
+        value.Replace(LineSeparator, '\n');
+
+    /// <summary>把编辑框里的 \r\n / \r 统一成 \n，避免不同换行符影响查重与比较</summary>
+    public static string NormalizeNewlines(string value) =>
+        value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
+    /// <summary>列表和提示里的单行展示：换行处显示「 ⏎ 」</summary>
+    public static string FormatSingleLine(string value) =>
+        DecodeNewlines(NormalizeNewlines(value)).Replace("\n", " ⏎ ");
 
     public sealed record Entry(string Value, string? Trigger)
     {
@@ -32,6 +52,46 @@ public static class CompletionsService
     public static string FilePath(string? rimeDir = null) =>
         Path.Combine(rimeDir ?? Paths.RimeUserDir, LearnLua.CompletionsFile);
 
+    private static Entry? TryParseLine(string rawLine)
+    {
+        var s = rawLine.Trim();
+        if (s.Length == 0 || s.StartsWith('#')) return null;
+
+        // 「缩写<Tab>内容」或「缩写 = 内容」
+        string? trig = null;
+        string? val = null;
+
+        var tabIdx = s.IndexOf('\t');
+        if (tabIdx > 0)
+        {
+            var left = s[..tabIdx].Trim();
+            var right = s[(tabIdx + 1)..].Trim();
+            if (left.Length > 0 && right.Length > 0)
+            {
+                trig = left;
+                val = right;
+            }
+        }
+        if (trig == null)
+        {
+            var eqIdx = s.IndexOf(" = ", StringComparison.Ordinal);
+            if (eqIdx > 0)
+            {
+                var left = s[..eqIdx].Trim();
+                var right = s[(eqIdx + 3)..].Trim();
+                if (left.Length > 0 && right.Length > 0)
+                {
+                    trig = left;
+                    val = right;
+                }
+            }
+        }
+
+        if (trig != null && val != null)
+            return new Entry(DecodeNewlines(val), trig.ToLowerInvariant());
+        return new Entry(DecodeNewlines(s), null);
+    }
+
     /// <summary>解析 ifb_completions.txt 文本（与 ifb_learn.lua 的 reload_manual 逻辑逐行一致）</summary>
     public static List<Entry> Parse(string? text)
     {
@@ -39,45 +99,11 @@ public static class CompletionsService
         if (string.IsNullOrEmpty(text)) return list;
 
         var raw = text.TrimStart('\uFEFF');
+        // 只能按 \r\n / \n 拆行，不能按 U+2028 拆（U+2028 代表单条内容里的换行）
         foreach (var rawLine in raw.Split(["\r\n", "\n"], StringSplitOptions.None))
         {
-            var s = rawLine.Trim();
-            if (s.Length == 0 || s.StartsWith('#')) continue;
-
-            // 「缩写<Tab>内容」或「缩写 = 内容」
-            string? trig = null;
-            string? val = null;
-
-            var tabIdx = s.IndexOf('\t');
-            if (tabIdx > 0)
-            {
-                var left = s[..tabIdx].Trim();
-                var right = s[(tabIdx + 1)..].Trim();
-                if (left.Length > 0 && right.Length > 0)
-                {
-                    trig = left;
-                    val = right;
-                }
-            }
-            if (trig == null)
-            {
-                var eqIdx = s.IndexOf(" = ", StringComparison.Ordinal);
-                if (eqIdx > 0)
-                {
-                    var left = s[..eqIdx].Trim();
-                    var right = s[(eqIdx + 3)..].Trim();
-                    if (left.Length > 0 && right.Length > 0)
-                    {
-                        trig = left;
-                        val = right;
-                    }
-                }
-            }
-
-            if (trig != null && val != null)
-                list.Add(new Entry(val, trig.ToLowerInvariant()));
-            else
-                list.Add(new Entry(s, null));
+            if (TryParseLine(rawLine) is { } entry)
+                list.Add(entry);
         }
 
         return list;
@@ -95,7 +121,7 @@ public static class CompletionsService
         }
         foreach (var e in entries)
         {
-            var val = (e.Value ?? "").Trim();
+            var val = EncodeNewlines((e.Value ?? "").Trim());
             if (val.Length == 0) continue;
             var trig = e.Trigger?.Trim();
             if (!string.IsNullOrEmpty(trig))
@@ -118,7 +144,7 @@ public static class CompletionsService
         var s = rawLine.Trim().Trim('\uFEFF');
         if (s.Length == 0) return null;
         if (s.StartsWith('#')) return "#\0" + s;
-        var e = Parse(s)[0];
+        if (TryParseLine(s) is not { } e) return null;
         return $"{e.Trigger?.ToLowerInvariant() ?? ""}\0{e.Value}";
     }
 
@@ -167,7 +193,20 @@ public static class CompletionsService
             lines.Select(MergeKey).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var mineLines = LinesOf(mine);
         var currentLines = LinesOf(current);
-        var baseKeys = Keys(LinesOf(baseText));
+        var baseLines = LinesOf(baseText);
+        var baseKeys = Keys(baseLines);
+        // 只有对面拖过顺序：按对面的顺序来，不然会被这边没动过的顺序盖回去
+        if (baseLines.Count > 0)
+        {
+            var common = Keys(baseLines);
+            common.IntersectWith(Keys(mineLines));
+            common.IntersectWith(Keys(currentLines));
+            List<string> Order(List<string> lines) =>
+                lines.Where(IsWord).Select(MergeKey).OfType<string>().Where(common.Contains).Distinct().ToList();
+            var was = Order(baseLines);
+            if (Order(mineLines).SequenceEqual(was) && !Order(currentLines).SequenceEqual(was))
+                (mineLines, currentLines) = (currentLines, mineLines);
+        }
         var mineKeys = Keys(mineLines);
         var currentKeys = Keys(currentLines);
         var result = mineLines
@@ -201,6 +240,86 @@ public static class CompletionsService
         return merged;
     }
 
+    /// <summary>把列表里第 fromIndex 条移到 toIndex；索引越界或相同时返回原顺序副本</summary>
+    public static List<Entry> MoveEntry(IReadOnlyList<Entry> entries, int fromIndex, int toIndex)
+    {
+        var result = new List<Entry>(entries);
+        if (fromIndex < 0 || fromIndex >= result.Count ||
+            toIndex < 0 || toIndex >= result.Count ||
+            fromIndex == toIndex)
+        {
+            return result;
+        }
+        var item = result[fromIndex];
+        result.RemoveAt(fromIndex);
+        result.Insert(toIndex, item);
+        return result;
+    }
+
+    /// <summary>把拖放插入槽位（移除前 0..count）换算成移除后的目标索引（0..count-1）</summary>
+    public static int ResolveDropTargetIndex(int fromIndex, int insertIndex, int count)
+    {
+        if (count <= 0) return 0;
+        var target = fromIndex < insertIndex ? insertIndex - 1 : insertIndex;
+        return Math.Clamp(target, 0, count - 1);
+    }
+
+    /// <summary>
+    /// 把原文里第 fromIndex 条常用语移到第 toIndex 条的位置（仅计可解析条目）。
+    /// 注释行、空行与认不出的行留在原来的行号不动，条目按新顺序填回原槽位并保留原写法。
+    /// </summary>
+    public static string ReorderText(string? text, int fromIndex, int toIndex)
+    {
+        if (string.IsNullOrEmpty(text)) return text ?? "";
+
+        var raw = text.TrimStart('\uFEFF');
+        var nl = raw.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var hasTrailingNewline = raw.EndsWith('\n');
+        var body = raw;
+        if (body.EndsWith("\r\n", StringComparison.Ordinal)) body = body[..^2];
+        else if (body.EndsWith('\n')) body = body[..^1];
+
+        var lines = body.Split(["\r\n", "\n"], StringSplitOptions.None);
+        var slots = new List<int>();
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (TryParseLine(lines[i]) != null)
+                slots.Add(i);
+        }
+
+        if (fromIndex < 0 || fromIndex >= slots.Count ||
+            toIndex < 0 || toIndex >= slots.Count ||
+            fromIndex == toIndex)
+        {
+            return text;
+        }
+
+        var slotLines = new List<string>(slots.Count);
+        foreach (var idx in slots) slotLines.Add(lines[idx]);
+
+        var moved = slotLines[fromIndex];
+        slotLines.RemoveAt(fromIndex);
+        slotLines.Insert(toIndex, moved);
+
+        for (var i = 0; i < slots.Count; i++)
+            lines[slots[i]] = slotLines[i];
+
+        return string.Join(nl, lines) + (hasTrailingNewline ? nl : "");
+    }
+
+    /// <summary>
+    /// 把调整后的顺序写回磁盘：注释行、空行与认不出的行留在原处，同时合并期间云端同步进来的改动。
+    /// </summary>
+    public static string ApplyReorder(string baseText, int fromIndex, int toIndex, string? rimeDir = null)
+    {
+        var reordered = ReorderText(baseText, fromIndex, toIndex);
+        var merged = Merge(baseText, reordered, ReadText(rimeDir));
+        var path = FilePath(rimeDir);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        SettingsSyncEngine.WriteAtomically(path, new UTF8Encoding(false).GetBytes(merged), 0L);
+        return merged;
+    }
+
     public static void Save(IEnumerable<Entry> entries, string? rimeDir = null)
     {
         var path = FilePath(rimeDir);
@@ -210,23 +329,23 @@ public static class CompletionsService
         SettingsSyncEngine.WriteAtomically(path, new UTF8Encoding(false).GetBytes(content), 0L);
     }
 
-    /// <summary>实时校验添加 / 编辑窗口的词条与触发字母</summary>
+    /// <summary>实时校验添加 / 编辑窗口的常用语与触发字母</summary>
     public static ValidationResult Validate(
         string? rawValue,
         string? rawTrigger,
         IReadOnlyList<Entry>? existing = null,
         Entry? editingOriginal = null)
     {
-        var val = (rawValue ?? "").Trim();
+        var val = DecodeNewlines(NormalizeNewlines((rawValue ?? "").Trim()));
         var trig = (rawTrigger ?? "").Trim();
 
         if (val.Length == 0)
-            return new(false, "请填写词条内容（例如邮箱、常用地址或固定短语）。", null, null);
-        if (val.Contains('\r') || val.Contains('\n'))
-            return new(false, "词条内容不能包含换行符。", null, null);
+            return new(false, "请填写常用语内容（例如邮箱、常用地址或固定短语）。", null, null);
         if (val.Contains('\t'))
-            return new(false, "词条内容不能包含 Tab 制表符。", null, null);
+            return new(false, "内容不能包含 Tab 制表符。", null, null);
 
+        var isMultiline = val.Contains('\n');
+        var displayVal = FormatSingleLine(val);
         string? warning = null;
         string preview;
 
@@ -241,18 +360,21 @@ public static class CompletionsService
 
             var lowerTrig = trig.ToLowerInvariant();
             preview = lowerTrig.Length >= 3
-                ? $"输入「{lowerTrig[..3]}」或完整「{lowerTrig}」时，候选将提示：{val}"
-                : $"输入「{lowerTrig}」时，候选将提示：{val}";
+                ? $"输入「{lowerTrig[..3]}」或完整「{lowerTrig}」时，候选将提示：{displayVal}"
+                : $"输入「{lowerTrig}」时，候选将提示：{displayVal}";
         }
         else
         {
-            // 未填写触发字母：直接以词条本身前 4 位匹配，须为字母开头的英文/邮箱等
+            // 多行内容没法靠正文前 4 个字母匹配，必须填写触发字母
+            if (isMultiline)
+                return new(false, "多行内容要填触发字母，打字时才找得到", null, null);
+            // 未填写触发字母：直接以内容本身前 4 位匹配，须为字母开头的英文/邮箱等
             if (val.Length <= MinDirectTriggerPrefix)
-                return new(false, "未填触发字母时，词条长度需要超过 4 个字符；短词条请填写「触发字母」。", null, null);
+                return new(false, "未填触发字母时，内容长度需要超过 4 个字符；较短内容请填写「触发字母」。", null, null);
             var prefix = val[..MinDirectTriggerPrefix];
             if (!TriggerRegex.IsMatch(prefix))
-                return new(false, "中文或符号开头的词条请填写「触发字母」（例如 mail、addr），否则无法按字母触发。", null, null);
-            preview = $"输入前 4 位「{prefix.ToLowerInvariant()}」时，候选将提示：{val}";
+                return new(false, "中文或符号开头的内容请填写「触发字母」（例如 mail、addr），否则无法按字母触发。", null, null);
+            preview = $"输入前 4 位「{prefix.ToLowerInvariant()}」时，候选将提示：{displayVal}";
         }
 
         if (existing != null)
@@ -261,14 +383,14 @@ public static class CompletionsService
             foreach (var item in existing)
             {
                 if (editingOriginal != null && ReferenceEquals(item, editingOriginal)) continue;
-                if (string.Equals(item.Value, val, StringComparison.Ordinal) &&
+                if (string.Equals(DecodeNewlines(NormalizeNewlines(item.Value)), val, StringComparison.Ordinal) &&
                     string.Equals(item.Trigger ?? "", normTrig ?? "", StringComparison.OrdinalIgnoreCase))
                 {
-                    return new(false, "已存在完全相同的词条和触发字母。", null, null);
+                    return new(false, "已存在完全相同的常用语和触发字母。", null, null);
                 }
                 if (normTrig != null && string.Equals(item.Trigger, normTrig, StringComparison.OrdinalIgnoreCase))
                 {
-                    warning = $"提示：触发字母「{normTrig}」已对应「{item.Value}」，输入时两条会一起出现在候选里。";
+                    warning = $"提示：触发字母「{normTrig}」已对应「{FormatSingleLine(item.Value)}」，输入时两条会一起出现在候选里。";
                 }
             }
         }

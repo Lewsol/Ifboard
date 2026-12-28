@@ -165,4 +165,11 @@
     <string name="ifb_number_strip">数字键盘左边的符号</string>
     <string name="ifb_t9_strip">九键左边的标点</string>
     <string name="ifb_strip_hint">用空格隔开，从上到下排</string>
+    <string name="ifb_candidate_weight">候选字粗细</string>
+    <string name="ifb_candidate_weight_normal">常规</string>
+    <string name="ifb_candidate_weight_medium">稍粗</string>
+    <string name="ifb_candidate_weight_bold">粗</string>
+    <string name="ifb_email_suffix">打出 @ 后提示邮箱后缀</string>
+    <string name="ifb_route_email_suffix">邮箱后缀</string>
+    <string name="ifb_symbol_page_chinese">打中文时 ?123 页出中文标点</string>
 </resources>

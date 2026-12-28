@@ -50,4 +50,31 @@ class KeySwipeActionsTest {
     fun commandIdsAreUnique() {
         assertEquals(KeySwipeCommand.entries.size, KeySwipeCommand.entries.map { it.id }.toSet().size)
     }
+
+    @Test
+    fun englishTextIsKeptApartSoOldVersionsStillReadTheRest() {
+        val main = mapOf('a' to KeySwipeBinding.Text("。", en = "."), 'b' to KeySwipeBinding.Text("\\甲\n乙", en = "x\\n\ny"))
+        val up = mapOf('a' to KeySwipeBinding.Text("？", en = "?"), 'b' to KeySwipeBinding.Text("好"))
+        val raw = KeySwipeActions.serialize(main, up)
+        assertEquals(main, KeySwipeActions.parse(raw))
+        assertEquals(up, KeySwipeActions.parse(raw, up = true))
+        // 旧版本只认第二个字符是「=」或接着「^=」的行
+        val seenByOld = raw.lines().filter { it[1] == '=' || it.startsWith("^=", 1) }
+        assertEquals(4, seenByOld.size)
+        // 没填英文的，存下来和以前一个字都不差
+        assertEquals("a=text:x", KeySwipeActions.serialize(mapOf('a' to KeySwipeBinding.Text("x"))))
+        // 只剩英文那行、或者前面是别的动作：不认
+        assertTrue(KeySwipeActions.parse("a~=text:x").isEmpty())
+        assertEquals(KeySwipeBinding.Command(KeySwipeCommand.Copy), KeySwipeActions.parse("a=copy\na~=text:x")['a'])
+    }
+
+    @Test
+    fun languageDecidesWhichTextComesOut() {
+        val b = KeySwipeBinding.Text("。", en = ".")
+        assertEquals(KeySwipeBinding.Text("。"), KeySwipeActions.inLanguage(b, english = false))
+        assertEquals(KeySwipeBinding.Text("."), KeySwipeActions.inLanguage(b, english = true))
+        val same = KeySwipeBinding.Text("谢谢")
+        assertEquals(same, KeySwipeActions.inLanguage(same, english = true))
+        assertEquals(null, KeySwipeActions.inLanguage(null, english = true))
+    }
 }

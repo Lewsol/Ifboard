@@ -625,6 +625,9 @@ class TextKeyboard(
 
     /** 逗号、句号键现在打出来的是不是中文标点 */
     private var chinesePunct = false
+
+    /** 键帽上的小字是按哪种语言标的；null 是还没标过 */
+    private var hintEnglish: Boolean? = null
     private var shownIme: InputMethodEntry? = null
 
     @Keep
@@ -636,8 +639,11 @@ class TextKeyboard(
 
     private fun updatePunct(ime: InputMethodEntry) {
         val on = !tempEnglish && PunctCaps.chinese(ime)
-        if (on == chinesePunct) return
+        val english = tempEnglish || LangGlyph.stateOf(ime) == false
+        if (on == chinesePunct && english == hintEnglish) return
         chinesePunct = on
+        hintEnglish = english
+        KeySwipeActions.english = english
         updatePunctuationKeys()
     }
 

@@ -19,6 +19,7 @@ import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.daemon.launchOnReady
+import org.fcitx.fcitx5.android.ifboard.EmailSuffix
 import org.fcitx.fcitx5.android.ifboard.LanguagePacks
 import org.fcitx.fcitx5.android.ifboard.WordLearner
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
@@ -181,10 +182,16 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             }
             return@KeyActionListener
         }
-        if (it is KeyAction.LayoutSwitchAction) {
-            switchLayout(it.act)
-        } else {
-            commonKeyActionListener.listener.onKeyAction(it, source)
+        val symbols = currentKeyboard as? GboardSymbolKeyboard
+        when {
+            it is KeyAction.LayoutSwitchAction -> switchLayout(it.act)
+            it is KeyAction.CommitAction && symbols?.chinese == true -> {
+                val before = service.currentInputConnection?.getTextBeforeCursor(1, 0)?.lastOrNull()
+                commonKeyActionListener.listener.onKeyAction(
+                    it.copy(text = PunctCaps.typedOnSymbolPage(it.text, before, chinese = true)), source
+                )
+            }
+            else -> commonKeyActionListener.listener.onKeyAction(it, source)
         }
     }
 
@@ -207,16 +214,41 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
     private fun updateTokenCompletion() {
         if (glideAltWord != null) return
-        val hit = if (!windowManager.isAttached(this) || preeditActive ||
-            !WordLearner.allowedFor(service.currentInputEditorInfo)
-        ) null else service.currentInputConnection?.getTextBeforeCursor(64, 0)?.let {
-            val ime = fcitx.runImmediately { inputMethodEntryCached }
-            LanguagePacks.completeBeforeCursor(context, ime.uniqueName, it) ?: WordLearner.completeToken(it)
+        if (!windowManager.isAttached(this)) return clearTokenCompletion()
+        val info = service.currentInputEditorInfo
+        val learn = !preeditActive && WordLearner.allowedFor(info)
+        val mail = EmailSuffix.enabled
+        val before = (if (learn || mail) service.currentInputConnection?.getTextBeforeCursor(64, 0) else null)
+            ?: return clearTokenCompletion()
+        val ime = fcitx.runImmediately { inputMethodEntryCached }.uniqueName
+        val hit = if (!learn) null
+        else LanguagePacks.completeBeforeCursor(context, ime, before) ?: WordLearner.completeToken(before)
+        // 中文键盘接着打字母就是在打拼音，候选栏要让出来
+        val suffix = EmailSuffix.onText(context, info, before)
+            ?.takeIf { !preeditActive || ime.startsWith("keyboard-") }
+        if (hit == null && suffix == null) return clearTokenCompletion()
+        val words = hit?.second.orEmpty()
+        val domains = suffix?.second.orEmpty().filter { d -> words.none { it.endsWith("@$d", ignoreCase = true) } }
+        tokenShown = hit?.first ?: suffix?.first
+        bar.showCompletions(words + domains) { word ->
+            if (hit != null && word in words) replaceToken(hit.first, word)
+            else if (suffix != null) finishEmail(suffix.first, word)
         }
-        if (hit == null) return clearTokenCompletion()
-        val (token, words) = hit
-        tokenShown = token
-        bar.showCompletions(words) { word -> replaceToken(token, word) }
+    }
+
+    /** 把 @ 后面已经打了的几个字母换成完整的后缀 */
+    private fun finishEmail(partial: String, domain: String) {
+        clearTokenCompletion()
+        val composing = preeditActive
+        if (composing) service.finishComposing()
+        val ic = service.currentInputConnection ?: return
+        if (ic.getTextBeforeCursor(partial.length + 1, 0)?.toString() != "@$partial") return
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(partial.length, 0)
+        ic.commitText(domain, 1)
+        ic.endBatchEdit()
+        if (composing) fcitx.launchOnReady { it.reset() }
+        EmailSuffix.onPicked(context, domain)
     }
 
     private fun replaceToken(token: String, word: String) {
@@ -415,6 +447,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             else -> TextKeyboard.Name
         }
         switchLayout(targetLayout, remember = false)
+        EmailSuffix.onLeave(context)
         GlideLearner.reset()
         GlideUndo.clear()
         GlideLearner.allowed = GlideLearner.enabled(context) && WordLearner.allowedFor(info)
@@ -572,6 +605,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         autoCapsHandler.removeCallbacks(autoCapsRunnable)
         autoCapsHandler.removeCallbacks(tokenRunnable)
         tokenShown = null
+        EmailSuffix.onLeave(context)
         autoCapsScheduled = false
         pendingSelStart = -1
         pendingSelEnd = -1

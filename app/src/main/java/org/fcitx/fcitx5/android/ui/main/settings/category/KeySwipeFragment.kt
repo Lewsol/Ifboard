@@ -245,7 +245,10 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
                 dialog.dismiss()
                 when (which) {
                     0 -> set(c, null, up)
-                    1 -> editText(c, (current as? KeySwipeBinding.Text)?.text ?: (current as? KeySwipeBinding.Symbol)?.text.orEmpty(), up)
+                    1 -> editText(
+                        c, (current as? KeySwipeBinding.Text)?.text ?: (current as? KeySwipeBinding.Symbol)?.text.orEmpty(),
+                        (current as? KeySwipeBinding.Text)?.en.orEmpty(), up
+                    )
                     else -> set(c, KeySwipeBinding.Command(commands[which - 2]), up)
                 }
             }
@@ -256,7 +259,7 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             .let { d -> if (checked < 10) d.listView?.post { d.listView?.setSelection(0) } }
     }
 
-    private fun editText(c: Char, text: String, up: Boolean) {
+    private fun editText(c: Char, text: String, en: String, up: Boolean) {
         val how = if (SwipeKey.ofCode(c) == null && !both) "滑动" else if (up) "上滑" else "下滑"
         val ctx = requireContext()
         val editor = EditText(ctx).apply {
@@ -266,17 +269,28 @@ class KeySwipeFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keybo
             setText(text)
             setSelection(text.length)
         }
+        val english = EditText(ctx).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            hint = "打英文时出（可以不填）"
+            maxLines = 4
+            setText(en)
+        }
         val box = FrameLayout(ctx).apply {
             val pad = WarmPaperUi.dp(ctx, 20f)
             setPadding(pad, WarmPaperUi.dp(ctx, 8f), pad, 0)
-            addView(editor)
+            addView(android.widget.LinearLayout(ctx).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                addView(editor, android.widget.LinearLayout.LayoutParams(-1, -2))
+                addView(english, android.widget.LinearLayout.LayoutParams(-1, -2))
+            })
         }
         AlertDialog.Builder(ctx)
             .setTitle("${nameOf(c)}${how}时输入")
             .setView(box)
             .setPositiveButton("保存") { _, _ ->
                 val value = editor.text.toString()
-                set(c, if (value.isEmpty()) null else KeySwipeBinding.Text(value), up)
+                val other = english.text.toString().takeIf { it.isNotEmpty() && it != value }
+                set(c, if (value.isEmpty()) null else KeySwipeBinding.Text(value, other), up)
             }
             .setNegativeButton("取消", null)
             .create()

@@ -232,8 +232,9 @@ object WordLearner {
         if (cut != null) {
             val trig = s.substring(0, cut).trim()
             val value = s.substring(cut + (if (tab != null) 1 else 3)).trim()
-            if (trig.isEmpty() || value.isEmpty()) null else Manual(trig.lowercase(), value, true)
-        } else Manual(s.lowercase(), s, false)
+            if (trig.isEmpty() || value.isEmpty()) null
+            else Manual(trig.lowercase(), CompletionsStore.decodeValue(value), true)
+        } else CompletionsStore.decodeValue(s).let { Manual(it.lowercase(), it, false) }
     }.toList()
 
     /** 其他设备学到的词：Rime 同步快照里的 ifb_learn.userdb.txt（格式：编码 \t词\tc=次数 …） */

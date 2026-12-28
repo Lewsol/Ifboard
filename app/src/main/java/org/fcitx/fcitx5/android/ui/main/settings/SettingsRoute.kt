@@ -58,6 +58,7 @@ import org.fcitx.fcitx5.android.ui.main.settings.category.CategoryBackupFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.FuzzyFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.BottomRowFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.KeySwipeFragment
+import org.fcitx.fcitx5.android.ui.main.settings.category.EmailSuffixFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.LongPressFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.KeyboardStoreFragment
 import org.fcitx.fcitx5.android.ui.main.settings.category.QuickActionFragment
@@ -158,6 +159,9 @@ sealed class SettingsRoute : Parcelable {
 
     @Serializable
     data object LongPress : SettingsRoute()
+
+    @Serializable
+    data object EmailSuffix : SettingsRoute()
 
     @Serializable
     data object QuickActions : SettingsRoute()
@@ -406,6 +410,9 @@ sealed class SettingsRoute : Parcelable {
             }
             fragment<LongPressFragment, LongPress> {
                 label = ctx.getString(R.string.ifb_route_long_press)
+            }
+            fragment<EmailSuffixFragment, EmailSuffix> {
+                label = ctx.getString(R.string.ifb_route_email_suffix)
             }
             fragment<BottomRowFragment, BottomRow> {
                 label = ctx.getString(R.string.ifb_route_bottom_row)

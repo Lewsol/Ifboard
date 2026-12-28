@@ -192,6 +192,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             Type.Settings -> AppUtil.launchMain(context)
             Type.TextEditing -> windowManager.attachWindow(TextEditingWindow())
             Type.Handwriting -> windowManager.attachWindow(HandwritingWindow())
+            Type.Symbols -> windowManager.attachWindow(org.fcitx.fcitx5.android.input.picker.PickerWindow.Key.Symbol)
             Type.Phrases -> windowManager.attachWindow(org.fcitx.fcitx5.android.input.phrase.PhraseWindow())
             Type.Voice -> {
                 // 说话时要能看到、能用字母键盘

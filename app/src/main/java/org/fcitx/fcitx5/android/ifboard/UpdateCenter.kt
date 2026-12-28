@@ -3,7 +3,7 @@
  * Ifboard: 一键检查更新与同步引擎（规格 E）。
  *
  * 统一抽象 UpdateItem，支持：
- *  · 并发检查软件、雾凇词库、万象词库、万象语法模型、已下载语言词典、已下载方案，单项失败互不影响；
+ *  · 并发检查软件、雾凇词库、万象词库、语法模型、已下载语言词典、已下载方案，单项失败互不影响；
  *  · 检查完毕后执行一次词库与设置同步（受总开关与配置状态控制）；
  *  · 为任务 A 的 LanguagePacks 与方案清单提供注册点（registerProvider），免耦合自动接入；
  *  · 单项更新与「全部更新」进度追踪、总下载大小汇总。
@@ -523,14 +523,15 @@ object UpdateCenter {
 
     private class GrammarUpdateItem(private val ctx: Context) : UpdateItem {
         override val id = "grammar"
-        override val name = "万象语法模型"
+        override val name = "语法模型"
         override val category = Category.MODEL
         override val order = 40
 
         override fun currentVersion(): String {
             if (!GrammarModel.installed(ctx)) return "未安装"
             val d = GrammarModel.installedVersion(ctx)?.take(10)
-            return if (d != null) "官方 $d 版" else "已安装"
+            val label = GrammarModel.installedKind(ctx)?.label.orEmpty()
+            return if (d != null) "$label · $d 版" else label.ifEmpty { "已安装" }
         }
 
         override suspend fun check(): CheckResult {
@@ -539,10 +540,10 @@ object UpdateCenter {
                 return CheckResult(
                     status = CheckStatus.NOT_INSTALLED,
                     currentVersion = cur,
-                    detail = "未安装（可选，约 400 MB，可在「词库与联想」页下载）"
+                    detail = "未安装（可选，20～366 MB，可在「词库与联想」页下载）"
                 )
             }
-            val remote = GrammarModel.fetchRemote()
+            val remote = GrammarModel.fetchRemote(GrammarModel.installedKind(ctx) ?: GrammarModel.Kind.WANXIANG)
             val newer = GrammarModel.isNewer(ctx, remote)
             val date = remote.updated.take(10)
             return if (newer) {
@@ -649,7 +650,7 @@ object UpdateCenter {
                 if (r.settingsUploaded + r.settingsDownloaded > 0) {
                     append("，设置上传 ${r.settingsUploaded} 份、下载 ${r.settingsDownloaded} 份")
                 }
-                if (r.completionsSynced) append("，补全词条已同步")
+                if (r.completionsSynced) append("，常用语已同步")
             }
             return CheckResult(
                 status = CheckStatus.SYNCED,

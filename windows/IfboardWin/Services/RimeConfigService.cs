@@ -317,6 +317,7 @@ public static class RimeConfigService
         File.WriteAllText(Path.Combine(dir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource.Replace("\r\n", "\n"), new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, UserDictService.CodesLuaName), UserDictService.CodesLuaSource, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, FuzzyLua.FileName), FuzzyLua.Source, new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(dir, ContextLua.FileName), ContextLua.Source, new UTF8Encoding(false));
         LearnLua.EnsureCompletionsPlaceholder();
     }
 
@@ -357,6 +358,7 @@ public static class RimeConfigService
             FileDiffers(Path.Combine(luaDir, LearnLua.RankFileName), LearnLua.RankSource) ||
             FileDiffers(Path.Combine(luaDir, UserDictService.CodesLuaName), UserDictService.CodesLuaSource) ||
             FileDiffers(Path.Combine(luaDir, FuzzyLua.FileName), FuzzyLua.Source) ||
+            FileDiffers(Path.Combine(luaDir, ContextLua.FileName), ContextLua.Source) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource.Replace("\r\n", "\n")))
         {
             WriteLearnLua();

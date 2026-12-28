@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 万象语法模型后台下载前台保活服务（防止切到后台被系统断网冻结）
+ * Ifboard: 语法模型后台下载前台保活服务（防止切到后台被系统断网冻结）
  */
 package org.fcitx.fcitx5.android.ifboard
 
@@ -89,7 +89,7 @@ class GrammarDownloadService : Service() {
                             )
                         }
                         is GrammarModel.State.Done -> {
-                            postResultNotification("万象语法模型已就绪", "整句输入已自动启用最新语法模型", success = true)
+                            postResultNotification("${GrammarModel.loading.label}已就绪", "打整句已经用上它了", success = true)
                             stopForegroundAndSelf()
                         }
                         is GrammarModel.State.Failed -> {
@@ -126,7 +126,7 @@ class GrammarDownloadService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("正在下载万象语法模型")
+            .setContentTitle(GrammarModel.loading.after("正在下载"))
             .setContentText(text)
             .setContentIntent(openIntent)
             .setOngoing(true)
@@ -183,7 +183,7 @@ class GrammarDownloadService : Service() {
                 "语法模型下载",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "保持万象语法模型在后台切换或锁屏时稳定下载"
+                description = "保持语法模型在后台切换或锁屏时稳定下载"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(ch)

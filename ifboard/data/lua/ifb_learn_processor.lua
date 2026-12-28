@@ -10,8 +10,10 @@
 --    停在第一个候选再按 ← 才移动光标。Rime 自己就支持，这里只是把 _linear 打开。
 -- 4) 退格改选刚才确认的词时，高亮回到第一个候选；ifboard/keep_highlight_on_back 为 true 时停在原来那个词上。
 -- 5) 忘记候选词（Ctrl+Delete）：见 ifb_learn.lua。
+-- 6) 「参考刚打的字」：见 ifb_context.lua。
 
 local core = require("ifb_learn")
+local context = require("ifb_context")
 
 local IDLE_RESET = 8  -- 秒：两次按键隔太久就当作换了地方打字
 local MIN_LEARNED_SHOW = 2
@@ -108,6 +110,7 @@ core.has_completion_prefix = has_completion_prefix
 local function func(key, env)
   local ctx = env.engine.context
   if key:release() then return 2 end
+  context.before_key(env)
 
   local code = key.keycode
   env.back = code == 0xff08 and not env.keep_highlight
@@ -175,6 +178,7 @@ end
 
 local function init_wrap(env)
   init(env)
+  context.init(env)
   core.ascii_env = env
   env.back = false
   local ctx = env.engine.context
@@ -201,6 +205,7 @@ local function fini(env)
   if env.update_conn then env.update_conn:disconnect() end
   if env.delete_conn then env.delete_conn:disconnect() end
   env.update_conn, env.delete_conn = nil, nil
+  context.fini(env)
   if core.ascii_env == env then core.ascii_env = nil end
 end
 

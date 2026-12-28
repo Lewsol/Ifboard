@@ -165,4 +165,11 @@
     <string name="ifb_number_strip">Symbols on the left of the number pad</string>
     <string name="ifb_t9_strip">Punctuation on the left of the 9-key keyboard</string>
     <string name="ifb_strip_hint">Separate with spaces, listed top to bottom</string>
+    <string name="ifb_candidate_weight">Candidate text weight</string>
+    <string name="ifb_candidate_weight_normal">Regular</string>
+    <string name="ifb_candidate_weight_medium">Slightly bold</string>
+    <string name="ifb_candidate_weight_bold">Bold</string>
+    <string name="ifb_email_suffix">Suggest email domains after @</string>
+    <string name="ifb_route_email_suffix">Email domains</string>
+    <string name="ifb_symbol_page_chinese">Chinese punctuation on the ?123 page</string>
 </resources>

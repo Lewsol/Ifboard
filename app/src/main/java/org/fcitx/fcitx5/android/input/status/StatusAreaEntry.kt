@@ -50,6 +50,7 @@ sealed class StatusAreaEntry(
             Handwriting,
             HideKeyboard,
             Phrases,
+            Symbols,
             // 语音输入：菜单栏最右边换成「收起键盘」、空格长按也另有用处时，从这里说话
             Voice,
             Private,

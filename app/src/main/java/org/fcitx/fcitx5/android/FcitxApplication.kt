@@ -152,7 +152,10 @@ class FcitxApplication : Application() {
             setValue(currentPid)
         }
         // Ifboard: import the bundled setup before fcitx reads its config
-        if (!isDirectBootMode) org.fcitx.fcitx5.android.ifboard.Bootstrap.run(this)
+        if (!isDirectBootMode) {
+            org.fcitx.fcitx5.android.ifboard.Bootstrap.run(this)
+            org.fcitx.fcitx5.android.ifboard.ContextSuggest.apply(this)
+        }
         org.fcitx.fcitx5.android.ifboard.BackgroundStart.register(this)
         ClipboardManager.init(ctx)
         // Ifboard: 后台保持与电脑的连接（输入法进程常驻，不需要前台服务和通知）

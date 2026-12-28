@@ -4,7 +4,7 @@ namespace IfboardWin.Services;
 
 /// <summary>
 /// 「检查更新与同步」一键编排器（规格 E）：
-/// 依次检查：软件 → 雾凇词库 → 万象词库 → 万象语法模型 → 已下载方案 → 执行一次同步；
+/// 依次检查：软件 → 雾凇词库 → 万象词库 → 语法模型 → 已下载方案 → 执行一次同步；
 /// 逐项列出状态，有更新的项支持「全部更新」。
 /// </summary>
 public static class UpdateAllService
@@ -54,7 +54,7 @@ public static class UpdateAllService
                 p != null ? new Progress<(long Done, string Stage)>(x => p.Report(x.Stage)) : null,
                 null, null, null, deployAfter: false, ct);
         public Func<bool> IsGrammarInstalled { get; init; } = GrammarModelService.IsLocalModelValid;
-        public Func<CancellationToken, Task<GrammarRemoteInfo>> CheckGrammar { get; init; } = GrammarModelService.FetchRemoteInfoAsync;
+        public Func<CancellationToken, Task<GrammarRemoteInfo>> CheckGrammar { get; init; } = GrammarModelService.FetchInstalledRemoteInfoAsync;
         public Func<GrammarRemoteInfo, bool> HasGrammarUpdate { get; init; } = GrammarModelService.HasUpdateAvailable;
         public Func<GrammarRemoteInfo, IProgress<string>?, CancellationToken, Task> UpdateGrammar { get; init; } =
             (r, p, ct) => GrammarModelService.DownloadAndInstallAsync(r,
@@ -82,7 +82,7 @@ public static class UpdateAllService
             new() { Key = "app", Title = "软件版本" },
             new() { Key = "rime_ice", Title = "雾凇词库" },
             new() { Key = "wanxiang", Title = "万象词库" },
-            new() { Key = "grammar", Title = "万象语法模型" },
+            new() { Key = "grammar", Title = "语法模型" },
             new() { Key = "schemas", Title = "已下载的输入方案" },
             new() { Key = "sync", Title = "词库与设置同步" }
         };
@@ -202,13 +202,13 @@ public static class UpdateAllService
         if (!hooks.IsGrammarInstalled())
         {
             gramItem.State = ItemState.NotInstalled;
-            gramItem.Detail = "未安装（可选，约 400 MB）";
+            gramItem.Detail = "未安装（可选，20～366 MB）";
             Notify(gramItem);
         }
         else
         {
             gramItem.State = ItemState.Checking;
-            gramItem.Detail = "正在检查万象语法模型…";
+            gramItem.Detail = "正在检查语法模型…";
             Notify(gramItem);
             try
             {

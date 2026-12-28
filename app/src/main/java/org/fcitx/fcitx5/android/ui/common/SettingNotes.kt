@@ -87,6 +87,8 @@ object SettingNotes {
         "gb_auto_capitalize" to "句首自动大写",
         "gb_double_space_period" to "连按两下空格输入句号",
         "auto_space_after_period" to "小数、网址、邮箱和密码框里不会加",
+        "ifb_symbol_page_chinese" to "「!」「?」「:」「(」等打成「！」「？」「：」「（」。紧跟在数字后面的「.」「:」不变，好打小数和时间。打开了「打中文时用英文标点」就仍是英文的",
+        "ifb_email_suffix" to "打完「名字@」，候选栏给出 qq.com、gmail.com 等。只在这台手机上记后缀和次数，不记邮箱本身",
         "ifb_auto_pair" to "打「（」自动补上「）」，光标停在中间；再打右半边会跳过去，刚补上就退格会一起删",
         "show_lang_switch_key" to "空格旁边的地球键。长按后上下滑可以直接选输入法",
         "lang_switch_key_behavior" to "点一下地球键时做什么",
@@ -100,7 +102,8 @@ object SettingNotes {
         "keyboard_bottom_padding_landscape" to "横屏时键盘底部与屏幕下边缘的距离",
         "keyboard_height_percent_base" to "「固定高度」在任何手机上都一样高",
         // ---- 候选词
-        "ifb_candidate_font_size" to "同时调整候选栏和展开面板的字号",
+        "ifb_candidate_font_size" to "候选栏和展开面板里的字，手写、滑行候选也跟着变",
+        "ifb_candidate_weight" to "嫌字太细就选「稍粗」或「粗」",
         "ifb_candidate_show_pinyin" to "九键等方案在候选词后面写上拼音",
         "ifb_preedit_inline" to "正在打的拼音直接写在光标处，键盘上边不再单独显示一条",
         "ifb_key_text_scale" to "只改按键上的字，不改键盘高度",
@@ -156,7 +159,7 @@ object SettingNotes {
         "dark_mode_theme" to "深色模式下使用的键盘主题",
         // ---- Ifboard 同步与更新
         "ifb_webdav_sync_now" to "上传本机的词频和设置，并合并别的设备的",
-        "ifb_gram_status" to "约 400 MB，整句输入更准",
+        "ifb_gram_status" to "打整句更会选词。有两个可以选，要另外下载",
         "ifb_check_update" to "到 GitHub 检查 Ifboard 是否有新版本",
         "ifb_auto_check_update" to "在后台检查，点了「以后再说」三天内不再提醒这一版",
         "ifb_storage_usage" to "查看词库、模型和缓存各占多少，可按需清理",

@@ -21,6 +21,8 @@ import org.fcitx.fcitx5.android.utils.navigateWithAnim
 
 class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyboard) {
 
+    override val canTryKeyboard get() = true
+
     private val args by lazyRoute<SettingsRoute.CategoryLanguages>()
     private val viewModel: MainViewModel by activityViewModels()
 
@@ -73,7 +75,7 @@ class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
                     true
                 }
             }.also { addPreference(it) }
-            addManaged(kb, "ifb_auto_pair")
+            addManaged(kb, "ifb_symbol_page_chinese", "ifb_auto_pair")
         }
 
         screen.addSection("英文辅助") {

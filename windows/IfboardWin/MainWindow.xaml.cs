@@ -1060,9 +1060,8 @@ public partial class MainWindow : Window
 
     private ThemePresetKind SelectedSkinFromRadios()
     {
-        if (SkinSystemAccentRadio.IsChecked == true) return ThemePresetKind.SystemAccent;
-        if (SkinAmberRadio.IsChecked == true) return ThemePresetKind.WarmAmber;
-        if (SkinTerracottaRadio.IsChecked == true) return ThemePresetKind.ClaudeTerracotta;
+        foreach (var child in SkinCardsPanel.Children)
+            if (child is RadioButton { IsChecked: true, Tag: ThemePresetKind kind }) return kind;
         return _settings.WeaselTheme; // 正用着导入的皮肤：记住原来选的内置皮肤
     }
 
@@ -1512,6 +1511,8 @@ public partial class MainWindow : Window
         var active = SkinStyle.Active(_settings);
         void BuiltIn(RadioButton radio, ThemePresetKind kind, string name)
         {
+            // 内置卡片用枚举值做 Tag，避免被下面按 string Tag 清理导入皮肤卡片的循环误删
+            radio.Tag = kind;
             var (light, darkSpec) = WeaselSkinService.ResolveActiveSchemes(kind);
             Fill(radio, dark ? darkSpec : light, name);
             radio.IsChecked = active == null && _settings.WeaselTheme == kind;
@@ -1524,6 +1525,12 @@ public partial class MainWindow : Window
             BuiltIn(SkinTerracottaRadio, ThemePresetKind.ClaudeTerracotta, "陶土橙（默认）");
             BuiltIn(SkinSystemAccentRadio, ThemePresetKind.SystemAccent, "跟随 Windows 主体色");
             BuiltIn(SkinAmberRadio, ThemePresetKind.WarmAmber, "暖纸琥珀");
+            BuiltIn(SkinMistBlueRadio, ThemePresetKind.MistBlue, "雾蓝");
+            BuiltIn(SkinPineGreenRadio, ThemePresetKind.PineGreen, "松针绿");
+            BuiltIn(SkinRosePinkRadio, ThemePresetKind.RosePink, "玫粉");
+            BuiltIn(SkinGrapePurpleRadio, ThemePresetKind.GrapePurple, "葡萄紫");
+            BuiltIn(SkinLakeTealRadio, ThemePresetKind.LakeTeal, "湖水青");
+            BuiltIn(SkinGraphiteGrayRadio, ThemePresetKind.GraphiteGray, "石墨灰");
             for (var i = SkinCardsPanel.Children.Count - 1; i >= 0; i--)
                 if (SkinCardsPanel.Children[i] is RadioButton { Tag: string }) SkinCardsPanel.Children.RemoveAt(i);
             foreach (var skin in _settings.Skins ?? [])
@@ -2141,7 +2148,7 @@ public partial class MainWindow : Window
                 var settingsSummary = (res.SettingsUploaded > 0 || res.SettingsDownloaded > 0)
                     ? $" · 设置 +{res.SettingsUploaded}/↓{res.SettingsDownloaded}"
                     : "";
-                if (res.CompletionsSynced) settingsSummary += " · 补全词条已同步";
+                if (res.CompletionsSynced) settingsSummary += " · 常用语已同步";
                 SetStatus($"同步完成（{res.Via}）：词库上传 {res.Uploaded} 份，合并 {res.Downloaded} 份{settingsSummary}", detail: $"其他设备：{others}");
                 ShowToast($"同步完成（{res.Via}）· 词库 +{res.Uploaded}/↓{res.Downloaded}{settingsSummary}");
                 RefreshSyncFeatureUi();
@@ -2785,6 +2792,24 @@ public partial class MainWindow : Window
         var partSize = GrammarModelService.GetPendingPartSizeBytes();
         var meta = GrammarModelService.ReadLocalMeta();
 
+        var installed = GrammarModelService.InstalledKind();
+        // 没选过就跟着装着的那个
+        var pick = _grammarPick ?? installed ?? GrammarKind.Wanxiang;
+        var switching = installed != null && installed != pick;
+        var was = _isBindingUi;
+        _isBindingUi = true;
+        try
+        {
+            GrammarWanxiangRadio.IsChecked = pick == GrammarKind.Wanxiang;
+            GrammarQwenRadio.IsChecked = pick == GrammarKind.Qwen;
+            ContextCheck.IsChecked = valid && ContextLua.Enabled;
+        }
+        finally { _isBindingUi = was; }
+        ContextRow.IsEnabled = valid;
+        ContextRow.Hint = (valid ? "" : "要先装语法模型。") +
+            "一个词一个词地打时，会看你刚打出的字来排候选，更准。同样的拼音，候选顺序可能随前文变化。";
+        GrammarKindRow.Hint = GrammarKindHint(pick);
+
         var showBanner = !valid && !_grammarBannerDismissed;
         GrammarOptionalBanner.Visibility = showBanner ? Visibility.Visible : Visibility.Collapsed;
 
@@ -2793,9 +2818,13 @@ public partial class MainWindow : Window
             SetGrammarBadge($"已就绪 · {size / 1024d / 1024d:F0} MB", "WpSageSoftBrush", "WpSageBrush");
             var shaTip = meta?.Sha256 is { Length: >= 12 } s ? $"SHA-256 {s[..12]}…" : "本地已安装";
             var dateTip = !string.IsNullOrWhiteSpace(meta?.UpdatedAt) ? $" · 构建于 {meta.UpdatedAt}" : "";
-            GrammarDetailText.Text = $"本地模型校验通过（{shaTip}{dateTip}）。";
+            GrammarDetailText.Text = switching
+                ? $"现在用的是{GrammarModelService.NameOf(installed!.Value)}。下载好{GrammarModelService.NameOf(pick)}以后才会换过去，原来的随后删掉。"
+                : $"现在用的是{GrammarModelService.NameOf(pick)}，校验通过（{shaTip}{dateTip}）。";
             DeleteGrammarBtn.IsEnabled = true;
-            DownloadGrammarBtn.Content = "重新下载";
+            DownloadGrammarBtn.Content = switching
+                ? $"换成{GrammarModelService.NameOf(pick)}（{GrammarModelService.SizeOf(pick)}）"
+                : "重新下载";
         }
         else if (partSize > 0)
         {
@@ -2808,14 +2837,64 @@ public partial class MainWindow : Window
         else
         {
             SetGrammarBadge("未安装（可选）", "WpGlassBgBrush", "WpTextSecondaryBrush");
-            GrammarDetailText.Text = "尚未安装万象语法模型。不安装也可正常打字；下载完成后会自动启用并重新部署。";
+            GrammarDetailText.Text = "还没装语法模型。不装也可正常打字；下载完成后会自动启用并重新部署。";
             DeleteGrammarBtn.IsEnabled = false;
-            DownloadGrammarBtn.Content = "下载语法模型（约 400 MB，推荐）";
-            BannerDownloadGrammarBtn.Content = "下载语法模型（约 400 MB，推荐）";
+            DownloadGrammarBtn.Content = $"下载{GrammarModelService.NameOf(pick)}（{GrammarModelService.SizeOf(pick)}）";
+            BannerDownloadGrammarBtn.Content = "去选一个下载";
         }
     }
 
-    /// <summary>跳转到「词库与联想」页并开始可选语法模型下载（供安装后勾选项与首页横幅复用）</summary>
+    private void SyncScope_Click(object sender, RoutedEventArgs e) => System.Windows.MessageBox.Show(
+        this,
+        "会同步\n· 剪贴板（打开时）\n· 学到的词、不再显示的词\n· 常用语、自定义短语\n" +
+        "· 输入方案的设置，比如模糊音、候选个数（只在电脑之间）\n\n" +
+        "不会同步\n· 候选窗皮肤和字体\n· 剪贴板面板等快捷键、开机启动这类开关\n\n" +
+        "词库和语法模型文件比较大，不会同步，在新电脑上重新下载就好。",
+        "哪些会同步", MessageBoxButton.OK, MessageBoxImage.Information);
+
+    /// <summary>选中、但不一定已经装上的模型；null 是还没动过，跟着装着的那个</summary>
+    private GrammarKind? _grammarPick;
+
+    private static string GrammarKindHint(GrammarKind kind)
+    {
+        var wanxiangDict = WanxiangDictService.IsActive();
+        return kind == GrammarKind.Qwen
+            ? "只要约 20 MB，准确率接近万象，建议配雾凇词库。由 LufsX 制作（GPL-3.0），从 GitHub 下载，没有国内镜像。" +
+              (wanxiangDict ? "你现在用的是万象词库，配万象模型更合适。" : "")
+            : "打整句最准，配万象词库最好，约 366 MB。由 amzxyz 制作，GitHub 连不上会自动换国内镜像。";
+    }
+
+    private void GrammarKind_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        _grammarPick = GrammarQwenRadio.IsChecked == true ? GrammarKind.Qwen : GrammarKind.Wanxiang;
+        _cachedRemoteGrammar = null;
+        RefreshLocalGrammarCard();
+    }
+
+    private async void ContextCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        var on = ContextCheck.IsChecked == true;
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                SetStatus("正在重新部署…", isBusy: true, progressPercent: -1);
+                RimeConfigService.EnsureSelectAllInstalled();
+                ContextLua.Set(on);
+                await RimeProcessService.DeployOrThrowAsync();
+                SetStatus(on ? "已打开「参考刚打的字」" : "已关闭「参考刚打的字」");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"没有改成：{ex.Message}", isError: true);
+            }
+            RefreshLocalGrammarCard();
+        });
+    }
+
+    /// <summary>跳转到「词库与联想」页并开始可选语法模型下载（供安装后勾选项复用）</summary>
     public void NavigateToDictAndDownloadGrammar()
     {
         if (!IsLoaded)
@@ -2828,8 +2907,12 @@ public partial class MainWindow : Window
             _ = StartGrammarDownloadAsync();
     }
 
-    private void BannerDownloadGrammar_Click(object sender, RoutedEventArgs e) =>
-        NavigateToDictAndDownloadGrammar();
+    /// <summary>两个模型差十几倍，先让人自己挑</summary>
+    private void BannerDownloadGrammar_Click(object sender, RoutedEventArgs e)
+    {
+        NavDict.IsChecked = true;
+        Dispatcher.BeginInvoke(() => GrammarKindRow.BringIntoView(), System.Windows.Threading.DispatcherPriority.Background);
+    }
 
     private bool _staleEngineDismissed;
     private DateTime _staleEngineCheckedAt;
@@ -2871,15 +2954,16 @@ public partial class MainWindow : Window
             try
             {
                 SetStatus("正在查询最新的语法模型…", isBusy: true, progressPercent: -1);
-                _cachedRemoteGrammar = await GrammarModelService.FetchRemoteInfoAsync();
+                var pick = _grammarPick ?? GrammarModelService.InstalledKind() ?? GrammarKind.Wanxiang;
+                _cachedRemoteGrammar = await GrammarModelService.FetchRemoteInfoAsync(pick);
                 var hasUpd = GrammarModelService.HasUpdateAvailable(_cachedRemoteGrammar);
                 var sizeMb = _cachedRemoteGrammar.SizeBytes / 1024d / 1024d;
                 if (hasUpd)
                 {
-                    GrammarDetailText.Text = $"有新版本：{sizeMb:F0} MB，更新于 {_cachedRemoteGrammar.UpdatedAt}（{_cachedRemoteGrammar.Source}）。";
+                    GrammarDetailText.Text = $"{(GrammarModelService.InstalledKind() is { } now && now != pick ? "可以换成" + GrammarModelService.NameOf(pick) : "有新版本")}：{sizeMb:F0} MB，更新于 {_cachedRemoteGrammar.UpdatedAt}（{_cachedRemoteGrammar.Source}）。";
                     DownloadGrammarBtn.Content = GrammarModelService.IsLocalModelValid()
-                        ? "更新到最新版"
-                        : "下载语法模型（约 400 MB，推荐）";
+                        ? GrammarModelService.InstalledKind() == pick ? "更新到最新版" : $"换成{GrammarModelService.NameOf(pick)}（{GrammarModelService.SizeOf(pick)}）"
+                        : $"下载{GrammarModelService.NameOf(pick)}（{GrammarModelService.SizeOf(pick)}）";
                     SetStatus("语法模型有新版本", detail: _cachedRemoteGrammar.UpdatedAt);
                     ShowToast("有新版本");
                 }
@@ -2925,7 +3009,9 @@ public partial class MainWindow : Window
                     if (!string.IsNullOrEmpty(ratioTxt)) GrammarDetailText.Text = $"{ratioTxt}　{speedTxt}";
                 });
 
-                await GrammarModelService.DownloadAndInstallAsync(_cachedRemoteGrammar, progress, _grammarDownloadCts.Token);
+                await GrammarModelService.DownloadAndInstallAsync(_cachedRemoteGrammar, progress, _grammarDownloadCts.Token,
+                    kind: _grammarPick ?? GrammarModelService.InstalledKind() ?? GrammarKind.Wanxiang);
+                _grammarPick = null;
                 _rimePrefs = RimeConfigService.LoadPreferences();
                 _isBindingUi = true;
                 try { GrammarEnabledCheck.IsChecked = _rimePrefs.GrammarEnabled; }
@@ -2934,7 +3020,7 @@ public partial class MainWindow : Window
                 SetStatus("语法模型已下载、自动启用并部署生效", detail: DateTime.Now.ToString("HH:mm:ss"));
                 ShowToast("语法模型已启用");
                 if (!IsVisible && System.Windows.Application.Current is App okApp)
-                    okApp.ShowTrayNotification("万象语法模型已就绪", "下载、校验、自动启用和部署都已完成。");
+                    okApp.ShowTrayNotification("语法模型已就绪", "下载、校验、自动启用和部署都已完成。");
             }
             catch (OperationCanceledException)
             {
@@ -2967,7 +3053,7 @@ public partial class MainWindow : Window
     {
         var answer = System.Windows.MessageBox.Show(
             this,
-            "会暂停输入法服务，删除本地语法模型（约 400 MB）和没下完的缓存，然后重新部署。删除后输入法仍可正常使用，需要时可随时再下载。",
+            $"会暂停输入法服务，删除本地语法模型（{GrammarModelService.GetLocalModelSizeBytes() / 1024d / 1024d:F0} MB）和没下完的缓存，然后重新部署。删除后输入法仍可正常使用，需要时可随时再下载。",
             "卸载语法模型",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);

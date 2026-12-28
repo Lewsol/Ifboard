@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  * Ifboard: 按键上滑 / 下滑的自定义动作。没有设置的字母键照旧输入符号。
  * 保存为一段文本：每行「字母=动作」；上下都能滑时，上滑单独记成「字母^=动作」（旧版本不认识就跳过）。
+ * 打英文时另有写法的，多记一行「字母~=text:…」，上滑是「字母^~=」（旧版本同样跳过，两种语言都出前一个）。
  * 字母以外的键用大写代号，见 [SwipeKey]，上滑和下滑总是分开记。
  */
 package org.fcitx.fcitx5.android.input.keyboard
@@ -42,7 +43,8 @@ enum class KeySwipeCommand(val id: String, val short: String, val label: String)
 
 sealed class KeySwipeBinding {
     data class Command(val command: KeySwipeCommand) : KeySwipeBinding()
-    data class Text(val text: String) : KeySwipeBinding()
+    /** @param en 打英文时出的；null 是和 [text] 一样 */
+    data class Text(val text: String, val en: String? = null) : KeySwipeBinding()
 
     /**
      * 整套换上来的符号，标得和键上自带的一样大
@@ -61,7 +63,7 @@ sealed class KeySwipeBinding {
         get() = when (this) {
             is Command -> command.label
             is Symbol -> "输入 $text"
-            is Text -> "输入文字：" + text.replace('\n', ' ')
+            is Text -> "输入文字：" + text.replace('\n', ' ') + en?.let { "，打英文时：" + it.replace('\n', ' ') }.orEmpty()
         }
 }
 
@@ -105,6 +107,14 @@ object KeySwipeActions {
     internal fun resolve(set: KeySwipeBinding?, silent: Boolean): KeySwipeBinding? =
         set ?: if (silent) KeySwipeBinding.Command(KeySwipeCommand.None) else null
 
+    /** 现在打的是英文；键盘换语言时更新。只影响键盘上实际出的字，设置页看到的是全部 */
+    @Volatile
+    var english = false
+
+    internal fun inLanguage(binding: KeySwipeBinding?, english: Boolean): KeySwipeBinding? =
+        if (binding is KeySwipeBinding.Text && binding.en != null) KeySwipeBinding.Text(if (english) binding.en else binding.text)
+        else binding
+
     @Volatile
     private var cache: Pair<String, Map<Char, KeySwipeBinding>> = "" to emptyMap()
 
@@ -131,13 +141,13 @@ object KeySwipeActions {
      */
     fun get(letter: Char, up: Boolean, direction: SwipeSymbolDirection): KeySwipeBinding? = when {
         !enabled -> null
-        up && direction == SwipeSymbolDirection.Both -> resolve(allUp()[letter], restSilent)
-        else -> resolve(all()[letter], restSilent)
+        up && direction == SwipeSymbolDirection.Both -> resolve(inLanguage(allUp()[letter], english), restSilent)
+        else -> resolve(inLanguage(all()[letter], english), restSilent)
     }
 
     /** 字母以外的键；null 是没设过，照旧 */
     fun get(key: SwipeKey, up: Boolean): KeySwipeBinding? =
-        if (!enabled) null else (if (up) allUp() else all())[key.code]
+        if (!enabled) null else inLanguage((if (up) allUp() else all())[key.code], english)
 
     fun set(letter: Char, binding: KeySwipeBinding?, up: Boolean = false) {
         val map = LinkedHashMap(if (up) allUp() else all())
@@ -149,14 +159,20 @@ object KeySwipeActions {
         pref.setValue(serialize(map, up))
 
     internal fun serialize(map: Map<Char, KeySwipeBinding>, up: Map<Char, KeySwipeBinding> = emptyMap()): String =
-        (lines(map, "=") + lines(up, "^=")).joinToString("\n")
+        (lines(map, "=") + lines(up, "^=") + englishLines(map, "~=") + englishLines(up, "^~=")).joinToString("\n")
+
+    private fun escape(s: String) = s.replace("\\", "\\\\").replace("\n", "\\n")
+
+    private fun englishLines(map: Map<Char, KeySwipeBinding>, sep: String) = map.entries.sortedBy { it.key }.mapNotNull { (c, b) ->
+        (b as? KeySwipeBinding.Text)?.en?.let { "$c$sep$TEXT_PREFIX" + escape(it) }
+    }
 
     private fun lines(map: Map<Char, KeySwipeBinding>, sep: String) =
         map.entries.sortedBy { it.key }.map { (c, b) ->
             "$c$sep" + when (b) {
                 is KeySwipeBinding.Command -> b.command.id
                 is KeySwipeBinding.Symbol -> (if (b.exact) MARK_PREFIX else SYMBOL_PREFIX) + b.text
-                is KeySwipeBinding.Text -> TEXT_PREFIX + b.text.replace("\\", "\\\\").replace("\n", "\\n")
+                is KeySwipeBinding.Text -> TEXT_PREFIX + escape(b.text)
             }
         }
 
@@ -178,6 +194,13 @@ object KeySwipeActions {
             } else {
                 KeySwipeBinding.Command(KeySwipeCommand.of(value) ?: continue)
             }
+        }
+        val enSep = if (up) "^~=" else "~="
+        for (line in raw.lineSequence()) {
+            if (line.isEmpty() || !line.startsWith(enSep + TEXT_PREFIX, 1)) continue
+            val base = out[line[0]] as? KeySwipeBinding.Text ?: continue
+            val en = unescape(line.substring(1 + enSep.length + TEXT_PREFIX.length))
+            if (en.isNotEmpty()) out[line[0]] = base.copy(en = en)
         }
         return out
     }

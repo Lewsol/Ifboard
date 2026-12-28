@@ -134,4 +134,48 @@ class CompletionsStoreTest {
         assertTrue(bad("someone@example.com", "邮箱"))
         assertTrue(!bad("#hashtag", "tag"))
     }
+
+    @Test
+    fun multilineValueStaysOnOneLineInFile() {
+        val doc = CompletionsStore.parse("").upsert(CompletionsStore.Entry(0L, "第一行\n第二行\r\n第三行", "dz"))
+        val text = doc.serialize()
+        assertTrue(text.lines().any { it == "dz = 第一行\u2028第二行\u2028第三行" })
+        assertEquals("第一行\n第二行\n第三行", CompletionsStore.parse(text).entries.single().value)
+        assertEquals(text, CompletionsStore.parse(text).serialize())
+        assertEquals("第一行 ⏎ 第二行", CompletionsStore.singleLine("第一行\n第二行"))
+    }
+
+    @Test
+    fun multilineValueNeedsTrigger() {
+        assertTrue(CompletionsStore.validate("abcde\nfgh", "", emptyList()) is CompletionsStore.Validation.Invalid)
+        assertTrue(CompletionsStore.validate("abcde\nfgh", "ab", emptyList()) is CompletionsStore.Validation.Valid)
+    }
+
+    @Test
+    fun multilineEntryMergesAsOne() {
+        val base = "aa = 一\n"
+        val mine = "aa = 一\nbb = 上\u2028下\n"
+        val merged = CompletionsStore.parse(CompletionsStore.merge(base, mine, "aa = 一\ncc = 三\n"))
+        assertEquals(listOf("一", "上\n下", "三"), merged.entries.map { it.value })
+    }
+
+    @Test
+    fun moveAfterKeepsCommentsInPlace() {
+        val doc = CompletionsStore.parse("# 头\naa = 1\n# 中\nbb = 2\ncc = 3\n")
+        val (a, _, c) = doc.entries
+        assertEquals("# 头\ncc = 3\n# 中\naa = 1\nbb = 2\n", doc.moveAfter(c.id, null).serialize())
+        assertEquals("# 头\nbb = 2\n# 中\ncc = 3\naa = 1\n", doc.moveAfter(a.id, c.id).serialize())
+        assertEquals(doc, doc.moveAfter(a.id, 999L))
+        assertEquals(doc, doc.moveAfter(999L, null))
+    }
+
+    @Test
+    fun mergeKeepsTheOrderOfWhoeverReordered() {
+        val base = "aa = 1\nbb = 2\ncc = 3\n"
+        val reordered = "cc = 3\naa = 1\nbb = 2\n"
+        val added = base + "dd = 4\n"
+        fun order(text: String) = CompletionsStore.parse(text).entries.map { it.value }
+        assertEquals(listOf("3", "1", "2", "4"), order(CompletionsStore.merge(base, reordered, added)))
+        assertEquals(listOf("3", "1", "2", "4"), order(CompletionsStore.merge(base, added, reordered)))
+    }
 }

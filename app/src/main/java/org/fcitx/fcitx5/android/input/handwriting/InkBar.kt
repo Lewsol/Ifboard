@@ -60,9 +60,11 @@ class InkBar(ctx: Context, private val theme: Theme, private val onPick: (Int) -
 
         // 手写笔工具条会跨键盘重建复用，已有的候选也要更新字号
         val fontSize = AppPrefs.getInstance().keyboard.candidateFontSize.getValue().toFloat()
+        val weight = AppPrefs.getInstance().keyboard.candidateWeight.getValue()
         list.forEachIndexed { i, text ->
             val chip = row.getChildAt(i) as TextView? ?: chip(i).also { row.addView(it, LinearLayout.LayoutParams(-2, -1)) }
             chip.textSize = fontSize
+            weight.applyTo(chip)
             chip.text = text
         }
 

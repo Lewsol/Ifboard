@@ -316,7 +316,7 @@ class MainFragment : Fragment() {
     private fun subtitle(ctx: Context, cat: SettingsCategory): String = when (cat) {
         SettingsCategory.Dictionary ->
             (if (WanxiangDict.active(ctx)) "万象词库" else "雾凇词库") +
-                (if (GrammarModel.installed(ctx)) " · 语法模型已装" else " · 语法模型未下载")
+                (GrammarModel.installedKind(ctx)?.let { " · ${it.label}" } ?: " · 语法模型未下载")
         SettingsCategory.Sync -> {
             val last = PreferenceManager.getDefaultSharedPreferences(ctx).getLong("ifb_webdav_last", 0L)
             when {

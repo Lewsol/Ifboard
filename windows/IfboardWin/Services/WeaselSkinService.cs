@@ -7,6 +7,50 @@ namespace IfboardWin.Services;
 
 public static class WeaselSkinService
 {
+    internal sealed record AccentPreset(
+        ThemePresetKind Kind,
+        string LightId,
+        string DisplayName,
+        string EnglishName,
+        Color Accent)
+    {
+        public string DarkId => LightId + "_dark";
+    }
+
+    internal static readonly IReadOnlyList<AccentPreset> ExtraPresets =
+    [
+        new(ThemePresetKind.MistBlue, "ifboard_mist_blue", "雾蓝", "Mist Blue", Color.FromRgb(0x4A, 0x7F, 0xB5)),
+        new(ThemePresetKind.PineGreen, "ifboard_pine_green", "松针绿", "Pine Green", Color.FromRgb(0x4F, 0x80, 0x60)),
+        new(ThemePresetKind.RosePink, "ifboard_rose_pink", "玫粉", "Rose Pink", Color.FromRgb(0xD0, 0x70, 0x8C)),
+        new(ThemePresetKind.GrapePurple, "ifboard_grape_purple", "葡萄紫", "Grape Purple", Color.FromRgb(0x84, 0x66, 0xB8)),
+        new(ThemePresetKind.LakeTeal, "ifboard_lake_teal", "湖水青", "Lake Teal", Color.FromRgb(0x2F, 0x8F, 0x94)),
+        new(ThemePresetKind.GraphiteGray, "ifboard_graphite_gray", "石墨灰", "Graphite Gray", Color.FromRgb(0x5E, 0x5E, 0x5A))
+    ];
+
+    private static AccentPreset? FindPreset(ThemePresetKind kind)
+    {
+        foreach (var p in ExtraPresets)
+            if (p.Kind == kind) return p;
+        return null;
+    }
+
+    private static AccentPreset? FindPresetById(string id)
+    {
+        foreach (var p in ExtraPresets)
+            if (string.Equals(p.LightId, id, StringComparison.Ordinal)) return p;
+        return null;
+    }
+
+    private static (WeaselColorSchemeSpec Light, WeaselColorSchemeSpec Dark) BuildPresetSchemes(AccentPreset p) =>
+        SystemThemeService.BuildAccentSchemes(
+            p.Accent,
+            lightId: p.LightId,
+            lightName: $"{p.DisplayName}／{p.EnglishName}",
+            darkId: p.DarkId,
+            darkName: $"{p.DisplayName}·暗色／{p.EnglishName} Dark",
+            preserveLowSaturation: true,
+            ensureWcagContrast: true);
+
     public static (WeaselColorSchemeSpec Light, WeaselColorSchemeSpec Dark) GetTerracottaSchemes() =>
     (
         new WeaselColorSchemeSpec(
@@ -71,7 +115,8 @@ public static class WeaselSkinService
     {
         ThemePresetKind.SystemAccent => SystemThemeService.BuildSystemAccentSchemes(),
         ThemePresetKind.WarmAmber => GetWarmAmberSchemes(),
-        _ => GetTerracottaSchemes()
+        ThemePresetKind.ClaudeTerracotta => GetTerracottaSchemes(),
+        _ => FindPreset(kind) is { } preset ? BuildPresetSchemes(preset) : GetTerracottaSchemes()
     };
 
     public static void ReadCurrentIntoSettings(AppSettings settings)
@@ -96,7 +141,7 @@ public static class WeaselSkinService
                 {
                     "ifboard_system_accent" => ThemePresetKind.SystemAccent,
                     "ifboard_warm_amber" => ThemePresetKind.WarmAmber,
-                    _ => ThemePresetKind.ClaudeTerracotta
+                    _ => FindPresetById(scheme)?.Kind ?? ThemePresetKind.ClaudeTerracotta
                 };
             }
             else if (line.StartsWith("style/font_point:", StringComparison.OrdinalIgnoreCase) &&
@@ -140,7 +185,10 @@ public static class WeaselSkinService
         {
             ThemePresetKind.SystemAccent => (sysAccent.Light.Id, sysAccent.Dark.Id),
             ThemePresetKind.WarmAmber => (amber.Light.Id, amber.Dark.Id),
-            _ => (terracotta.Light.Id, terracotta.Dark.Id)
+            ThemePresetKind.ClaudeTerracotta => (terracotta.Light.Id, terracotta.Dark.Id),
+            _ => FindPreset(settings.WeaselTheme) is { } preset
+                ? (preset.LightId, preset.DarkId)
+                : (terracotta.Light.Id, terracotta.Dark.Id)
         };
 
         var sb = new StringBuilder();
@@ -175,6 +223,12 @@ public static class WeaselSkinService
         AppendScheme(sb, sysAccent.Dark, "自动采集 Windows 系统主体色（深色自动配色）");
         AppendScheme(sb, amber.Light, "暖纸琥珀浅色方案");
         AppendScheme(sb, amber.Dark, "暖纸琥珀深色方案");
+        foreach (var preset in ExtraPresets)
+        {
+            var (light, dark) = BuildPresetSchemes(preset);
+            AppendScheme(sb, light, $"{preset.DisplayName}浅色方案");
+            AppendScheme(sb, dark, $"{preset.DisplayName}深色方案");
+        }
         return sb.ToString();
     }
 

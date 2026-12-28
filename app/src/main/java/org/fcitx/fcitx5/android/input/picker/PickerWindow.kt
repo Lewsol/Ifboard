@@ -4,7 +4,9 @@
  */
 package org.fcitx.fcitx5.android.input.picker
 
+import android.view.View
 import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.transition.Transition
 import androidx.viewpager2.widget.ViewPager2
@@ -51,8 +53,11 @@ class PickerWindow(
     private lateinit var pickerLayout: PickerLayout
     private lateinit var pickerPagesAdapter: PickerPagesAdapter
     private lateinit var pickerListAdapter: PickerListAdapter
+    private lateinit var symbolCategoryAdapter: SymbolCategoryAdapter
+    private lateinit var symbolGridAdapter: SymbolGridAdapter
 
-    // Gboard style: emoji and emoticons scroll vertically, symbols keep horizontal pages
+    // 符号面板改为左右分栏，表情与颜文字保持原有的上下滚动列表
+    private val sidebar = key == Key.Symbol
     private val vertical = key != Key.Symbol
 
     override fun enterAnimation(lastWindow: InputWindow): Transition? = null
@@ -84,8 +89,11 @@ class PickerWindow(
 
             else -> {
                 if (it is KeyAction.CommitAction) {
-                    if (vertical) pickerListAdapter.insertRecent(it.text)
-                    else pickerPagesAdapter.insertRecent(it.text)
+                    when {
+                        sidebar -> symbolGridAdapter.insertRecent(it.text)
+                        vertical -> pickerListAdapter.insertRecent(it.text)
+                        else -> pickerPagesAdapter.insertRecent(it.text)
+                    }
                 }
                 commonKeyActionListener.listener.onKeyAction(it, source)
             }
@@ -102,11 +110,13 @@ class PickerWindow(
                     // prevent ViewPager from consuming swipe gesture when popup keyboard shown
                     pickerLayout.pager.isUserInputEnabled = false
                     pickerLayout.listLayoutManager.scrollEnabled = false
+                    if (sidebar) pickerLayout.symbolGridLayoutManager.scrollEnabled = false
                 }
                 is PopupAction.DismissAction -> {
                     // restore ViewPager scrolling
                     pickerLayout.pager.isUserInputEnabled = true
                     pickerLayout.listLayoutManager.scrollEnabled = true
+                    if (sidebar) pickerLayout.symbolGridLayoutManager.scrollEnabled = true
                 }
                 else -> {}
             }
@@ -114,9 +124,13 @@ class PickerWindow(
         }
     }
 
-    override fun onCreateView() = PickerLayout(context, theme, switchKey, key, vertical).apply {
+    override fun onCreateView() = PickerLayout(context, theme, switchKey, key, vertical, sidebar).apply {
         pickerLayout = this
         val bordered = followKeyBorder && keyBorder
+        if (sidebar) {
+            setupSymbolPanel(bordered)
+            return@apply
+        }
         if (vertical) {
             setupVerticalList(bordered)
             return@apply
@@ -203,16 +217,83 @@ class PickerWindow(
         })
     }
 
-    override fun onCreateBarExtension() = pickerLayout.tabsUi.root
+    /** 按右侧网格实际宽度（尚未测量时按面板总宽的 82% 估算）算列数，适配悬浮与单手窄窗 */
+    private fun symbolColumns(rightWidthPx: Int? = null): Int {
+        val metrics = context.resources.displayMetrics
+        val px = rightWidthPx?.takeIf { it > 0 }
+            ?: (((windowManager.view.width.takeIf { it > 0 } ?: metrics.widthPixels) * 0.82f).toInt())
+        return SymbolData.columnsFor(px / metrics.density)
+    }
+
+    private fun updateSymbolColumns(rightWidthPx: Int? = null) {
+        val cols = symbolColumns(rightWidthPx)
+        val lm = pickerLayout.symbolGridLayoutManager
+        if (lm.spanCount != cols) {
+            lm.spanCount = cols
+            pickerLayout.symbolGrid.requestLayout()
+        }
+    }
+
+    private fun selectSymbolCategory(index: Int) {
+        popup.dismissAll()
+        symbolCategoryAdapter.select(index)
+        symbolGridAdapter.selectCategory(index)
+        pickerLayout.symbolEmptyView.visibility =
+            if (symbolGridAdapter.isEmpty()) View.VISIBLE else View.GONE
+        pickerLayout.symbolGridLayoutManager.scrollToPositionWithOffset(0, 0)
+    }
+
+    private fun PickerLayout.setupSymbolPanel(bordered: Boolean) {
+        symbolGridLayoutManager.spanCount = symbolColumns()
+        symbolCategoryAdapter = SymbolCategoryAdapter(SymbolData.AllCategoryNames, theme) { index ->
+            selectSymbolCategory(index)
+        }
+        symbolGridAdapter = SymbolGridAdapter(
+            theme, keyActionListener, popupActionListener, key.name, bordered, policy
+        )
+        symbolGridLayoutManager.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+            override fun getSpanSize(position: Int): Int =
+                symbolGridAdapter.spanForPosition(position, symbolGridLayoutManager.spanCount)
+        }
+        symbolCategoryList.adapter = symbolCategoryAdapter
+        symbolGrid.adapter = symbolGridAdapter
+        symbolGrid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) popup.dismissAll()
+            }
+        })
+        // 横竖屏、悬浮与单手切换后尺寸会变，实时同步列数与行高
+        symbolRightPane.addOnLayoutChangeListener { v, l, t, r, b, ol, ot, or, ob ->
+            val newW = r - l
+            val newH = b - t
+            if (newW != or - ol && newW > 0) {
+                v.post { updateSymbolColumns(newW) }
+            }
+            if (newH != ob - ot && newH > 0) {
+                v.post { symbolGridAdapter.updateRowHeight(newH, symbolGrid) }
+            }
+        }
+    }
+
+    override fun onCreateBarExtension() = if (sidebar) null else pickerLayout.tabsUi.root
 
     override fun onAttached() {
         pickerLayout.embeddedKeyboard.also {
-            if (vertical) {
-                pickerListAdapter.refresh(columns())
-                pickerLayout.listLayoutManager.scrollToPositionWithOffset(0, 0)
-                pickerLayout.tabsUi.activateTab(pickerListAdapter.getCategoryIndexOfRow(0))
-            } else {
-                pickerPagesAdapter.refreshIfNeeded()
+            when {
+                sidebar -> {
+                    updateSymbolColumns(pickerLayout.symbolRightPane.width.takeIf { w -> w > 0 })
+                    val initial = if (symbolGridAdapter.hasRecent()) 0 else SymbolData.DEFAULT_CATEGORY_INDEX
+                    selectSymbolCategory(initial)
+                    pickerLayout.symbolCategoryList.scrollToPosition(initial)
+                }
+                vertical -> {
+                    pickerListAdapter.refresh(columns())
+                    pickerLayout.listLayoutManager.scrollToPositionWithOffset(0, 0)
+                    pickerLayout.tabsUi.activateTab(pickerListAdapter.getCategoryIndexOfRow(0))
+                }
+                else -> {
+                    pickerPagesAdapter.refreshIfNeeded()
+                }
             }
             it.onReturnDrawableUpdate(returnKeyDrawable.resourceId)
             it.keyActionListener = keyActionListener
@@ -224,5 +305,7 @@ class PickerWindow(
         pickerLayout.embeddedKeyboard.keyActionListener = null
     }
 
-    override val showTitle = false
+    override val showTitle: Boolean get() = sidebar
+
+    override val title: String get() = if (sidebar) "符号" else ""
 }
