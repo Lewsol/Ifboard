@@ -106,7 +106,7 @@ class WanxiangDictTest {
         val json = """
             {
               "release": {
-                "tag_name": "v19.3.0",
+                "tag_ref": "refs/tags/v19.3.0",
                 "published_at": "2026-12-19T12:00:00Z",
                 "assets": [
                   {
@@ -126,5 +126,58 @@ class WanxiangDictTest {
         assertTrue(r.url.startsWith("https://cnb.cool/"))
         assertTrue(r.hasTrustedDigest)
         assertEquals(sha, r.sha256)
+    }
+
+    /** CNB 的 releases/latest 直接就是发布信息，外面没有 release 这一层（2026-12-28 实测） */
+    @Test
+    fun parsesCnbLatestAsActuallyReturned() {
+        val sha = "dfbb2b06".repeat(8)
+        val r = WanxiangDict.parseCnbRelease(
+            """{"id":"2135","tag_ref":"refs/tags/v18.4.2","title":"v18.4.2-Rime","published_at":"2026-12-22T10:35:48Z",
+               "assets":[{"path":"/amzxyz/rime-wanxiang/-/releases/download/v18.4.2/rime-wanxiang-base.zip",
+               "name":"rime-wanxiang-base.zip","hash_algo":"sha256","hash_value":"$sha","size_in_byte":26349329,"updated_at":"2026-12-22T10:35:50Z"}]}"""
+        )
+        assertEquals("18.4.2", r.version)
+        assertEquals(sha, r.sha256)
+        assertEquals("https://cnb.cool/amzxyz/rime-wanxiang/-/releases/download/v18.4.2/rime-wanxiang-base.zip", r.url)
+    }
+
+    @Test
+    fun readsVersionFromReleasePageOnly() {
+        val base = "https://github.com/amzxyz/rime-wanxiang/releases/tag/"
+        assertEquals("18.4.2", WanxiangDict.versionFromReleaseUrl(base + "v18.4.2"))
+        for (bad in listOf(null, "", "https://github.com/login", base + "v1/../x", "http://github.com/amzxyz/rime-wanxiang/releases/tag/v9", "https://evil.test/v9")) {
+            assertEquals(null, WanxiangDict.versionFromReleaseUrl(bad))
+        }
+    }
+
+    private fun remote(version: String, sha: String? = "a".repeat(64)) =
+        WanxiangDict.Remote(version, "", "", 1, sha, WanxiangDict.SOURCE_CNB)
+
+    @Test
+    fun fallsBackThroughPageAndMirror() {
+        val limited = { throw DictSources.RateLimited() }
+        val down = { error("网络无法连接") }
+        assertEquals("1.0", WanxiangDict.resolveRemote({ remote("1.0") }, down, down).version)
+        assertEquals("18.4.2", WanxiangDict.resolveRemote(limited, { "18.4.2" }, { remote("18.4.2") }).version)
+        assertTrue(WanxiangDict.resolveRemote(limited, down, { remote("18.4.2") }).hasTrustedDigest)
+        // 镜像没跟上或连不上：知道有新版，但没有摘要就不能下载
+        for (cnb in listOf({ remote("18.4.1") }, down)) {
+            val r = WanxiangDict.resolveRemote(limited, { "18.4.2" }, cnb)
+            assertEquals("18.4.2", r.version)
+            assertFalse(r.hasTrustedDigest)
+        }
+    }
+
+    @Test
+    fun allSourcesDownSaysItPlainly() {
+        val down = { error("网络请求失败：Unable to resolve host") }
+        val limited = runCatching { WanxiangDict.resolveRemote({ throw DictSources.RateLimited() }, down, down) }.exceptionOrNull()!!.message!!
+        val offline = runCatching { WanxiangDict.resolveRemote(down, down, down) }.exceptionOrNull()!!.message!!
+        assertEquals("GitHub 的查询次数用完了，备用源也没连上，过一会儿再试", limited)
+        assertEquals("没连上 GitHub，备用源也没连上。检查一下网络，过一会儿再试", offline)
+        for (code in listOf(403, 404, 429, 500)) {
+            assertFalse(runCatching { DictSources.requireOk(code) }.exceptionOrNull()!!.message!!.contains(code.toString()))
+        }
     }
 }

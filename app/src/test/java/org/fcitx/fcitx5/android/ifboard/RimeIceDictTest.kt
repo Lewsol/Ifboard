@@ -133,4 +133,48 @@ class RimeIceDictTest {
         File(rimeDir, "cn_dicts/base.dict.yaml").writeText(text)
         assertEquals("2026-12-14", RimeIceDict.scanDirVersion(rimeDir))
     }
+
+    @Test
+    fun readsNewestCommitFromFeed() {
+        val atom = """<feed><updated>2026-12-24T00:00:00Z</updated><entry>
+            <id>tag:github.com,2008:Grit::Commit/1b6b7d8f02889df9a7fb17e6597bcb4b3835c8f9</id><title>x</title>
+            <updated>2026-12-23T09:49:14Z</updated></entry><entry>
+            <id>tag:github.com,2008:Grit::Commit/a324536f15d62f0f46315c4ee93f58d01d294342</id><updated>2026-12-14T05:27:59Z</updated></entry></feed>"""
+        assertEquals("1b6b7d8f02889df9a7fb17e6597bcb4b3835c8f9" to "2026-12-23", RimeIceDict.parseCommitFeed(atom))
+        assertTrue(runCatching { RimeIceDict.parseCommitFeed("<html>") }.isFailure)
+    }
+
+    @Test
+    fun jsDelivrListingIsCheckedBySha256() {
+        val text = "hello\n".toByteArray()
+        // sha256("hello\n") 的 base64
+        val hash = java.util.Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(text))
+        val json = RimeIceDict.DICT_FILES.joinToString(",", """{"files":[""", "]}") { """{"name":"/cn_dicts/$it","hash":"$hash","size":6}""" }
+        val files = RimeIceDict.parseJsDelivrFiles(json)
+        assertEquals(RimeIceDict.DICT_FILES, files.map { it.name })
+        val good = tmp.newFile("good").apply { writeBytes(text) }
+        val bad = tmp.newFile("bad").apply { writeBytes("hellO\n".toByteArray()) }
+        assertTrue(RimeIceDict.digestMatches(files[0], good))
+        assertFalse(RimeIceDict.digestMatches(files[0], bad))
+        val remote = RimeIceDict.Remote("2026-12-23", "2026-12-23", "x", 36, "", files)
+        assertTrue(RimeIceDict.changedFiles(remote) { good }.isEmpty())
+        assertEquals(6, RimeIceDict.changedFiles(remote) { bad }.size)
+        // 缺词典、没摘要都不认
+        assertTrue(runCatching { RimeIceDict.parseJsDelivrFiles(json.replaceFirst("/cn_dicts/ext", "/cn_dicts/no")) }.isFailure)
+        assertTrue(runCatching { RimeIceDict.parseJsDelivrFiles(json.replaceFirst(hash, "")) }.isFailure)
+    }
+
+    @Test
+    fun tagFallbackNeverGoesBackOrPretendsUpToDate() {
+        val limited = { throw DictSources.RateLimited() }
+        val down = { error("x") }
+        fun at(date: String) = { RimeIceDict.Remote(date, date, date, 1, "", emptyList()) }
+        assertEquals("2026.12.20", RimeIceDict.latestTag("""{"versions":[{"version":"2026.06.30"},{"version":"2026.12.20"},{"version":"nightly"}]}"""))
+        assertEquals("2026-12-23", RimeIceDict.resolveRemote(limited, at("2026-12-23"), down, "2026-12-12").date)
+        assertEquals("2026-12-20", RimeIceDict.resolveRemote(limited, down, at("2026-12-20"), "2026-12-12").date)
+        val stale = runCatching { RimeIceDict.resolveRemote(limited, down, at("2026-06-30"), "2026-12-12") }.exceptionOrNull()!!.message!!
+        assertTrue(stale.startsWith("GitHub 的查询次数用完了，备用源上暂时没有比现在更新的词库"))
+        val none = runCatching { RimeIceDict.resolveRemote(down, down, down, "2026-12-12") }.exceptionOrNull()!!.message!!
+        assertTrue(none.startsWith("没连上 GitHub，备用源也没连上"))
+    }
 }

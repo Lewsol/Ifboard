@@ -6,7 +6,7 @@
  *  · 只更新 cn_dicts/ 下的 6 个官方词典文件，绝不碰用户的 *.custom.yaml、学过的词与自定义词典；
  *  · 随包词库版本从内置 rime_ice.dict.yaml 及 cn_dicts 里各词典 中读取最大日期版本；
  *  · 当 APK 升级带来更新的随包词库时，自动清理用户目录中较旧的下载副本，切回随包版本；
- *  · 支持 GitHub / jsDelivr / CNB 多源回落；从 GitHub Tree 获取每个文件的 Git blob SHA-1 逐个校验，
+ *  · 支持 GitHub / jsDelivr 多源回落；从 GitHub Tree 获取每个文件的 Git blob SHA-1 逐个校验，
  *    校验失败或替换异常时自动回滚旧文件。
  */
 package org.fcitx.fcitx5.android.ifboard
@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import okio.ByteString.Companion.decodeBase64
 import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.core.data.DataManager
@@ -38,6 +39,9 @@ object RimeIceDict {
     const val REPO = "iDvel/rime-ice"
     private const val GITHUB_COMMIT_API = "https://api.github.com/repos/$REPO/commits?path=cn_dicts&per_page=1"
     private const val GITHUB_TREE_API_FMT = "https://api.github.com/repos/$REPO/git/trees/%s?recursive=1"
+
+    /** 网页上的提交记录，不占 GitHub 的查询次数 */
+    private const val GITHUB_COMMIT_FEED = "https://github.com/$REPO/commits/main/cn_dicts.atom"
     private const val JSDELIVR_META_API = "https://data.jsdelivr.com/v1/packages/gh/$REPO"
 
     /** 仅更新这 6 个内置雾凇中文词典文件，不动用户的其他任何词典或配置 */
@@ -69,8 +73,12 @@ object RimeIceDict {
         val name: String,
         val size: Long,
         /** Git blob SHA-1（40 位十六进制），存在时逐文件严格校验 */
-        val gitBlobSha1: String?
-    )
+        val gitBlobSha1: String?,
+        /** jsDelivr 给的 SHA-256（十六进制） */
+        val sha256: String? = null
+    ) {
+        val hasDigest get() = gitBlobSha1 != null || sha256 != null
+    }
 
     data class Remote(
         val version: String,
@@ -301,13 +309,32 @@ object RimeIceDict {
     internal fun changedFiles(remote: Remote, localFile: (String) -> File): List<RemoteFile> =
         remote.files.filter { rf ->
             val f = localFile(rf.name)
-            rf.gitBlobSha1 == null || !f.isFile || f.length() != rf.size || !gitBlobSha1(f).equals(rf.gitBlobSha1, ignoreCase = true)
+            !rf.hasDigest || !f.isFile || f.length() != rf.size || !digestMatches(rf, f)
         }
+
+    internal fun digestMatches(rf: RemoteFile, f: File): Boolean = when {
+        rf.gitBlobSha1 != null -> gitBlobSha1(f).equals(rf.gitBlobSha1, ignoreCase = true)
+        rf.sha256 != null -> sha256(f).equals(rf.sha256, ignoreCase = true)
+        else -> false
+    }
+
+    private fun sha256(f: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
 
     /** 查一次有没有新词典；没有返回 null。返回的 [Remote] 只带需要下载的文件 */
     suspend fun checkForUpdate(ctx: Context): Remote? = withContext(Dispatchers.IO) {
-        val remote = fetchRemote()
-        if (remote.files.any { it.gitBlobSha1 == null }) {
+        val remote = fetchRemote(localInfo(ctx).date)
+        if (remote.files.any { !it.hasDigest }) {
             return@withContext remote.takeIf { compareVersionDates(it.date, localInfo(ctx).date) > 0 }
         }
         val changed = changedFiles(remote) { effectiveFile(ctx, it) }
@@ -316,31 +343,88 @@ object RimeIceDict {
 
     /**
      * 检查 iDvel/rime-ice 最新版本：
-     * 1. 优先查 GitHub（最近一次改动词典的提交，结合 git tree 拿到各词典的 Git blob SHA-1 与准确大小）；
-     * 2. GitHub 不通时依次回落 jsDelivr 与 CNB 国内镜像读取词典头部日期。
+     * 1. GitHub 查询接口：最近一次改动词典的提交，结合 git tree 拿到各词典的摘要与大小；
+     * 2. 查询次数用完时，从不占次数的网页提交记录拿提交号，再向 jsDelivr 要这个提交的 SHA-256 与大小；
+     * 3. GitHub 完全连不上时，只能看 jsDelivr 上最新的正式发布。
      */
-    private suspend fun fetchRemote(): Remote = withContext(Dispatchers.IO) {
-        try {
-            fetchFromGithub()
+    private suspend fun fetchRemote(localDate: String): Remote = withContext(Dispatchers.IO) {
+        resolveRemote(::fetchFromGithub, ::fetchFromFeed, ::fetchFromJsDelivrTag, localDate)
+    }
+
+    internal fun resolveRemote(github: () -> Remote, feed: () -> Remote, tag: () -> Remote, localDate: String): Remote {
+        val failure = try {
+            return github()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Timber.w(e, "rime-ice GitHub check failed, falling back to jsDelivr mirror")
-            try {
-                fetchFromJsDelivr()
-            } catch (e2: CancellationException) {
-                throw e2
-            } catch (e2: Exception) {
-                Timber.w(e2, "rime-ice jsDelivr mirror failed, falling back to CNB mirror")
-                try {
-                    fetchFromCnb()
-                } catch (e3: CancellationException) {
-                    throw e3
-                } catch (e3: Exception) {
-                    Timber.w(e3, "rime-ice CNB mirror failed")
-                    error("无法检查雾凇词库更新（GitHub：${e.message}；jsDelivr：${e2.message}；CNB：${e3.message}）")
-                }
-            }
+            Timber.w(e, "rime-ice GitHub check failed")
+            e
+        }
+        DictSources.orNull(feed)?.let { return it }
+        val tagged = DictSources.orNull(tag) ?: throw DictSources.allFailed(failure)
+        // 正式发布常落后好几个月：备用源上没有更新的，不等于已经最新，不能说「已是最新」
+        if (compareVersionDates(tagged.date, localDate) <= 0) {
+            error(DictSources.githubProblem(failure) + "，备用源上暂时没有比现在更新的词库，过一会儿再试")
+        }
+        return tagged
+    }
+
+    private fun getText(url: String): String {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        return IfboardSync.executeFriendly(IfboardHttp.shared, req).use { resp ->
+            DictSources.requireOk(resp.code)
+            resp.body?.string().orEmpty()
+        }
+    }
+
+    private fun fetchFromFeed(): Remote {
+        val (commit, date) = parseCommitFeed(getText(GITHUB_COMMIT_FEED))
+        return jsDelivrRemote(commit, date)
+    }
+
+    private fun fetchFromJsDelivrTag(): Remote {
+        val tag = latestTag(getText(JSDELIVR_META_API))
+        return jsDelivrRemote(tag, normalizeDate(tag))
+    }
+
+    private fun jsDelivrRemote(ref: String, date: String): Remote {
+        val files = parseJsDelivrFiles(getText("$JSDELIVR_META_API@$ref?structure=flat"))
+        return Remote(
+            version = date,
+            date = date,
+            ref = ref,
+            totalSize = files.sumOf { it.size },
+            source = "jsDelivr 镜像",
+            files = files
+        )
+    }
+
+    /** 网页提交记录里最新一条的提交号和日期 */
+    internal fun parseCommitFeed(atom: String): Pair<String, String> {
+        val m = Regex("""<entry>[\s\S]*?Commit/([0-9a-f]{40})</id>[\s\S]*?<updated>(\d{4}-\d{2}-\d{2})""").find(atom)
+            ?: error("GitHub 的提交记录看不懂")
+        return m.groupValues[1] to m.groupValues[2]
+    }
+
+    internal fun latestTag(json: String): String {
+        val versions = JSONObject(json).optJSONArray("versions") ?: JSONArray()
+        return (0 until versions.length())
+            .map { versions.getJSONObject(it).optString("version") }
+            .filter { Regex("""^\d{4}\.\d{2}\.\d{2}$""").matches(it) }
+            .maxOrNull() ?: error("备用源没有给出词库版本")
+    }
+
+    /** jsDelivr 的文件清单：大小和 base64 的 SHA-256；6 个词典缺一个、或者没给摘要就不认 */
+    internal fun parseJsDelivrFiles(json: String): List<RemoteFile> {
+        val list = JSONObject(json).optJSONArray("files") ?: JSONArray()
+        val byName = (0 until list.length()).map { list.getJSONObject(it) }.associateBy { it.optString("name") }
+        return DICT_FILES.map { name ->
+            val item = byName["/cn_dicts/$name"] ?: error("备用源的词库不完整")
+            val sha = item.optString("hash").decodeBase64()?.takeIf { it.size == 32 } ?: error("备用源没有给出校验信息")
+            RemoteFile(name, item.optLong("size"), null, sha.hex())
         }
     }
 
@@ -353,8 +437,7 @@ object RimeIceDict {
     private fun fetchFromGithub(): Remote {
         // 只看最近一次改动词典的提交：仓库里改说明、改方案都不算词库更新
         val commitJson = IfboardSync.executeFriendly(IfboardHttp.shared, githubReq(GITHUB_COMMIT_API)).use { resp ->
-            if (resp.code == 403 || resp.code == 429) error("GitHub API 访问受限（${resp.code}）")
-            if (!resp.isSuccessful) error("GitHub 返回 ${resp.code}")
+            DictSources.requireOk(resp.code)
             JSONArray(resp.body?.string().orEmpty()).getJSONObject(0)
         }
         val commitSha = commitJson.getString("sha")
@@ -394,74 +477,6 @@ object RimeIceDict {
             totalSize = files.sumOf { it.size }.takeIf { it > 0L } ?: ESTIMATED_SIZE,
             source = "GitHub",
             files = files
-        )
-    }
-
-    private fun fetchFromJsDelivr(): Remote {
-        // 先查 jsDelivr 版本列表取最新 tag，回落 main
-        var ref = "main"
-        var version = ""
-        runCatching {
-            val req = Request.Builder()
-                .url(JSDELIVR_META_API)
-                .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
-                .build()
-            IfboardSync.executeFriendly(IfboardHttp.shared, req).use { resp ->
-                if (resp.isSuccessful) {
-                    val versions = JSONObject(resp.body?.string().orEmpty()).optJSONArray("versions")
-                    if (versions != null && versions.length() > 0) {
-                        val first = versions.getJSONObject(0).optString("version")
-                        if (first.isNotBlank()) {
-                            ref = first
-                            version = first
-                        }
-                    }
-                }
-            }
-        }
-        // 读取 base.dict.yaml 头部获取准确词库日期
-        val probeUrl = "https://cdn.jsdelivr.net/gh/$REPO@$ref/cn_dicts/base.dict.yaml"
-        val req = Request.Builder()
-            .url(probeUrl)
-            .header("Range", "bytes=0-2047")
-            .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
-            .build()
-        val headDate = IfboardSync.executeFriendly(IfboardHttp.shared, req).use { resp ->
-            if (!resp.isSuccessful) error("镜像返回 ${resp.code}")
-            val head = resp.body?.string().orEmpty()
-            normalizeDate(extractVersionFromHeader(head))
-        }
-        if (headDate.isEmpty()) error("无法读取镜像中的词库版本")
-        return Remote(
-            version = version.ifEmpty { headDate },
-            date = headDate,
-            ref = ref,
-            totalSize = ESTIMATED_SIZE,
-            source = "jsDelivr 国内镜像",
-            files = DICT_FILES.map { RemoteFile(it, 0L, null) }
-        )
-    }
-
-    private fun fetchFromCnb(): Remote {
-        val probeUrl = "https://cnb.cool/$REPO/-/git/raw/main/cn_dicts/base.dict.yaml"
-        val req = Request.Builder()
-            .url(probeUrl)
-            .header("Range", "bytes=0-2047")
-            .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
-            .build()
-        val headDate = IfboardSync.executeFriendly(IfboardHttp.shared, req).use { resp ->
-            if (!resp.isSuccessful) error("CNB 镜像返回 ${resp.code}")
-            val head = resp.body?.string().orEmpty()
-            normalizeDate(extractVersionFromHeader(head))
-        }
-        if (headDate.isEmpty()) error("无法读取 CNB 镜像中的词库版本")
-        return Remote(
-            version = headDate,
-            date = headDate,
-            ref = "main",
-            totalSize = ESTIMATED_SIZE,
-            source = "CNB 国内镜像",
-            files = DICT_FILES.map { RemoteFile(it, 0L, null) }
         )
     }
 
@@ -534,12 +549,9 @@ object RimeIceDict {
                 downloadOneFile(remote.ref, rf, file) { fileDone ->
                     onProgress((accumulated + fileDone).coerceAtMost(total), total, rf.name)
                 }
-                // 1. 若有 Git blob SHA-1 则严格比对
-                if (rf.gitBlobSha1 != null) {
-                    val actual = gitBlobSha1(file)
-                    if (!actual.equals(rf.gitBlobSha1, ignoreCase = true)) {
-                        error("词典 ${rf.name} 校验失败（摘要不匹配）")
-                    }
+                // 1. 有摘要就严格比对
+                if (rf.hasDigest && !digestMatches(rf, file)) {
+                    error("词典 ${rf.name} 校验失败（摘要不匹配）")
                 }
                 // 2. 校验 Rime 词典头与正文结构
                 val head = file.inputStream().use { readDictHead(it) }.toByteArray()
@@ -547,7 +559,7 @@ object RimeIceDict {
                     error("词典 ${rf.name} 内容格式校验失败")
                 }
                 // 镜像不给摘要时至少看看大小：比现在用的小一半以上，多半是没下完
-                if (rf.gitBlobSha1 == null && file.length() < effectiveFile(ctx, rf.name).length() / 2) {
+                if (!rf.hasDigest && file.length() < effectiveFile(ctx, rf.name).length() / 2) {
                     error("词典 ${rf.name} 没有下载完整")
                 }
                 val headDate = normalizeDate(
@@ -640,8 +652,7 @@ object RimeIceDict {
     ) {
         val urls = listOf(
             "https://raw.githubusercontent.com/$REPO/$ref/cn_dicts/${rf.name}",
-            "https://cdn.jsdelivr.net/gh/$REPO@$ref/cn_dicts/${rf.name}",
-            "https://cnb.cool/$REPO/-/git/raw/$ref/cn_dicts/${rf.name}"
+            "https://cdn.jsdelivr.net/gh/$REPO@$ref/cn_dicts/${rf.name}"
         )
         var lastError: Throwable? = null
         for (url in urls) {
@@ -651,7 +662,7 @@ object RimeIceDict {
                     .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
                     .build()
                 IfboardSync.executeFriendly(IfboardHttp.download, req).use { resp ->
-                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                    DictSources.requireOk(resp.code)
                     val body = resp.body ?: error("响应为空")
                     // 新文件下完才替换旧文件，两份会同时存在
                     IfboardHttp.requireSpace(dest.parentFile, body.contentLength() * 2)

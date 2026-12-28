@@ -45,6 +45,9 @@ object WanxiangDict {
     const val SIZE = 26_093_027L
     private const val ASSET_NAME = "rime-wanxiang-base.zip"
     private const val GITHUB_LATEST_API = "https://api.github.com/repos/amzxyz/rime-wanxiang/releases/latest"
+
+    /** 网页会跳转到最新版的发布页，地址里带版本号，不占 GitHub 的查询次数 */
+    private const val GITHUB_LATEST_PAGE = "https://github.com/amzxyz/rime-wanxiang/releases/latest"
     private const val CNB_WEB = "https://cnb.cool"
     private const val CNB_LATEST_API = "$CNB_WEB/amzxyz/rime-wanxiang/-/releases/latest"
     const val SOURCE_GITHUB = "GitHub"
@@ -201,7 +204,9 @@ object WanxiangDict {
     internal fun parseCnbRelease(jsonText: String): Remote {
         val root = Json.parseToJsonElement(jsonText) as? JsonObject ?: error("国内镜像数据格式错误")
         val rel = (root["release"] as? JsonObject) ?: root
-        val tag = (rel["tag_name"] as? JsonPrimitive)?.contentOrNull?.removePrefix("v")?.trim().orEmpty()
+        // CNB 的版本号写在 tag_ref 里：refs/tags/v18.4.2
+        val tag = ((rel["tag_ref"] ?: rel["tag_name"]) as? JsonPrimitive)?.contentOrNull
+            ?.substringAfterLast('/')?.trim()?.removePrefix("v").orEmpty()
         if (tag.isEmpty()) error("国内镜像缺少版本号")
         val published = (rel["published_at"] as? JsonPrimitive)?.contentOrNull?.take(10).orEmpty()
         val assets = rel["assets"] as? JsonArray ?: error("国内镜像没有附件列表")
@@ -240,37 +245,70 @@ object WanxiangDict {
             .header("Accept", "application/vnd.cnb.web+json")
             .build()
         return IfboardSync.executeFriendly(IfboardHttp.shared, req).use { resp ->
-            if (!resp.isSuccessful) error("无法访问国内镜像（${resp.code}）")
+            DictSources.requireOk(resp.code)
             parseCnbRelease(resp.body?.string().orEmpty())
         }
     }
 
-    /** 查询万象词库最新版本：GitHub 优先，失败时回落 CNB 国内镜像 */
+    private fun fetchGithubRelease(): Remote {
+        val req = Request.Builder()
+            .url(GITHUB_LATEST_API)
+            .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
+            .header("Accept", "application/vnd.github+json")
+            .build()
+        return IfboardSync.executeFriendly(IfboardHttp.shared, req).use { resp ->
+            DictSources.requireOk(resp.code)
+            parseGithubRelease(resp.body?.string().orEmpty())
+        }
+    }
+
+    /** 只看发布页跳去哪里，拿版本号 */
+    private fun fetchVersionFromPage(): String {
+        val req = Request.Builder()
+            .url(GITHUB_LATEST_PAGE)
+            .head()
+            .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        val client = IfboardHttp.shared.newBuilder().followRedirects(false).build()
+        return IfboardSync.executeFriendly(client, req).use { resp ->
+            versionFromReleaseUrl(resp.header("Location")) ?: error("GitHub 发布页没有给出版本号")
+        }
+    }
+
+    internal fun versionFromReleaseUrl(url: String?): String? =
+        Regex("""^https://github\.com/amzxyz/rime-wanxiang/releases/tag/v?(\d[0-9A-Za-z._-]{0,30})$""")
+            .find(url.orEmpty())?.groupValues?.get(1)
+
+    /**
+     * 查询万象词库最新版本：GitHub 查询接口 → GitHub 网页跳转（只有版本号）→ CNB 国内镜像（有版本号和摘要）。
+     * 只问到版本号时 [Remote.sha256] 是空的：能告诉用户是不是最新，但不会下载
+     */
     suspend fun fetchRemote(): Remote = withContext(Dispatchers.IO) {
-        try {
-            val req = Request.Builder()
-                .url(GITHUB_LATEST_API)
-                .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
-                .header("Accept", "application/vnd.github+json")
-                .build()
-            IfboardSync.executeFriendly(IfboardHttp.shared, req).use { resp ->
-                if (resp.code == 403 || resp.code == 429) error("GitHub API 访问受限（${resp.code}）")
-                if (!resp.isSuccessful) error("无法访问 GitHub（${resp.code}）")
-                parseGithubRelease(resp.body?.string().orEmpty())
-            }
+        resolveRemote(::fetchGithubRelease, ::fetchVersionFromPage, ::fetchCnbRelease)
+    }
+
+    internal fun resolveRemote(github: () -> Remote, page: () -> String, cnb: () -> Remote): Remote {
+        val failure = try {
+            return github()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Timber.w(e, "wanxiang GitHub release unavailable, trying CNB mirror")
-            try {
-                fetchCnbRelease()
-            } catch (e2: CancellationException) {
-                throw e2
-            } catch (e2: Exception) {
-                Timber.w(e2, "wanxiang CNB mirror unavailable")
-                error("GitHub 与国内镜像都无法访问（${e.message}；${e2.message}）")
-            }
+            Timber.w(e, "wanxiang GitHub release unavailable")
+            e
         }
+        val version = DictSources.orNull(page)
+        val mirror = DictSources.orNull(cnb)
+        if (mirror != null && (version == null || compareVersions(mirror.version, version) >= 0)) return mirror
+        if (version != null) {
+            return Remote(
+                version = version,
+                date = "",
+                url = "https://github.com/amzxyz/rime-wanxiang/releases/download/v$version/$ASSET_NAME",
+                size = SIZE,
+                sha256 = null
+            )
+        }
+        throw DictSources.allFailed(failure)
     }
 
     /** 上次看主词典时的修改时间和结果：键盘每次刷新都要问，文件没变就不重读 */
@@ -572,7 +610,7 @@ object WanxiangDict {
         withContext(Dispatchers.IO) {
             onProgress(0L)
             IfboardSync.executeFriendly(IfboardHttp.download, Request.Builder().url(url).build()).use { resp ->
-                if (!resp.isSuccessful) error("服务器返回 ${resp.code}")
+                DictSources.requireOk(resp.code)
                 val body = resp.body ?: error("没有内容")
                 // 压缩包、解压后的词典和更新前的旧词典备份会同时存在
                 IfboardHttp.requireSpace(dest.parentFile, body.contentLength() * 4)
