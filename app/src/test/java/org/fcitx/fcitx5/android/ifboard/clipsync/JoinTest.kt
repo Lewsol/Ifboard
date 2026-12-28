@@ -4,10 +4,16 @@
 package org.fcitx.fcitx5.android.ifboard.clipsync
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,8 +21,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.random.Random
 
 /** 扫码配对。和电脑端 JoinTests.cs 用同样的例子，两边算出来的要一致 */
@@ -114,6 +125,79 @@ class JoinTest {
         val t2 = late.ticket()
         assertNull(late.await(200))
         assertNull(JoinLink.connect(t2, me("乙")))
+    }
+
+    private fun Socket.flood(frames: Int, size: Int) = DataOutputStream(getOutputStream().buffered()).run {
+        repeat(frames) {
+            writeInt(size)
+            write(ByteArray(size))
+        }
+        flush()
+    }
+
+    /** 以前这里会抛出没人接的错误，整个应用跟着退出 */
+    @Test
+    fun closingWhileTheOtherSideKeepsSendingIsQuiet() = runBlocking {
+        val errors = CopyOnWriteArrayList<Throwable>()
+        ServerSocket(0, 8, InetAddress.getLoopbackAddress()).use { server ->
+            repeat(30) {
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> errors += e })
+                Socket(server.inetAddress, server.localPort).use { other ->
+                    val pipe = SocketPipe(server.accept(), scope)
+                    other.flood(200, 8)
+                    assertEquals(8, withTimeout(5000) { pipe.recv() }!!.size)
+                    pipe.close()
+                    assertNull(withTimeout(5000) { pipe.recv() })
+                    // 读取的协程要真的结束，不能停在那里
+                    withTimeout(5000) { scope.coroutineContext.job.children.forEach { it.join() } }
+                }
+            }
+        }
+        assertEquals(emptyList<Throwable>(), errors)
+    }
+
+    @Test
+    fun framesSentJustBeforeDisconnectingStillArrive() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        ServerSocket(0, 8, InetAddress.getLoopbackAddress()).use { server ->
+            val other = Socket(server.inetAddress, server.localPort)
+            val pipe = SocketPipe(server.accept(), scope)
+            other.flood(3, 8)
+            other.close()
+            withTimeout(5000) { scope.coroutineContext.job.children.forEach { it.join() } }
+            repeat(3) { assertNotNull(pipe.recv()) }
+            assertNull(pipe.recv())
+        }
+    }
+
+    @Test
+    fun strangersSendingRubbishDoNotStopTheRealDevice() = runBlocking {
+        val host = JoinLink.Host(secret, true, me("甲"), null, listOf("127.0.0.1"))
+        val s = async { host.await(20_000) }
+        val t = host.ticket()
+        val port = t.lan.single().second
+        val rubbish = listOf<(Socket) -> Unit>(
+            { },
+            { it.flood(300, 8) },
+            { it.flood(20, 64 * 1024) },
+            { it.getOutputStream().write("GET / HTTP/1.1\r\n\r\n".toByteArray()) },
+            { it.getOutputStream().write(ByteArray(64) { -1 }) }
+        )
+        repeat(3) {
+            for (send in rubbish) Socket("127.0.0.1", port).use { x ->
+                try { send(x) } catch (_: IOException) { } // 那边已经不理它了
+            }
+        }
+        assertFalse(s.isCompleted)
+        // 乱连的那几个可能还占着位置，等它们散掉
+        var c: JoinSession? = null
+        for (i in 1..10) {
+            c = JoinLink.connect(t, me("乙"))
+            if (c != null) break
+        }
+        assertEquals("甲", c!!.peerName)
+        assertEquals("乙", s.await()!!.peerName)
+        host.close()
     }
 
     /** 假的中转：一个房间，发给别人；新来的先收到每台设备的最后一条，和 cloudflare/relay 一样 */

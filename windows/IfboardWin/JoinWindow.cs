@@ -253,7 +253,20 @@ internal sealed class JoinWindow : Window
         var settings = AppSettingsService.Load();
         var method = SyncPolicy.ResolvePrimaryMethod(settings);
         var relay = SyncPolicy.IsRelay(method) && ClipboardSyncService.NormalizeRelayUrl(SyncPolicy.RelayAddress(settings)) is { } u ? "http" + u[2..] : null;
-        if (!await JoinFlow.AllowAsync(s, new JoinFlow.Invite(code, relay, method), ct))
+        bool joined;
+        try
+        {
+            joined = await JoinFlow.AllowAsync(s, new JoinFlow.Invite(code, relay, method), ct);
+        }
+        catch (IOException)
+        {
+            s.Close();
+            // 配对信息可能已经送到，只是回话没收到
+            Page("连接断开了", $"「{s.PeerName}」可能已经加入，看那台设备上的提示。没有加入的话，再来一次。");
+            Buttons(("关闭", true, Close));
+            return;
+        }
+        if (!joined)
         {
             s.Close();
             Failed($"「{s.PeerName}」没有加入成功，原因看那台设备上的提示。");
@@ -295,7 +308,16 @@ internal sealed class JoinWindow : Window
             return;
         }
         _changed = true;
-        await JoinFlow.JoinedAsync(s, true, ct);
+        try
+        {
+            await JoinFlow.JoinedAsync(s, true, ct);
+        }
+        catch (IOException)
+        {
+            s.Close();
+            Done(login, $"这台电脑已经加入同步，但和「{s.PeerName}」的连接断开了，设置没有搬过来。", "想搬设置的话，可以在那台设备上备份，再到这台恢复。");
+            return;
+        }
         await AskMoveAsync(s, login, ct);
     }
 
@@ -365,7 +387,10 @@ internal sealed class JoinWindow : Window
         {
             _locked = false;
             s.Close();
-            Done(login, $"这台电脑已经加入同步，但设置没有搬过来：{e.Message}", "可以在那台设备上备份，再到这台恢复。");
+            if (e is MoveSettings.HalfwayException)
+                Done(login, $"这台电脑已经加入同步，但设置只搬了一部分：{e.Message}", "想回到搬之前的样子，在「备份与恢复」里点「换回去」。");
+            else
+                Done(login, $"这台电脑已经加入同步，但设置没有搬过来：{e.Message}", "可以在那台设备上备份，再到这台恢复。");
         }
         finally
         {

@@ -16,6 +16,8 @@ public sealed class ClipEntry
     public required string FromId { get; init; }
     public required string FromName { get; init; }
     public long Ts { get; set; }
+    /// <summary>最近一次在设备之间传的时间（发送方的钟），在面板里用过也不变；没传过的是复制的时间。判断「是不是删除以前复制的」用它</summary>
+    internal long SentTs { get; init; }
     public bool Pinned { get; set; }
     /// <summary>固定的时间：固定专区按它排，用过、再次复制都不会让条目换位置</summary>
     public long PinTs { get; set; }
@@ -62,7 +64,8 @@ public static class ClipHistory
                 hit.Where(e => e.Pinned).OrderByDescending(e => e.PinTs).ToList());
     }
 
-    public static void Add(string id, string mime, byte[] data, string? filePath, string fromId, string fromName, long ts)
+    /// <summary><paramref name="sentTs"/>：别的设备知道的时间，和 ts 不同时才给</summary>
+    public static void Add(string id, string mime, byte[] data, string? filePath, string fromId, string fromName, long ts, long? sentTs = null)
     {
         if (filePath == null && data.Length == 0) return;
         if (filePath == null && mime.StartsWith("image/", StringComparison.Ordinal) && data.Length > MaxImageBytes) return;
@@ -79,7 +82,8 @@ public static class ClipHistory
                 Items.Add(new ClipEntry
                 {
                     Id = old.Id, Mime = old.Mime, Data = old.Data, FilePath = old.FilePath,
-                    FromId = fromId, FromName = fromName, Ts = ts, Pinned = old.Pinned, PinTs = old.PinTs, Hash = hash
+                    FromId = fromId, FromName = fromName, Ts = ts, Pinned = old.Pinned, PinTs = old.PinTs, Hash = hash,
+                    SentTs = Math.Max(sentTs ?? ts, old.SentTs) // 晚到的旧消息不会把时间改早
                 });
             }
             else
@@ -87,7 +91,7 @@ public static class ClipHistory
                 Items.Add(new ClipEntry
                 {
                     Id = id, Mime = mime, Data = data, FilePath = filePath,
-                    FromId = fromId, FromName = fromName, Ts = ts, Hash = hash
+                    FromId = fromId, FromName = fromName, Ts = ts, Hash = hash, SentTs = sentTs ?? ts
                 });
             }
             // 超出上限：删最旧的未置顶项
@@ -144,7 +148,7 @@ public static class ClipHistory
     }
 
     internal static bool IsErased(ClipEntry e, IReadOnlyCollection<ClipGone.Entry> gone) =>
-        !e.Pinned && gone.Any(g => g.Hash == ClipGone.Key(e.Hash) && e.Ts <= g.Ts + ClipGone.ClockSlackMs);
+        !e.Pinned && gone.Any(g => g.Hash == ClipGone.Key(e.Hash) && (e.SentTs > 0 ? e.SentTs : e.Ts) <= g.Ts);
 
     internal static bool HasUnpinned(string hash)
     {

@@ -267,7 +267,7 @@ open class MainActivity : AppCompatActivity() {
             checkNotificationPermission()
         }
         promptBackgroundStart()
-        if (bgStartDialog?.isShowing != true && !promptRedownload()) promptGrammarModel()
+        if (bgStartDialog?.isShowing != true && !promptJoinLogin() && !promptRedownload()) promptGrammarModel()
         org.fcitx.fcitx5.android.ifboard.IfboardSync.maybeAutoSync(applicationContext)
     }
 
@@ -323,6 +323,23 @@ open class MainActivity : AppCompatActivity() {
             .setOnDismissListener { sp.edit().putBoolean(gm.PREF_ASKED, true).apply() }
             .create()
             .showWarm()
+    }
+
+    private var joinLoginDialog: androidx.appcompat.app.AlertDialog? = null
+
+    /** 扫码配对后整份搬了设置：密码和登录不会搬过来，提醒在这台上登录 */
+    private fun promptJoinLogin(): Boolean {
+        if (joinLoginDialog?.isShowing == true) return true
+        val join = org.fcitx.fcitx5.android.ui.setup.JoinActivity
+        val m = join.takeLogin(this) ?: return false
+        joinLoginDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("还要登录 ${m.label}")
+            .setMessage("设置已经搬过来了。" + join.loginHint(m))
+            .setPositiveButton("去登录") { _, _ -> startActivity(join.loginIntent(this, m)) }
+            .setNegativeButton("以后再说", null)
+            .create()
+            .showWarm()
+        return true
     }
 
     private var bgStartDialog: androidx.appcompat.app.AlertDialog? = null

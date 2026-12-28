@@ -65,4 +65,57 @@ class ClipGoneTest {
         assertTrue(g.covers(hash(59), t0))
         assertFalse(g.covers(hash(0), t0))
     }
+
+    private fun gone(ts: Long, vararg hashes: String) = hashes.map { ClipGone.Entry(ClipGone.key(it), ts) }
+
+    @Test
+    fun erasingIgnoresHowFarTheClocksAreApart() {
+        val s = ClipStamps()
+        s.note(listOf(a), t0)
+        // 这台的钟快 10 分钟，历史里记的时间比删除还晚：照样删
+        assertTrue(s.erased(listOf(a), t0 + 10 * 60_000, gone(t0 + 5_000, a)))
+        assertFalse(s.erased(listOf(b), t0, gone(t0 + 5_000, a)))
+    }
+
+    @Test
+    fun aFreshCopyOfTheSameTextIsKept() {
+        val s = ClipStamps()
+        s.note(listOf(a), t0)
+        s.note(listOf(a), t0 + 30_000) // 删除的消息还在路上，这边又复制了一次
+        assertFalse(s.erased(listOf(a), t0 + 30_000, gone(t0 + 10_000, a)))
+        s.note(listOf(a), t0) // 晚到的旧消息
+        assertEquals(t0 + 30_000, s.of(listOf(a)))
+    }
+
+    @Test
+    fun textThatWasNeverSentUsesItsOwnTime() {
+        val s = ClipStamps()
+        s.note(listOf(a), t0)
+        s.forget(listOf(a)) // 同步关着的时候又复制了一次
+        assertTrue(s.erased(listOf(a), t0, gone(t0 + 10_000, a)))
+        assertFalse(s.erased(listOf(a), t0 + 10_001, gone(t0 + 10_000, a)))
+    }
+
+    /** 去掉跟踪参数的网址有两种写法，新复制的那种说了算 */
+    @Test
+    fun bothSpellingsOfALinkCountAsOne() {
+        val s = ClipStamps()
+        s.note(listOf(a, b), t0)
+        assertTrue(s.erased(listOf(b, a), t0 + 60_000, gone(t0 + 1, a)))
+        s.note(listOf(b), t0 + 60_000)
+        assertFalse(s.erased(listOf(b, a), t0 + 60_000, gone(t0 + 1, a, b)))
+    }
+
+    @Test
+    fun stampsSurviveRestartAndStayFew() {
+        var saved = ""
+        val s = ClipStamps { saved = it }
+        for (i in 0 until 100) s.note(listOf("%032x".format(i).padEnd(64, '0')), t0 + i)
+        val again = ClipStamps(saved)
+        assertEquals(ClipStamps.MAX, saved.split(',').size)
+        assertEquals(t0 + 99, again.of(listOf("%032x".format(99).padEnd(64, '0'))))
+        assertEquals(t0 + 20, again.of(listOf("%032x".format(20).padEnd(64, '0'))))
+        assertEquals(null, again.of(listOf("%032x".format(19).padEnd(64, '0'))))
+        assertEquals(null, ClipStamps("x:1,").of(listOf(a)))
+    }
 }

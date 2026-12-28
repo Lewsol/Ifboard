@@ -295,7 +295,17 @@ class JoinActivity : AppCompatActivity() {
         }
         page("正在加入…", "")
         val relay = ClipSync.relayUrl()?.let { ClipRelay.web(it) }
-        if (!JoinFlow.allow(s, JoinFlow.Invite(code, relay, SyncPlan.method().key))) {
+        val joined = try {
+            JoinFlow.allow(s, JoinFlow.Invite(code, relay, SyncPlan.method().key))
+        } catch (e: IOException) {
+            Timber.w(e, "lost while joining")
+            s.close()
+            // 配对信息可能已经送到，只是回话没收到
+            page("连接断开了", "「${s.peerName}」可能已经加入，看那台设备上的提示。没有加入的话，再来一次。")
+            ui.button(column, "关闭", primary = true) { finish() }
+            return
+        }
+        if (!joined) {
             s.close()
             return failed("「${s.peerName}」没有加入成功，原因看那台设备上的提示")
         }
@@ -325,8 +335,14 @@ class JoinActivity : AppCompatActivity() {
             s.close()
             return failed(e.message ?: "没有加入成功，什么都没有改")
         }
-        JoinFlow.joined(s, true)
         setResult(RESULT_OK)
+        try {
+            JoinFlow.joined(s, true)
+        } catch (e: IOException) {
+            Timber.w(e, "lost after joining")
+            s.close()
+            return done(login, "这台已经加入同步，但和「${s.peerName}」的连接断开了，设置没有搬过来。", "想搬设置的话，可以在那台设备上备份，再到这台恢复。")
+        }
         askMove(s, login)
     }
 
@@ -340,11 +356,7 @@ class JoinActivity : AppCompatActivity() {
             sp.edit { putString(if (method == SyncPlan.Method.SelfHosted) ClipSync.PREF_SELF_HOSTED_URL else ClipSync.PREF_RELAY_URL, relay) }
         }
         if (ClipSync.pairingCode() != i.code) ClipSync.setPairingCode(i.code)
-        val ready = when (method) {
-            SyncPlan.Method.WebDav -> SyncPlan.webdavFilled()
-            SyncPlan.Method.OneDrive -> CloudDrive.isLoggedIn()
-            else -> true
-        }
+        val ready = loggedIn(method)
         SyncPlan.setMethod(if (ready) method else SyncPlan.Method.Lan)
         if (!Features.syncEnabled) Features.setSyncEnabled(true)
         ClipSync.onRelayConfigChanged()
@@ -381,7 +393,11 @@ class JoinActivity : AppCompatActivity() {
             JoinFlow.bye(s)
             ui.show(st, "正在换上，请不要关掉…")
             locked = true
-            if (full) return replaceAll(file)
+            if (full) {
+                // 换完要重新打开应用，这一页就没了：先记下，打开以后再提醒
+                login?.let { loginFile(this).writeText(it.key) }
+                return replaceAll(file)
+            }
             // 开始换了就要做完，不能因为这一页被系统重建而停在一半
             val left = withContext(NonCancellable) { MoveSettings.apply(this@JoinActivity, file) }
             done(
@@ -392,7 +408,11 @@ class JoinActivity : AppCompatActivity() {
             if (e is CancellationException) throw e
             Timber.w(e, "move settings failed")
             s.close()
-            done(login, "这台已经加入同步，但设置没有搬过来：${e.message ?: "出错了"}。", "可以在那台设备上备份，再到这台恢复。")
+            if (e is MoveSettings.Halfway) done(
+                login, "这台已经加入同步，但设置只搬了一部分：${e.message}。",
+                "想回到搬之前的样子，在「备份与恢复」里点「换回恢复之前的样子」。"
+            )
+            else done(login, "这台已经加入同步，但设置没有搬过来：${e.message ?: "出错了"}。", "可以在那台设备上备份，再到这台恢复。")
         } finally {
             locked = false
             file.delete()
@@ -421,11 +441,12 @@ class JoinActivity : AppCompatActivity() {
     }
 
     private fun done(login: SyncPlan.Method?, text: String, more: String = "") {
+        loginFile(this).delete() // 下面就有登录按钮，不用再提醒
         page("好了", listOf(text, more).filter { it.isNotEmpty() }.joinToString("\n"))
         if (login != null) {
-            ui.label(column, "那台设备用的是 ${login.label}。在这台上也登录同一个账号，不在同一个 Wi-Fi 时才能同步。")
+            ui.label(column, loginHint(login))
             ui.button(column, "登录 ${login.label}", primary = true) {
-                startActivity(SyncSetupActivity.intent(this, if (login == SyncPlan.Method.OneDrive) SyncSetupActivity.OPEN_ONEDRIVE else SyncSetupActivity.OPEN_WEBDAV))
+                startActivity(loginIntent(this, login))
                 finish()
             }
         }
@@ -492,6 +513,29 @@ class JoinActivity : AppCompatActivity() {
         private const val EXPIRED = "这个二维码已经过期。请在那台设备上点「换一个码」"
         private const val UNREACHABLE = "连不上那台设备。可能是二维码已经用过或过期，也可能两台设备不在同一个 Wi-Fi。" +
             "有的 Wi-Fi（酒店、公司、访客网络）不让设备互相连接，这时请改用粘贴配对信息"
+
+        private fun loggedIn(m: SyncPlan.Method) = when (m) {
+            SyncPlan.Method.WebDav -> SyncPlan.webdavFilled()
+            SyncPlan.Method.OneDrive -> CloudDrive.isLoggedIn()
+            else -> true
+        }
+
+        fun loginHint(m: SyncPlan.Method) = "那台设备用的是 ${m.label}。在这台上也登录同一个账号，不在同一个 Wi-Fi 时才能同步。"
+
+        fun loginIntent(ctx: Context, m: SyncPlan.Method): Intent =
+            SyncSetupActivity.intent(ctx, if (m == SyncPlan.Method.OneDrive) SyncSetupActivity.OPEN_ONEDRIVE else SyncSetupActivity.OPEN_WEBDAV)
+
+        /** 设置会整份换掉，所以不记在设置里 */
+        private fun loginFile(ctx: Context) = File(ctx.filesDir, "join_login.txt")
+
+        /** 整份搬完设置、重新打开应用以后，还要在这台上登录的同步方式。只说一次 */
+        fun takeLogin(ctx: Context): SyncPlan.Method? {
+            val f = loginFile(ctx)
+            if (!f.isFile) return null
+            val m = runCatching { SyncPlan.Method.of(f.readText().trim()) }.getOrNull()
+            f.delete()
+            return m?.takeIf { !loggedIn(it) }
+        }
 
         fun scan(ctx: Context) = Intent(ctx, JoinActivity::class.java)
 

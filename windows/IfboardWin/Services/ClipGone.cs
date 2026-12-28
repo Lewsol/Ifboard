@@ -13,8 +13,6 @@ public sealed class ClipGone
 {
     public const long KeepMs = 24 * 60 * 60_000L;
     public const int Max = 40;
-    /// <summary>历史记录的时间是各台设备自己的钟，差一点也要删得掉</summary>
-    public const long ClockSlackMs = 2 * 60_000L;
     private const int KeyLen = 32;
 
     public readonly record struct Entry(string Hash, long Ts);

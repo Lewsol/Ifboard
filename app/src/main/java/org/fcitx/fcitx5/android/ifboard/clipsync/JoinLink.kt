@@ -11,6 +11,7 @@ package org.fcitx.fcitx5.android.ifboard.clipsync
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,6 +33,7 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.fcitx.fcitx5.android.ifboard.IfboardHttp
+import timber.log.Timber
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
@@ -71,7 +73,9 @@ internal class SocketPipe(private val socket: Socket, scope: CoroutineScope) : J
                 }
             } catch (_: IOException) {
             } finally {
-                close()
+                // 对方断开前发来的还要能读完，所以这里不是 cancel
+                frames.close()
+                runCatching { socket.close() }
             }
         }
     }
@@ -88,9 +92,10 @@ internal class SocketPipe(private val socket: Socket, scope: CoroutineScope) : J
 
     override suspend fun recv(): ByteArray? = frames.receiveCatching().getOrNull()
 
+    /** 用 cancel：对方还在发的话，上面的读取会停在放不进去或者正要放的地方，只 close 会一直停着或抛出错误 */
     override fun close() {
         runCatching { socket.close() }
-        frames.close()
+        frames.cancel()
     }
 }
 
@@ -103,7 +108,9 @@ internal interface RelayLine {
 }
 
 private class WebSocketLine private constructor() : WebSocketListener(), RelayLine {
-    private lateinit var ws: WebSocket
+    /** 连接可能在 newWebSocket 返回之前就失败了，那时这里还是空的 */
+    @Volatile
+    private var ws: WebSocket? = null
     private val opened = CompletableDeferred<Boolean>()
     private val frames = Channel<ByteArray>(Channel.UNLIMITED)
 
@@ -121,12 +128,12 @@ private class WebSocketLine private constructor() : WebSocketListener(), RelayLi
 
     override suspend fun recv(): ByteArray? = frames.receiveCatching().getOrNull()
 
-    override fun send(frame: ByteArray): Boolean = ws.send(frame.toByteString())
+    override fun send(frame: ByteArray): Boolean = ws?.send(frame.toByteString()) == true
 
     override fun close() {
         opened.complete(false)
         frames.close()
-        ws.close(1000, null)
+        ws?.close(1000, null)
     }
 
     companion object {
@@ -216,6 +223,11 @@ internal object JoinLink {
     const val MAX_FRAME = 1024 * 1024
     private const val STEP_MS = 10_000L
 
+    /** 局域网里谁都能连上来乱发。没料到的错误只该结束那一次连接，没人接住的话整个应用（连同键盘）都会退出 */
+    private fun newScope() = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Timber.w(e, "join link failed") }
+    )
+
     private class Shaken(val channel: SecureChannel, val code: String)
 
     private fun shaken(auth: ByteArray, z: ByteArray, a: ByteArray, b: ByteArray, server: Boolean): Shaken {
@@ -282,7 +294,7 @@ internal object JoinLink {
         private val addresses: List<String> = localAddresses(),
         private val openLine: suspend (String, String) -> RelayLine? = { r, room -> WebSocketLine.open(r, room) }
     ) {
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val scope = newScope()
         private val keys = ClipSyncKeys.fromSecret(secret)
         private val server = ServerSocket(0, 16)
         private val arrived = CompletableDeferred<JoinSession?>()
@@ -323,6 +335,8 @@ internal object JoinLink {
                 scope.launch {
                     try {
                         welcome(SocketPipe(socket, scope))
+                    } catch (_: IOException) {
+                        runCatching { socket.close() } // 刚连上就断了
                     } finally {
                         busy.decrementAndGet()
                     }
@@ -394,7 +408,7 @@ internal object JoinLink {
         me: ClipMessage,
         openLine: suspend (String, String) -> RelayLine? = { r, room -> WebSocketLine.open(r, room) }
     ): JoinSession? {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = newScope()
         var s: JoinSession? = null
         try {
             s = lan(ticket, me, scope) ?: relay(ticket, me, scope, openLine)

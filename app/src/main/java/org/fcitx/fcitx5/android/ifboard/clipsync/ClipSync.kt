@@ -448,9 +448,12 @@ object ClipSync {
 
     /** 本机复制了文字（由剪贴板监听调用；[force] 为 true 时表示用户在面板主动点复制，绕过防回传拦截） */
     fun onLocalText(text: String, force: Boolean = false) {
-        if (!isEnabled() || text.isEmpty() || PrivateMode.active) return
+        if (text.isEmpty()) return
         val bytes = text.toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_LAN_ITEM) return
+        if (!isEnabled() || PrivateMode.active || bytes.size > MAX_LAN_ITEM) {
+            if (isPaired()) stamps.forget(textHashes("text/plain", bytes))
+            return
+        }
         publish("text/plain", bytes, force = force)
     }
 
@@ -555,6 +558,7 @@ object ClipSync {
         val item = HistItem(hex(ClipSyncCrypto.randomBytes(8)), mime, ts, data, file, hist)
         rememberSeen(item.id)
         addHistory(item)
+        if (file == null && !mime.startsWith("image/")) stamps.note(textHashes(mime, data), ts)
         if (!hist) noteClipTs(item.ts)
         return item
     }
@@ -819,7 +823,10 @@ object ClipSync {
             when {
                 imageMime(mime, file) != null -> receiveImage(id, imageMime(mime, file) ?: mime, m.body, file)
                 file != null -> saveFile(id, file, mime, m.body)
-                else -> clips.addText(String(m.body, Charsets.UTF_8), m.long("ts"))
+                else -> {
+                    noteRemoteText(mime, m)
+                    clips.addText(String(m.body, Charsets.UTF_8), m.long("ts"))
+                }
             }
             markKnown(hashOfRemote(m))
             if (file != null) markGot(id) // 不记的话，下次连上电脑又会补发一遍
@@ -900,6 +907,26 @@ object ClipSync {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 40
     }
 
+    /** 每条文字在设备之间传的时间，删除时和它比 */
+    private const val PREF_STAMPS = "ifb_clip_stamps"
+    private val stamps by lazy {
+        ClipStamps(sp.getString(PREF_STAMPS, null)) { sp.edit().putString(PREF_STAMPS, it).apply() }
+    }
+
+    /** 存进历史时可能去掉了网址里的跟踪参数：原来的和存下的两种写法 */
+    private fun textHashes(mime: String, body: ByteArray): List<String> = listOf(
+        contentHash(mime, body, null),
+        contentHash(mime, clips.cleaned(String(body, Charsets.UTF_8)).toByteArray(Charsets.UTF_8), null)
+    ).distinct()
+
+    /** 收到一条文字：两种写法都算收过 */
+    private fun noteRemoteText(mime: String, m: ClipMessage) {
+        val hashes = textHashes(mime, m.body)
+        markKnown(*hashes.toTypedArray())
+        if (hashes.size > 1) synchronized(originals) { originals[hashes[1]] = hashes[0] }
+        stamps.note(hashes, m.long("ts"))
+    }
+
     /** 传上网盘、还在上面的内容 */
     private const val PREF_DAV_HASHES = "ifb_clip_dav_hashes"
     private var davHashes: Set<String>
@@ -943,8 +970,9 @@ object ClipSync {
     fun onErased(text: String) {
         if (!isPaired()) return
         val now = System.currentTimeMillis()
+        val hashes = hashesOf(text)
         // 内容可能是钟比较快的设备发来的，删除的时间不能比它早
-        val fresh = gone.add(hashesOf(text), maxOf(now, lastClipTs()), now)
+        val fresh = gone.add(hashes, maxOf(now, lastClipTs(), stamps.of(hashes) ?: 0L), now)
         if (fresh.isEmpty()) return
         forgetGone(fresh)
         if (isEnabled()) scope.launch { sendGone(fresh) }
@@ -1007,15 +1035,13 @@ object ClipSync {
         val fresh = gone.merge(m.str("gone"), System.currentTimeMillis())
         if (fresh.isEmpty()) return
         forgetGone(fresh)
-        val byKey = fresh.associate { it.hash to it.ts }
+        val keys = fresh.map { it.hash }.toSet()
         scope.launch {
-            clips.eraseWhere { text, ts ->
-                hashesOf(text).any { h -> byKey[ClipGone.key(h)]?.let { ts <= it + ClipGone.CLOCK_SLACK_MS } == true }
-            }
+            clips.eraseWhere { text, ts -> stamps.erased(hashesOf(text), ts, fresh) }
             // 中转或网盘上本机留的那份也要盖掉
-            if (lastRelayHash?.let { ClipGone.key(it) in byKey } == true) relaySendGone()
+            if (lastRelayHash?.let { ClipGone.key(it) in keys } == true) relaySendGone()
             if (SyncPlan.oneDriveOn()) cloudErase(fresh)
-            else if (davHashes.any { ClipGone.key(it) in byKey }) putDavBatch(null)
+            else if (davHashes.any { ClipGone.key(it) in keys }) putDavBatch(null)
         }
     }
 
@@ -1093,12 +1119,7 @@ object ClipSync {
         val file = m.str("file")?.let { safeFileName(it) }
         val hash = contentHash(mime, body, file)
         if (!quiet) sp.edit().putString(PREF_APPLIED, "$hash|${m.long("ts")}").apply()
-        if (file == null && !mime.startsWith("image/")) {
-            // 存进历史时可能去掉了网址里的跟踪参数，两种写法都算收过
-            val stored = contentHash(mime, clips.cleaned(String(body, Charsets.UTF_8)).toByteArray(Charsets.UTF_8), null)
-            markKnown(hash, stored)
-            if (stored != hash) synchronized(originals) { originals[stored] = hash }
-        } else markKnown(hash)
+        if (file == null && !mime.startsWith("image/")) noteRemoteText(mime, m) else markKnown(hash)
         val image = imageMime(mime, file)
         // 图片文件从剪贴板读回来时按图片算，那种写法也要认得
         if (file != null && image != null) markKnown(contentHash(image, body, null))

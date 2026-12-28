@@ -10,6 +10,7 @@ package org.fcitx.fcitx5.android.ifboard
 import android.content.Context
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -189,13 +190,25 @@ internal object MoveSettings {
         }
     }
 
-    /** 用上收到的那份（手机和电脑之间的）。先存一份现在的，在「备份与恢复」里能换回去。返回没能用上的，给用户看 */
+    /** 换到一半失败：有的已经换了，要告诉用户可以换回去 */
+    class Halfway(cause: Exception) : Exception(cause.message ?: "出错了", cause)
+
+    /**
+     * 用上收到的那份（手机和电脑之间的）。先存一份现在的，在「备份与恢复」里能换回去。返回没能用上的，给用户看。
+     * 开始换以后出错抛 [Halfway]，在那之前出错什么都没改
+     */
     suspend fun apply(ctx: Context, zip: File): List<String> = withContext(Dispatchers.IO) {
         val app = ctx.applicationContext
         val (prefs, files) = unzip(zip.inputStream())
         saveEngine()
         UserDataManager.saveUndo().getOrThrow()
-        UserDataManager.newFiles.track { use(app, prefs, files) }
+        try {
+            UserDataManager.newFiles.track { use(app, prefs, files) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw Halfway(e)
+        }
     }
 
     private suspend fun use(app: Context, prefs: Prefs, files: Map<String, SettingsSync.RemoteBlob>): List<String> {
