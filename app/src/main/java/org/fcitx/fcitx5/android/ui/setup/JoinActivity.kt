@@ -41,6 +41,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,6 +65,7 @@ import org.fcitx.fcitx5.android.ifboard.clipsync.SyncInvite
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.showWarm
 import org.fcitx.fcitx5.android.utils.AppUtil
+import org.fcitx.fcitx5.android.utils.toast
 import timber.log.Timber
 import java.io.File
 import java.io.IOException
@@ -119,7 +121,11 @@ class JoinActivity : AppCompatActivity() {
         val text = intent.getStringExtra(EXTRA_TICKET)
         when {
             text != null -> onScanned(text, fromCamera = false)
-            intent.getBooleanExtra(EXTRA_SHOW, false) -> showPage(gives = intent.getBooleanExtra(EXTRA_GIVES, true) && ClipSync.isPaired())
+            intent.getBooleanExtra(EXTRA_SHOW, false) -> {
+                val gives = intent.getBooleanExtra(EXTRA_GIVES, true)
+                if (!gives && ClipSync.isPaired()) confirmReplace { showPage(gives = false) }
+                else showPage(gives = gives && ClipSync.isPaired())
+            }
             hasCamera() -> scanPage()
             else -> askCamera.launch(Manifest.permission.CAMERA)
         }
@@ -376,7 +382,8 @@ class JoinActivity : AppCompatActivity() {
             ui.show(st, "正在换上，请不要关掉…")
             locked = true
             if (full) return replaceAll(file)
-            val left = MoveSettings.apply(this, file)
+            // 开始换了就要做完，不能因为这一页被系统重建而停在一半
+            val left = withContext(NonCancellable) { MoveSettings.apply(this@JoinActivity, file) }
             done(
                 login, if (left.isEmpty()) "设置已经搬过来了。" else "设置已经搬过来，除了：${left.joinToString("、")}。",
                 "不满意的话，在「备份与恢复」里点「换回恢复之前的样子」。"
@@ -392,20 +399,25 @@ class JoinActivity : AppCompatActivity() {
         }
     }
 
-    /** 整份换上，和「从文件恢复」一样要重新打开应用 */
-    private suspend fun replaceAll(file: File) {
-        // 恢复时直接读设置文件，刚换上的配对信息要先写到盘上
-        withContext(Dispatchers.IO) { sp.edit().commit() }
-        FcitxDaemon.stopFcitx()
-        try {
-            withContext(Dispatchers.IO) { UserDataManager.import(file.inputStream()).getOrThrow() }
-        } catch (e: Exception) {
-            FcitxDaemon.startFcitx()
-            throw e
+    /** 整份换上，和「从文件恢复」一样要重新打开应用。开始了就要做完，不能停在换到一半的样子 */
+    private suspend fun replaceAll(file: File) = withContext(NonCancellable) {
+        val app = applicationContext
+        withContext(Dispatchers.IO) {
+            // 恢复时直接读设置文件，刚换上的配对信息要先写到盘上
+            sp.edit().commit()
+            // 第一次打开时引擎要准备一会儿，准备好之前停不下来；在主线程等会被系统当成没有响应
+            MoveSettings.saveEngine()
+            FcitxDaemon.stopFcitx()
+            try {
+                UserDataManager.import(file.inputStream()).getOrThrow()
+            } catch (e: Exception) {
+                FcitxDaemon.startFcitx()
+                throw e
+            }
+            file.delete()
         }
-        file.delete()
-        AppUtil.showRestartNotification(this)
-        toast("设置已经搬过来，正在重新打开")
+        AppUtil.showRestartNotification(app)
+        app.toast("设置已经搬过来，正在重新打开")
         delay(600)
         AppUtil.exit()
     }

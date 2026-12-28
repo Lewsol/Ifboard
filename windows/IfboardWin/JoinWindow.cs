@@ -18,7 +18,11 @@ namespace IfboardWin;
 internal sealed class JoinWindow : Window
 {
     /// <summary>显示二维码。gives：这台给配对信息；false 是这台想加入。这台的配对或设置变了时返回 true</summary>
-    public static bool ShowCode(Window? owner, bool gives) => Open(owner, w => w.ShowPage(gives && ClipboardSyncService.IsPaired));
+    public static bool ShowCode(Window? owner, bool gives) => Open(owner, w =>
+    {
+        if (!gives && ClipboardSyncService.IsPaired) w.ConfirmReplace(() => w.ShowPage(false));
+        else w.ShowPage(gives && ClipboardSyncService.IsPaired);
+    });
 
     /// <summary>粘贴来的二维码内容，和手机扫到一样处理</summary>
     public static bool UseTicket(Window? owner, string text) => Open(owner, w => w.OnTicket(text));

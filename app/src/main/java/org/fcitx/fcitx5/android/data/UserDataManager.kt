@@ -84,6 +84,9 @@ object UserDataManager {
     /** 导入之前自动存的一份，后悔了可以换回去 */
     val undoFile: File get() = File(appContext.filesDir, "before_import.zip")
 
+    /** 导入以后才有的设置文件：[undoFile] 里没有它们，换回去时要拿掉 */
+    val newFiles by lazy { NewFiles(File(externalDir, "data/rime"), appContext.filesDir) }
+
     /** [cloud]：存到云端的那份，不含剪贴板历史和云端已有的词库快照 */
     @OptIn(ExperimentalSerializationApi::class)
     fun export(dest: OutputStream, timestamp: Long = System.currentTimeMillis(), cloud: Boolean = false) = runCatching {
@@ -136,9 +139,11 @@ object UserDataManager {
      */
     fun import(src: InputStream, keepUndo: Boolean = true): Result<Metadata> {
         var replacing = false
-        return importFrom(src, keepUndo) { replacing = true }.onFailure {
+        val result = if (keepUndo) newFiles.track { importFrom(src, true) { replacing = true } }
+        else importFrom(src, false) { newFiles.setAside() }
+        return result.onFailure {
             // 换到一半失败（多半是空间不够）：原来的词库已经清掉了，马上用恢复前那份还原
-            if (replacing && keepUndo) runCatching { importFrom(undoFile.inputStream(), false) {}.getOrThrow() }
+            if (replacing && keepUndo) runCatching { importFrom(undoFile.inputStream(), false) { newFiles.setAside() }.getOrThrow() }
                 .onFailure { e -> Timber.w(e, "roll back failed import") }
         }
     }

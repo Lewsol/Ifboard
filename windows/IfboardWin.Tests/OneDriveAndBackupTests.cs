@@ -173,6 +173,8 @@ public class OneDriveAndBackupTests
 
             Assert.True(res.RestoredFiles >= 2);
             Assert.Equal(1, res.MergedUserDbFiles);
+            // 没打过字的新电脑：要先有这个文件夹，引擎才会把搬来的词合进去
+            Assert.True(Directory.Exists(Path.Combine(rimeB, "rime_ice.userdb")));
             Assert.NotNull(savedB);
             Assert.Equal(15, savedB!.FontPoint);
             // 保留本机设备号、密钥与同步配置

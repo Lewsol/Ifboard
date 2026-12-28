@@ -53,6 +53,22 @@ class MoveSettingsTest {
     }
 
     @Test
+    fun newPhoneGetsAPlaceForTheWordsItReceives() {
+        val dir = kotlin.io.path.createTempDirectory("ifb-dict").toFile()
+        try {
+            MoveSettings.prepareDict(dir, "rime_ice.userdb.txt")
+            val db = File(dir, "rime_ice.userdb")
+            assertTrue(db.isDirectory)
+            // 已经有词库的不动它
+            File(db, "CURRENT").writeText("x")
+            MoveSettings.prepareDict(dir, "rime_ice.userdb.txt")
+            assertEquals("x", File(db, "CURRENT").readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun memoryStoreListsLikeACloudFolder() {
         val s = MoveSettings.MemStore()
         s.put("m/phone/a.userdb.txt", byteArrayOf(1), "text/plain")

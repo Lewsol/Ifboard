@@ -118,4 +118,5 @@
 - 联想词表 `ifboard/predict/predict.dat` 用 [librime-predict](https://github.com/rime/librime-predict) 的统计数据（BSD-3-Clause）、雾凇词库和 [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）生成
 - 英文词频 `ifboard/data/ifb_en_freq.tsv` 取自 [AOSP LatinIME](https://android.googlesource.com/platform/packages/inputmethods/LatinIME/) `en_US_wordlist`（Apache-2.0，见 `ifboard/data/NOTICE.LatinIME`）
 - [Google Sans](https://github.com/googlefonts/googlesans)（SIL OFL 1.1）、[Material Symbols](https://github.com/google/material-design-icons)（Apache-2.0）
+- [ZXing](https://github.com/zxing/zxing)（Apache-2.0，安卓版生成和识别配对二维码）、[QRCoder](https://github.com/Shane32/QRCoder)（MIT，Windows 版生成配对二维码）
 - 本项目与 Google、Gboard 无关联；文中提及仅用于描述交互与尺寸参照标准。

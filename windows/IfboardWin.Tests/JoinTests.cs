@@ -297,6 +297,25 @@ public class JoinTests
         Assert.Equal("double_pinyin_flypy", rime.PrimarySchema);
     }
 
+    /// <summary>换回去时，搬来以后才有的文件要拿掉，原来就有的和子文件夹里的不动</summary>
+    [Fact]
+    public void UndoPutsNewFilesAside()
+    {
+        var dir = Directory.CreateTempSubdirectory("ifb-undo").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "rime_ice.custom.yaml"), "旧");
+            var before = MoveSettings.PersonalFiles(dir);
+            File.WriteAllText(Path.Combine(dir, "default.custom.yaml"), "新");
+            var created = MoveSettings.PersonalFiles(dir).Except(before).ToList();
+            Assert.Equal(["default.custom.yaml"], created);
+            MoveSettings.SetAside(dir, [.. created, "..\\别处.txt", "没有的.txt"]);
+            Assert.Equal(["rime_ice.custom.yaml"], MoveSettings.PersonalFiles(dir));
+            Assert.Equal("新", File.ReadAllText(Path.Combine(dir, "_backup_before_restore", "default.custom.yaml")));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     // ---------------------------------------------------------------- 二维码
 
     /// <summary>窗口里真正显示的那张图。设了 IFB_QR_OUT 就存下来，给安卓端的测试去认</summary>

@@ -330,6 +330,7 @@ public static class BackupService
                     tempImportDir ??= Path.Combine(syncRoot, $"_backup_import_{Guid.NewGuid():N}");
                     Directory.CreateDirectory(tempImportDir);
                     SettingsSyncEngine.WriteAtomically(Path.Combine(tempImportDir, name), data, 0L);
+                    MoveSettings.PrepareDict(rimeDir, name);
                     userDbCount++;
                 }
                 else if (full.Equals("app/settings.json", StringComparison.OrdinalIgnoreCase))

@@ -685,6 +685,7 @@ object IfboardSync {
                 store.getWithMeta("$base/$dev/$name")?.bytes?.takeIf { it.isNotEmpty() }?.let { bytes ->
                     dirDev.mkdirs()
                     writeAtomically(dirDev, name, bytes)
+                    if (store is MoveSettings.MemStore) MoveSettings.prepareDict(rimeDir(ctx), name)
                     down++
                 }
             }

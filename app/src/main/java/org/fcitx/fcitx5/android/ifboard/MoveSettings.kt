@@ -76,6 +76,14 @@ internal object MoveSettings {
         }
     }
 
+    /**
+     * Rime 只合并本机已经有的词库，还没打过字的新手机一个都没有，搬来的词会一直躺在旁边。
+     * 先放一个空文件夹，合并时它会自己在里面建库
+     */
+    internal fun prepareDict(rimeDir: File, snapshot: String) {
+        File(rimeDir, snapshot.removeSuffix(".txt")).mkdirs()
+    }
+
     private const val MAX_UNPACKED = 200L * 1024 * 1024
 
     fun unzip(input: InputStream): Pair<Prefs, Map<String, SettingsSync.RemoteBlob>> {
@@ -171,7 +179,8 @@ internal object MoveSettings {
         }
     }
 
-    private suspend fun saveEngine() {
+    /** 等引擎准备好，把学到的词写到盘上 */
+    internal suspend fun saveEngine() {
         val conn = FcitxDaemon.connect("IfboardMove")
         try {
             conn.runOnReady { save() }
@@ -186,7 +195,10 @@ internal object MoveSettings {
         val (prefs, files) = unzip(zip.inputStream())
         saveEngine()
         UserDataManager.saveUndo().getOrThrow()
+        UserDataManager.newFiles.track { use(app, prefs, files) }
+    }
 
+    private suspend fun use(app: Context, prefs: Prefs, files: Map<String, SettingsSync.RemoteBlob>): List<String> {
         IfboardSync.exchange(app, MemStore(files.mapKeysTo(LinkedHashMap()) { "$BASE/${it.key}" }), BASE)
         val left = ArrayList<String>()
         val dir = RimeSchemas.userDir(app)
@@ -219,7 +231,7 @@ internal object MoveSettings {
             }
         }
         if (!IfboardSync.rimeDeploy()) left += "词库（重新部署没有成功，可以在「输入方案」里再部署一次）"
-        left
+        return left
     }
 
     /** 引擎记着上次用的方案，要停下来才改得动 */

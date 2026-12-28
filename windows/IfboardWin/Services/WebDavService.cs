@@ -611,6 +611,7 @@ public static class WebDavService
                 var tmp = localPath + ".tmp";
                 await File.WriteAllBytesAsync(tmp, blob.Bytes, ct);
                 File.Move(tmp, localPath, overwrite: true);
+                if (store is MoveSettings.MemStore) MoveSettings.PrepareDict(Paths.RimeUserDir, name);
                 downloaded++;
             }
         }

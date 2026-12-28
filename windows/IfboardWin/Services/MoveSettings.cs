@@ -219,25 +219,64 @@ internal static partial class MoveSettings
     {
         var got = full ? default : Unzip(data);
         SettingsSyncEngine.WriteAtomically(UndoFile, await BackupAsync(), 0L);
-        if (full)
+        var before = PersonalFiles(Paths.RimeUserDir);
+        try
         {
+            if (!full) return await ApplySharedAsync(got.Prefs, got.Files, ct);
             await BackupService.ImportZipAsync(data, null, ct);
             return new List<string>();
         }
-        await WebDavService.ExchangeAsync(new MemStore(got.Files), ct);
+        finally
+        {
+            File.WriteAllLines(CreatedFile, PersonalFiles(Paths.RimeUserDir).Except(before, StringComparer.OrdinalIgnoreCase));
+        }
+    });
+
+    /// <summary>
+    /// Rime 只合并本机已经有的词库，还没打过字的新电脑一个都没有，搬来的词会丢。
+    /// 先放一个空文件夹，合并时它会自己在里面建库
+    /// </summary>
+    internal static void PrepareDict(string rimeDir, string snapshot) =>
+        Directory.CreateDirectory(Path.Combine(rimeDir, snapshot[..^".txt".Length]));
+
+    private static async Task<List<string>> ApplySharedAsync(Prefs prefs, Dictionary<string, SettingsSyncEngine.RemoteBlob> files, CancellationToken ct)
+    {
+        await WebDavService.ExchangeAsync(new MemStore(files), ct);
         var s = AppSettingsService.Load();
         var rime = RimeConfigService.LoadPreferences();
-        var left = Fill(got.Prefs, s, rime, RimeSchemaCatalog.Installed);
+        var left = Fill(prefs, s, rime, RimeSchemaCatalog.Installed);
         AppSettingsService.Save(s);
         RimeConfigService.ApplyPreferences(rime);
         if (await RimeProcessService.DeployAsync() != 0) left.Add("输入方案和模糊音（重新部署没有成功，可以点左下角「重新部署」再试）");
         return left;
-    });
+    }
+
+    /// <summary>搬过来以后才有的设置文件，每行一个名字：备份里没有它们，换回去时要拿掉</summary>
+    private static string CreatedFile => Path.Combine(Paths.IfboardDataDir, "before_move.new.txt");
+
+    /// <summary>Rime 文件夹里的个人设置和短语（不进子文件夹）</summary>
+    internal static List<string> PersonalFiles(string dir) => !Directory.Exists(dir) ? [] :
+        Directory.GetFiles(dir).Select(f => Path.GetFileName(f)!)
+            .Where(n => n.EndsWith(".custom.yaml", StringComparison.OrdinalIgnoreCase) || n.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)).ToList();
+
+    /// <summary>把搬来的文件挪进备份文件夹，不直接删</summary>
+    internal static void SetAside(string dir, IEnumerable<string> names)
+    {
+        var keep = Path.Combine(dir, "_backup_before_restore");
+        foreach (var n in names.Intersect(PersonalFiles(dir), StringComparer.OrdinalIgnoreCase).ToList())
+        {
+            Directory.CreateDirectory(keep);
+            File.Move(Path.Combine(dir, n), Path.Combine(keep, n), overwrite: true);
+        }
+    }
 
     /// <summary>换回搬设置之前的样子；学到的词是合并进来的，留着</summary>
     public static async Task UndoAsync(IProgress<string>? progress, CancellationToken ct = default)
     {
-        await BackupService.ImportZipAsync(await File.ReadAllBytesAsync(UndoFile, ct), progress, ct);
+        var zip = await File.ReadAllBytesAsync(UndoFile, ct);
+        if (File.Exists(CreatedFile)) SetAside(Paths.RimeUserDir, await File.ReadAllLinesAsync(CreatedFile, ct));
+        await BackupService.ImportZipAsync(zip, progress, ct);
+        File.Delete(CreatedFile);
         File.Delete(UndoFile);
     }
 }
