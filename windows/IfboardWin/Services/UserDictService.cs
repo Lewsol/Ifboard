@@ -41,9 +41,12 @@ public static class UserDictService
         }
     }
 
-    /// <summary>插在 Emoji 之前，和安卓的方案一样：置顶词、英文降权之后，Emoji、简繁、去重之前</summary>
+    /// <summary>
+    /// 插在 Emoji 之前，和安卓的方案一样：置顶词、英文降权之后，Emoji、简繁、去重之前。
+    /// 补丁按键名的顺序打，「@before 0」的 ifb_fuzzy 先插进去，所以位置要把它算上
+    /// </summary>
     public static string CodesPatchLine(string schemaId) =>
-        $"  engine/filters/@before {(schemaId == RimeSchemaCatalog.RimeIce ? 7 : 5)}: {CodesFilter}";
+        $"  engine/filters/@before {(schemaId == RimeSchemaCatalog.RimeIce ? 8 : 6)}: {CodesFilter}";
 
     /// <summary>存词库的文件夹里认得的文件：a.txt、a.codes、关掉的 a.txt.off，和编码词的位置</summary>
     internal static bool IsStored(string file)

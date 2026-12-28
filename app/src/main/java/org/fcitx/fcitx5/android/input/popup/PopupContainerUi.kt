@@ -35,6 +35,9 @@ abstract class PopupContainerUi(
      */
     abstract val offsetY: Int
 
+    /** 右边放不下时整个往左挪了多少（负数），不挪是 0 */
+    var shiftX = 0
+
     fun calcInitialFocusedColumn(
         columnCount: Int,
         columnWidth: Int,
@@ -74,7 +77,7 @@ abstract class PopupContainerUi(
     }
 
     fun changeFocus(x: Float, y: Float): Boolean {
-        return onChangeFocus(x - offsetX, y - offsetY)
+        return onChangeFocus(x - offsetX - shiftX, y - offsetY)
     }
 
     /**
@@ -87,6 +90,9 @@ abstract class PopupContainerUi(
     abstract fun onChangeFocus(x: Float, y: Float): Boolean
 
     abstract fun onTrigger(): KeyAction?
+
+    /** 选中的就是按着的那个键自己 */
+    open val onSelf: Boolean get() = false
 
     companion object {
         fun limitIndex(i: Int, limit: Int) = if (i < 0) 0 else if (i >= limit) limit - 1 else i

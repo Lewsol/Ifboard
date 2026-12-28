@@ -109,7 +109,7 @@ public class UserDictTests : IDisposable
     {
         var yaml = RimeConfigService.BuildRimeIceCustomYaml(new RimePreferences());
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(yaml, "translator/packs/"));
-        Assert.Contains("engine/filters/@before 7: lua_filter@*ifb_codes", yaml);
-        Assert.Contains("engine/filters/@before 5: lua_filter@*ifb_codes", RimeConfigService.BuildFlypyCustomYaml(new RimePreferences()));
+        Assert.Contains("engine/filters/@before 8: lua_filter@*ifb_codes", yaml);
+        Assert.Contains("engine/filters/@before 6: lua_filter@*ifb_codes", RimeConfigService.BuildFlypyCustomYaml(new RimePreferences()));
     }
 }

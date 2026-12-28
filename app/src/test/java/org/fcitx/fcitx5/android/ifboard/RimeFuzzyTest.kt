@@ -230,4 +230,14 @@ class RimeFuzzyTest {
             assertEquals(setOf(RimeFuzzy.Group.EN_ENG), RimeFuzzy.parseGroups(r.content))
         }
     }
+
+    @Test
+    fun luaKnowsEveryGroup() {
+        // 排序用的 ifb_fuzzy.lua 靠规则原文认开了哪几组：改了这里的写法要跟着改那边
+        val lua = listOf("../ifboard/data/lua/ifb_fuzzy.lua", "ifboard/data/lua/ifb_fuzzy.lua").map(::File).first { it.exists() }.readText()
+        for (g in RimeFuzzy.Group.entries) {
+            assertTrue(g.name, RimeFuzzy.rulesFor(setOf(g)).any { "[\"$it\"]" in lua })
+        }
+        assertTrue(RimeFuzzy.rulesFor(RimeFuzzy.Group.entries.toSet()).any { it == "derive/^([zcs])h/\$1/" && "[\"$it\"]" in lua })
+    }
 }

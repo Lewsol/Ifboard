@@ -777,9 +777,13 @@ abstract class BaseKeyboard(
                         }
                     }
                     is KeyDef.Popup.Keyboard -> {
+                        val letter = LetterLongPress.isLetterMenu(it)
+                        // 小窗关了，或者里面没东西可选：按多久都当点一下
+                        if (letter) longPressGate = { LetterLongPress.enabled && letterMenu(it) != null }
                         setOnLongClickListener { view ->
                             view as KeyView
-                            onPopupAction(PopupAction.ShowKeyboardAction(view.id, it, view.bounds))
+                            val menu = if (letter) letterMenu(it) else it
+                            if (menu != null) onPopupAction(PopupAction.ShowKeyboardAction(view.id, menu, view.bounds))
                             // do not consume this LongClick gesture
                             false
                         }
@@ -1139,7 +1143,8 @@ abstract class BaseKeyboard(
         val y = glideXY[2 * glideN - 1]
         if (!glideLeftStart) {
             // finger stayed on the key long enough for a long press: leave it to the key
-            if (ev.eventTime - glideDownTime >= CustomGestureView.longPressDelay) {
+            // 这个键长按不弹小窗（关掉了，或者没东西可选），停一下再划也还是滑行
+            if (ev.eventTime - glideDownTime >= CustomGestureView.longPressDelay && start.longPressGate?.invoke() != false) {
                 glideState = GlideState.Rejected
                 return
             }
@@ -1594,6 +1599,9 @@ abstract class BaseKeyboard(
         popupActionListener?.onPopupAction(action)
     }
 
+    /** 长按字母键时小窗里放什么；null 是不弹 */
+    protected open fun letterMenu(menu: KeyDef.Popup.Keyboard): KeyDef.Popup.Keyboard? = menu
+
     private fun onPopupChangeFocus(viewId: Int, x: Float, y: Float): Boolean {
         val changeFocusAction = PopupAction.ChangeFocusAction(viewId, x, y)
         popupActionListener?.onPopupAction(changeFocusAction)
@@ -1604,6 +1612,12 @@ abstract class BaseKeyboard(
         val triggerAction = PopupAction.TriggerAction(viewId)
         // ask popup keyboard whether there's a pending KeyAction
         onPopupAction(triggerAction)
+        if (triggerAction.outSelf) {
+            // 选的就是这个键自己，和点一下走同一条路，大小写、临时英文都不会错
+            pressActions.entries.firstOrNull { it.key.id == viewId }?.let { onAction(it.value) }
+            onPopupAction(PopupAction.DismissAction(viewId))
+            return true
+        }
         val action = triggerAction.outAction ?: return false
         onAction(action, KeyActionListener.Source.Popup)
         onPopupAction(PopupAction.DismissAction(viewId))

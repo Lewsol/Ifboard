@@ -56,6 +56,9 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     @Volatile
     private var longPressTriggered = false
     var longPressEnabled = false
+
+    /** 按下时再问一次这回算不算长按；不算就一直等到松手，也不震 */
+    var longPressGate: (() -> Boolean)? = null
     private var longPressJob: Job? = null
 
     /** 这次按下已经算长按（或连发）了 */
@@ -199,7 +202,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 InputFeedbacks.hapticFeedback(this)
                 InputFeedbacks.soundEffect(soundEffect)
                 dispatchGestureEvent(GestureType.Down, x, y)
-                if (longPressEnabled) {
+                if (longPressEnabled && longPressGate?.invoke() != false) {
                     longPressJob?.cancel()
                     longPressJob = lifecycleScope.launch {
                         delay(longPressDelay.toLong())

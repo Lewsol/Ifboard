@@ -121,7 +121,13 @@ class BottomRowView(
     private fun drawKey(canvas: Canvas, item: Item, at: FloatArray) {
         rect.set(at[0] + dp(2.5f), dp(6f), at[0] + at[1] - dp(2.5f), height - dp(6f))
         val afterSpace = slots.indexOfFirst { it.item == item } > slots.indexOfFirst { it.item == Item.Space }
-        val round = item == Item.More || item == Item.Symbols || item == Item.Numbers || item == Item.Return
+        // 和真键盘（KeyView）一样：「符」「123」先看自己的形状设置
+        val pill = ThemeManager.prefs.letterKeyPill()
+        val round = when (item) {
+            Item.Symbols, Item.Numbers -> BottomRow.shapeNow().pill ?: pill
+            Item.More, Item.Return -> pill
+            else -> false
+        }
         val radius = if (round && !t9) rect.height() / 2
         else dp((if (t9) ThemeManager.prefs.gridKeyRadiusDp() else ThemeManager.prefs.letterKeyRadiusDp()).toFloat())
             .coerceAtMost(rect.height() / 2)

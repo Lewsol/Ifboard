@@ -25,7 +25,9 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.data.theme.ThemePrefs
+import org.fcitx.fcitx5.android.input.popup.GboardTones
 import org.fcitx.fcitx5.android.input.popup.PopupAction
+import org.fcitx.fcitx5.android.input.popup.PopupPreset
 import splitties.views.imageResource
 
 @SuppressLint("ViewConstructor")
@@ -792,44 +794,58 @@ class TextKeyboard(
         return PunctCaps.of(transformPunctuation(c), chinesePunct)
     }
 
-    /** 滑动能打出来的，长按菜单里也放一份：键帽上的小符号、用户自己设的文字 */
-    private fun swipeExtras(label: String): List<String> {
-        val symbol = textKeys.firstNotNullOfOrNull { k ->
-            (k.def as? KeyDef.Appearance.AltText)?.takeIf { it.displayText.equals(label, true) }?.altText
+    /** 按设置挑出长按这个键时放什么；null 是没有可选的，不用弹 */
+    override fun letterMenu(menu: KeyDef.Popup.Keyboard): KeyDef.Popup.Keyboard? {
+        val key = when (menu) {
+            is KeyDef.Popup.Keyboard.Preset -> menu.label
+            is KeyDef.Popup.Keyboard.Explicit -> menu.letter ?: return menu
+            is KeyDef.Popup.Keyboard.Letters -> return menu
         }
-        return listOfNotNull(symbol?.takeIf { it.isNotBlank() }) + KeySwipeActions.textsOf(label[0].lowercaseChar())
+        val kb = AppPrefs.getInstance().keyboard
+        val items = (menu as? KeyDef.Popup.Keyboard.Explicit)?.items?.toList().orEmpty()
+        val corner = textKeys.firstNotNullOfOrNull { k ->
+            (k.def as? KeyDef.Appearance.AltText)?.takeIf { it.displayText.equals(key, true) }?.altText
+        }.orEmpty()
+        // 注音、仓颉的键上不标角标，能打的都写在 items 里
+        val symbol = corner.takeIf(LetterLongPress::isSymbol) ?: items.firstOrNull(LetterLongPress::isSymbol).takeIf { corner.isEmpty() }.orEmpty()
+        val digitFirst = LetterLongPress.isDigit(corner) || items.firstOrNull()?.let(LetterLongPress::isDigit) == true
+        val digit = when {
+            LetterLongPress.isDigit(corner) -> corner
+            digitFirst -> items.first()
+            // 滑行专用布局的键上没标，长按一直是有的
+            corner.isEmpty() -> PopupPreset[key]?.firstOrNull(LetterLongPress::isDigit).takeIf { items.isEmpty() }
+            else -> null
+        }
+        val self = transformAlphabet(key)
+        val case = kb.longPressCase.getValue()
+        val letters: List<String>
+        val accents: List<String>
+        val written = items.filter { !LetterLongPress.isSymbol(it) && it != digit }
+        if (signKeys || hangul) {
+            // 键上写的不是字母：能换打的字母、紧音都算在一起，大小写关掉就只留小写
+            letters = written.filter { case || it.lowercase() !in written || it == it.lowercase() }
+            accents = emptyList()
+        } else {
+            val other = if (capsState == CapsState.None) KeyboardCatalog.uppercaseChar(key, layoutLocale)
+            else KeyboardCatalog.lowercaseChar(key, layoutLocale)
+            letters = if (case && other != self) listOf(other) else emptyList()
+            // 别的语言的重音是要打的字母，不归「声调」管
+            val foreign = !layoutSpec.languageCode.startsWith("en")
+            val tones = if (items.isNotEmpty()) written.filterNot { it.equals(key, true) } else GboardTones[key.lowercase()].orEmpty()
+            accents = if (items.isNotEmpty() && foreign || kb.longPressTones.getValue()) tones.map(::transformAlphabet) else emptyList()
+        }
+        return LetterLongPress.arrange(
+            LetterLongPress.Parts(
+                self, digit.takeIf { kb.longPressDigits.getValue() }, digitFirst,
+                letters, LetterLongPress.marksOf(key[0], symbol), accents
+            )
+        )
     }
 
     override fun onPopupAction(action: PopupAction) {
         val newAction = when (action) {
             is PopupAction.PreviewAction -> action.copy(content = transformPopupPreview(action.content))
             is PopupAction.PreviewUpdateAction -> action.copy(content = transformPopupPreview(action.content))
-            is PopupAction.ShowKeyboardAction -> {
-                when (action.keyboard) {
-                    is KeyDef.Popup.Keyboard.Preset -> {
-                        val label = action.keyboard.label
-                        if (label.length == 1 && label[0].isLetter())
-                            action.copy(
-                                keyboard = action.keyboard.copy(
-                                    label = transformAlphabet(label),
-                                    extra = swipeExtras(label)
-                                )
-                            )
-                        else action
-                    }
-                    is KeyDef.Popup.Keyboard.Explicit -> {
-                        if (capsState == CapsState.None) action
-                        else action.copy(
-                            keyboard = KeyDef.Popup.Keyboard.Explicit(
-                                action.keyboard.items.map { item ->
-                                    if (item.length == 1 && item[0].isLetter()) transformAlphabet(item)
-                                    else item
-                                }.toTypedArray()
-                            )
-                        )
-                    }
-                }
-            }
             else -> action
         }
         super.onPopupAction(newAction)
@@ -960,7 +976,8 @@ class TextKeyboard(
         textKeys.forEach {
             if (it is AltTextKeyView) {
                 it.def as KeyDef.Appearance.AltText
-                val letter = it.def.displayText.singleOrNull()?.lowercaseChar()
+                // 只有 26 个字母能设上滑下滑；俄语、韩语的键照旧标自己的符号
+                val letter = it.def.displayText.singleOrNull()?.lowercaseChar()?.takeIf { c -> c in 'a'..'z' }
                 val symbol = transformPunctuation(it.def.altText)
                 val hint = SwipeHints.of(letter, symbol, dir, onlyCustom)
                 it.setHint(hint.upper, hint.action, hint.lower, center || hint.middle, hint.symbol)

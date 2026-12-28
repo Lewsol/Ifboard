@@ -139,10 +139,6 @@ object KeySwipeActions {
     fun get(key: SwipeKey, up: Boolean): KeySwipeBinding? =
         if (!enabled) null else (if (up) allUp() else all())[key.code]
 
-    /** 给这个键设过的文字，长按菜单里也放一份。滑动关着时也算 */
-    fun textsOf(letter: Char): List<String> = if (!enabled) emptyList() else
-        listOfNotNull(all()[letter], allUp()[letter]).filterIsInstance<KeySwipeBinding.Text>().map { it.text }.distinct()
-
     fun set(letter: Char, binding: KeySwipeBinding?, up: Boolean = false) {
         val map = LinkedHashMap(if (up) allUp() else all())
         if (binding == null) map.remove(letter) else map[letter] = binding

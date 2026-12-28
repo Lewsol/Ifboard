@@ -56,7 +56,9 @@ class PopupKeyboardUi(
     private val labels: Array<String>,
     /** >0: fixed grid with this many columns, laid out row by row from top (Gboard symbol panel) */
     private val grid: Int = 0,
-    private val initialFocus: Int = 0
+    private val initialFocus: Int = 0,
+    /** 字母键：每一排放什么已经排好，[keys] 是这几排接起来 */
+    private val letters: org.fcitx.fcitx5.android.input.keyboard.KeyDef.Popup.Keyboard.Letters? = null
 ) : PopupContainerUi(ctx, theme, outerBounds, triggerBounds, onDismissSelf) {
 
     class PopupKeyUi(override val ctx: Context, val theme: Theme, val text: String) : Ui {
@@ -109,6 +111,11 @@ class PopupKeyboardUi(
             rowCount = ceil(keyCount / grid).toInt()
             focusRow = rowCount - 1 - initialFocus / grid
             focusColumn = initialFocus % grid
+        } else if (letters != null) {
+            rowCount = 1 + letters.above.size
+            columnCount = maxOf(letters.near.size, letters.above.maxOfOrNull { it.size } ?: 0)
+            focusRow = 0
+            focusColumn = calcInitialFocusedColumn(columnCount, keyWidth, outerBounds, triggerBounds)
         } else {
             rowCount = ceil(keyCount / 5).toInt()
             columnCount = (keyCount / rowCount).roundToInt()
@@ -164,7 +171,9 @@ class PopupKeyboardUi(
      * ```
      * in which `0` indicates default focus
      */
-    private val keyOrders = Array(rowCount) { row ->
+    private val keyOrders = if (letters != null) letterRows(
+        columnCount, columnOrder, focusColumn, letters.near.size, letters.above.map { it.size }
+    ) else Array(rowCount) { row ->
         if (grid > 0) IntArray(columnCount) { col -> (rowCount - 1 - row) * columnCount + col }
         else IntArray(columnCount) { col -> row * columnCount + columnOrder[col] }
     }
@@ -193,7 +202,10 @@ class PopupKeyboardUi(
             add(horizontalLayout row@{
                 for (j in 0 until columnCount) {
                     val keyUi = keyUis.getOrNull(order[j])
-                    if (keyUi == null) {
+                    if (keyUi == null && letters != null) {
+                        // 空格子也要占位，不然整排会错开
+                        add(android.view.View(ctx), lParams(keyWidth, keyHeight))
+                    } else if (keyUi == null) {
                         // align columns to right (end) when first column is empty, eg.
                         // |   | 6 | 5 | 4 |(no free space)
                         // | 3 | 2 | 1 | 0 |(no free space)
@@ -253,7 +265,7 @@ class PopupKeyboardUi(
         }
         newRow = limitIndex(newRow, rowCount)
         newColumn = limitIndex(newColumn, columnCount)
-        val newFocus = keyOrders[newRow][newColumn]
+        val newFocus = if (letters != null) nearestInRow(keyOrders[newRow], newColumn) else keyOrders[newRow][newColumn]
         if (newFocus < keyUis.size && newFocus != focusedIndex) {
             org.fcitx.fcitx5.android.data.InputFeedbacks.hapticFeedback(root)
             markInactive(focusedIndex)
@@ -265,10 +277,35 @@ class PopupKeyboardUi(
 
     companion object {
         private const val FocusScale = 1.25f
+
+        /**
+         * 每一排的每一格放第几个，最下面一排在最前；-1 是空的。
+         * 最下面一排从手指那格往两边放，上面几排从左往右，尽量居中在手指上方
+         */
+        internal fun letterRows(
+            columnCount: Int, columnOrder: IntArray, focusColumn: Int, near: Int, above: List<Int>
+        ): Array<IntArray> {
+            var from = near
+            return arrayOf(IntArray(columnCount) { if (columnOrder[it] < near) columnOrder[it] else -1 }) + above.map { size ->
+                val left = (focusColumn - (size - 1) / 2).coerceIn(0, columnCount - size)
+                val first = from
+                from += size
+                IntArray(columnCount) { if (it - left in 0 until size) first + it - left else -1 }
+            }
+        }
+
+        /** 手指滑到空格子上，就选这一排里离得最近的 */
+        internal fun nearestInRow(row: IntArray, column: Int): Int =
+            row[row.indices.filter { row[it] >= 0 }.minBy { kotlin.math.abs(it - column) }]
     }
+
+    private val cells = letters?.run { near + above.flatten() }
+
+    override val onSelf: Boolean get() = cells?.getOrNull(focusedIndex)?.self == true
 
     override fun onTrigger(): KeyAction? {
         val key = keys.getOrNull(focusedIndex) ?: return null
+        if (cells?.get(focusedIndex)?.exact == true) return KeyAction.CommitAction(key)
         // multi-character entries (emoticons, "……") are committed as text
         return if (key.codePointCount(0, key.length) > 1) KeyAction.CommitAction(key)
         else KeyAction.FcitxKeyAction(key)

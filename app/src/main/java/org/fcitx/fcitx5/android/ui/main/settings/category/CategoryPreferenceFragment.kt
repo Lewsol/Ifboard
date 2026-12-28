@@ -182,8 +182,8 @@ abstract class CategoryPreferenceFragment(
         preferenceScreen?.let { syncShown(it) }
     }
 
-    /** 同一项设置可能在别的页面改过：显示以存着的值为准 */
-    private fun syncShown(group: PreferenceGroup) {
+    /** 同一项设置可能在别的页面、或者被这一页的按钮改过：显示以存着的值为准 */
+    protected fun syncShown(group: PreferenceGroup) {
         val sp = preferenceManager.sharedPreferences ?: return
         for (i in 0 until group.preferenceCount) {
             val p = group.getPreference(i)

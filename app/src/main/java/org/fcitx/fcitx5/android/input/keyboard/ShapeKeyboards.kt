@@ -79,7 +79,8 @@ internal object ShapeKeyboards {
         arrayOf(
             KeyDef.Popup.AltPreview(text, hint),
             KeyDef.Popup.Keyboard.Explicit(
-                if (hint.length == 1 && hint[0] in 'a'..'z') arrayOf(hint, hint.uppercase()) else arrayOf(hint)
+                if (hint.length == 1 && hint[0] in 'a'..'z') arrayOf(hint, hint.uppercase()) else arrayOf(hint),
+                letter = text
             )
         )
     )
@@ -138,7 +139,9 @@ internal object ShapeKeyboards {
             ),
             arrayOf(
                 KeyDef.Popup.AltPreview(CangjieRoots.getValue(c), c.toString()),
-                KeyDef.Popup.Keyboard.Explicit(listOfNotNull(digit, c.toString(), c.uppercase()).toTypedArray())
+                KeyDef.Popup.Keyboard.Explicit(
+                    listOfNotNull(digit, c.toString(), c.uppercase()).toTypedArray(), letter = CangjieRoots.getValue(c)
+                )
             )
         )
     }
@@ -178,7 +181,7 @@ internal object ShapeKeyboards {
                     ),
                     arrayOf(
                         KeyDef.Popup.AltPreview(cap, alt),
-                        KeyDef.Popup.Keyboard.Explicit(listOfNotNull(alt, HangulShifted[cap]).toTypedArray())
+                        KeyDef.Popup.Keyboard.Explicit(listOfNotNull(alt, HangulShifted[cap]).toTypedArray(), letter = cap)
                     )
                 )
             }

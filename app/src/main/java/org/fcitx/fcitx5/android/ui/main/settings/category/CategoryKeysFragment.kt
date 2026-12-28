@@ -48,6 +48,10 @@ class CategoryKeysFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
             addManaged(kb, "ifb_smart_target", "ifb_touch_model", "expand_keypress_area")
         }
         screen.addSection("按键") {
+            addKeyedPreference(
+                key = "ifb_keys_long_press", titleRes = R.string.ifb_route_long_press,
+                summary = "弹不弹小窗，里面放什么，每个键的符号也能自己填"
+            ) { navigateWithAnim(SettingsRoute.LongPress) }
             addManaged(kb, "keyboard_long_press_delay", "ifb_letters_case", "ifb_caps_separator", "ifb_caps_temp_english")
         }
         screen.addSection("最下面一排") {

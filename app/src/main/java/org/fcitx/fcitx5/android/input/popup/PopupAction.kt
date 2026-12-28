@@ -56,6 +56,8 @@ sealed class PopupAction {
 
     data class TriggerAction(
         override val viewId: Int,
-        var outAction: KeyAction? = null
+        var outAction: KeyAction? = null,
+        /** 选中的就是这个键自己 */
+        var outSelf: Boolean = false
     ) : PopupAction()
 }

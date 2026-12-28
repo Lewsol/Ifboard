@@ -130,12 +130,19 @@ open class KeyDef(
         class AltPreview(content: String, val alternative: String) : Preview(content)
 
         sealed class Keyboard : Popup() {
-            /** @param extra 滑动能打出来的符号和文字，排在最后 */
-            data class Preset(
-                val label: String, val transformPunctuation: Boolean = true, val extra: List<String> = emptyList()
-            ) : Keyboard()
+            data class Preset(val label: String, val transformPunctuation: Boolean = true) : Keyboard()
 
-            class Explicit(val items: Array<String>) : Keyboard()
+            /** @param letter 字母键的小窗才填，填的是键上的字母 */
+            class Explicit(val items: Array<String>, val letter: String? = null) : Keyboard()
+
+            /**
+             * 字母键长按：已经按设置挑好、排好的，见 LetterLongPress
+             * @param near 离手指最近的一排，第一个就是默认选中的，后面的依次放右边、左边
+             * @param above 再往上的每一排，从左往右
+             */
+            class Letters(
+                val near: List<LetterLongPress.Cell>, val above: List<List<LetterLongPress.Cell>>
+            ) : Keyboard()
         }
 
         class Menu(val items: Array<Item>) : Popup() {

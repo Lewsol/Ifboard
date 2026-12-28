@@ -881,6 +881,7 @@ class InputView(
         val from = captureKeyboardRect()
         updateKeyboardSize()
         service.updateFloatingWindowState()
+        fadeGlassTo(HostAppearance.glassAlpha(theme.backgroundColor))
         keyboardWindow.refreshGlide()
         // 贴回底部不经过磁贴：面板开着时「悬浮键盘」那格也要跟着变
         quickActions.notifyEntriesChanged()
@@ -1459,6 +1460,8 @@ class InputView(
     private fun applyFloatingChrome() {
         val floating = isFloating
         keyboardView.alpha = restAlpha
+        // 悬浮时键盘抬高了一层，长按的小窗和按键气泡也要跟着抬，不然会被键盘盖住
+        popup.root.elevation = if (floating) dp(10f) else 0f
         if (floating) {
             keyboardView.outlineProvider = floatingOutlineProvider
             keyboardView.clipToOutline = true

@@ -36,14 +36,14 @@ import splitties.views.dsl.core.frameLayout
 import splitties.views.dsl.core.lParams
 import java.util.LinkedList
 
-/** Gboard pinyin long-press extras (first one sits on the bottom row next to the letter) */
+/** 拼音声调，按一声到四声排 */
 val GboardTones = mapOf(
     "a" to listOf("ā", "á", "ǎ", "à"),
-    "e" to listOf("ê", "é", "ě", "ē", "è"),
+    "e" to listOf("ē", "é", "ě", "è", "ê"),
     "i" to listOf("ī", "í", "ǐ", "ì"),
     "o" to listOf("ō", "ó", "ǒ", "ò"),
-    "u" to listOf("ü", "ú", "ǔ", "ū", "ù"),
-    "v" to listOf("ü", "ǘ", "ǚ", "ǖ", "ǜ")
+    "u" to listOf("ū", "ú", "ǔ", "ù", "ü"),
+    "v" to listOf("ǖ", "ǘ", "ǚ", "ǜ", "ü")
 )
 
 /** Gboard style symbol panels: fixed grid, row by row from top */
@@ -163,7 +163,7 @@ class PopupComponent :
         v.translationY = context.dp(if (belowTrigger) -10f else 10f)
         androidx.core.view.OneShotPreDrawListener.add(v) {
             // grow from the trigger key: horizontally its center, vertically edge closest to trigger
-            v.pivotX = (ui.triggerBounds.width() / 2f - ui.offsetX).coerceIn(0f, v.width.toFloat())
+            v.pivotX = (ui.triggerBounds.width() / 2f - ui.offsetX - ui.shiftX).coerceIn(0f, v.width.toFloat())
             v.pivotY = if (belowTrigger) 0f else v.height.toFloat()
         }
         v.animate()
@@ -267,11 +267,19 @@ class PopupComponent :
         showingEntryUi[viewId]?.setText(content)
     }
 
+    /** 一格放不下一整句，只写开头。表情按整个算，不会切成两半 */
+    private fun shorten(text: String): String {
+        val line = text.lineSequence().first()
+        if (line.codePointCount(0, line.length) <= 3) return line
+        return line.substring(0, line.offsetByCodePoints(0, 2)) + "…"
+    }
+
     private fun showKeyboard(viewId: Int, keyboard: KeyDef.Popup.Keyboard, bounds: Rect) {
         var keys: Array<String>
         var labels: Array<String>
         var grid = 0
         var initialFocus = 0
+        var letters: KeyDef.Popup.Keyboard.Letters? = null
         when (keyboard) {
             is KeyDef.Popup.Keyboard.Preset -> {
                 val gb = GboardSymbolGrid[keyboard.label]
@@ -281,15 +289,12 @@ class PopupComponent :
                 labels = if (keyboard.transformPunctuation && punctuation.enabled) {
                     Array(keys.size) { punctuation.transform(keys[it]) }
                 } else keys
-                val extra = keyboard.extra.filter { it !in keys }
-                if (extra.isNotEmpty()) {
-                    keys += extra
-                    // 一格放不下一整句，只写开头
-                    labels += extra.map { t ->
-                        if (t.length == 1) punctuation.transform(t)
-                        else t.lineSequence().first().let { if (it.length <= 3) it else it.take(2) + "…" }
-                    }
-                }
+            }
+            is KeyDef.Popup.Keyboard.Letters -> {
+                letters = keyboard
+                val cells = keyboard.near + keyboard.above.flatten()
+                keys = Array(cells.size) { cells[it].text }
+                labels = Array(cells.size) { cells[it].run { if (exact || self) shorten(text) else punctuation.transform(text) } }
             }
             is KeyDef.Popup.Keyboard.Explicit -> {
                 keys = keyboard.items
@@ -312,7 +317,8 @@ class PopupComponent :
             keys,
             labels,
             grid,
-            initialFocus
+            initialFocus,
+            letters
         )
         showPopupContainer(viewId, keyboardUi)
     }
@@ -357,9 +363,15 @@ class PopupComponent :
 
     private fun showPopupContainer(viewId: Int, ui: PopupContainerUi) {
         showScrim()
+        val left = ui.triggerBounds.left + ui.offsetX - rootBounds.left
+        if (ui is PopupKeyboardUi) {
+            // 右边超出屏幕的话，系统会把它压窄，最边上那格就被切掉一截
+            ui.root.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            ui.shiftX = (rootBounds.width() - left - ui.root.measuredWidth).coerceIn(-left.coerceAtLeast(0), 0)
+        }
         root.apply {
             add(ui.root, lParams {
-                leftMargin = ui.triggerBounds.left + ui.offsetX - rootBounds.left
+                leftMargin = left + ui.shiftX
                 topMargin = ui.triggerBounds.top + ui.offsetY - rootBounds.top
             })
         }
@@ -437,7 +449,10 @@ class PopupComponent :
                 is PopupAction.ShowKeyboardAction -> showKeyboard(viewId, keyboard, bounds)
                 is PopupAction.ShowMenuAction -> showMenu(viewId, menu, bounds)
                 is PopupAction.ShowChoiceAction -> showChoice(viewId, items, bounds, initialIndex, onSelect)
-                is PopupAction.TriggerAction -> outAction = triggerFocused(viewId)
+                is PopupAction.TriggerAction -> {
+                    outSelf = showingContainerUi[viewId]?.onSelf == true
+                    outAction = triggerFocused(viewId)
+                }
             }
         }
     }

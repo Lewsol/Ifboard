@@ -186,6 +186,23 @@ object InputFeedbacks {
 
     private val audioManager = appContext.audioManager
 
+    /** 开着按键音却不会响的原因 */
+    enum class Silence {
+        /** 选着「跟随系统」，手机的触摸提示音关着 */
+        TouchSoundOff,
+
+        /** 手机静音、振动，或者系统音量是 0：按键音走的是系统音量，选「启用」也没用 */
+        PhoneMuted
+    }
+
+    /** 现在按键音会不会响，响不了是为什么 */
+    fun soundSilence(): Silence? {
+        syncSystemPrefs()
+        val muted = audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
+                audioManager.getStreamVolume(AudioManager.STREAM_SYSTEM) == 0
+        return keySoundSilence(soundOnKeyPress, systemSoundEffects, muted)
+    }
+
     fun soundEffect(effect: SoundEffect) {
         when (soundOnKeyPress) {
             InputFeedbackMode.Enabled -> {}
@@ -206,4 +223,13 @@ object InputFeedbacks {
         }
     }
 
+}
+
+internal fun keySoundSilence(
+    mode: InputFeedbacks.InputFeedbackMode, touchSound: Boolean, muted: Boolean
+): InputFeedbacks.Silence? = when {
+    mode == InputFeedbacks.InputFeedbackMode.Disabled -> null
+    mode == InputFeedbacks.InputFeedbackMode.FollowingSystem && !touchSound -> InputFeedbacks.Silence.TouchSoundOff
+    muted -> InputFeedbacks.Silence.PhoneMuted
+    else -> null
 }

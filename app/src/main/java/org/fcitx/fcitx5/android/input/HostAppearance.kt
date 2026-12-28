@@ -18,6 +18,7 @@ import android.view.inputmethod.InputConnection
 import androidx.annotation.ColorInt
 import androidx.core.content.edit
 import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.theme.HostLook
 import org.fcitx.fcitx5.android.data.theme.Plate
 import org.fcitx.fcitx5.android.data.theme.PlateColor
@@ -752,6 +753,8 @@ object HostAppearance {
     fun glassAlpha(@ColorInt panel: Int): Float {
         val prefs = ThemeManager.prefs
         if (!prefs.glassAuto.getValue()) return Glass.manualAlpha(prefs.glassClear.getValue())
+        // 悬浮时后面就是应用的画面，不是让位露出来的窗口底色，按标准的玻璃来，不用盖浓
+        if (AppPrefs.getInstance().keyboard.floatingNow) return Glass.ALPHA
         val pkg = currentPkg
         if (!ThemeManager.prefs.followHostAppearance.getValue())
             return if (pkg != null && onBrand(pkg)) Glass.ALPHA_MAX else Glass.ALPHA

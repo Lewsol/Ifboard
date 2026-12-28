@@ -730,6 +730,33 @@ object SettingsSearchCatalog {
             keywords = "长按 时间 延迟 毫秒 delay long press cayc"
         ),
         SearchableSettingItem(
+            id = "keys_long_press_popup",
+            category = SettingsCategory.Keys,
+            sectionTitle = "按键",
+            title = "长按字母弹出小窗",
+            subtitle = "开关小窗，选里面放大小写、数字、符号还是声调",
+            targetKey = "ifb_keys_long_press",
+            keywords = "长按 字母 弹出 小窗 关闭 大小写 数字 long press popup ca gb dxx sz"
+        ),
+        SearchableSettingItem(
+            id = "keys_long_press_symbols",
+            category = SettingsCategory.Keys,
+            sectionTitle = "按键",
+            title = "长按字母：符号",
+            subtitle = "长按字母弹出的小窗带不带符号，每个键能自己填",
+            targetKey = "ifb_keys_long_press",
+            keywords = "长按 字母 弹出 小窗 符号 标点 自定义 long press symbol ca fh zdy"
+        ),
+        SearchableSettingItem(
+            id = "keys_long_press_tones",
+            category = SettingsCategory.Keys,
+            sectionTitle = "按键",
+            title = "长按字母：声调",
+            subtitle = "长按 a、e、i、o、u、v 时带上 ā á ǎ à",
+            targetKey = "ifb_keys_long_press",
+            keywords = "长按 字母 弹出 小窗 声调 拼音 音调 long press tone ca sd"
+        ),
+        SearchableSettingItem(
             id = "keys_expand_area",
             category = SettingsCategory.Keys,
             sectionTitle = "防误触",

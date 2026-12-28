@@ -69,6 +69,9 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         /** 指定动作打开时，没指定的键滑动什么都不做 */
         val keySwipeRestSilent = bool("key_swipe_rest_silent", false)
 
+        /** 长按字母时每个键自己填的符号，格式见 LetterLongPress；空的就和滑出来的一样 */
+        val longPressCustom = string("ifb_long_press_custom", "")
+
         /** 底排按键的顺序和宽度，格式见 BottomRow；空的就按几个旧开关来排 */
         val bottomRow = string("ifb_bottom_row", "")
         val bottomRowT9 = string("ifb_bottom_row_t9", "")
@@ -319,6 +322,13 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             "ms",
             10
         )
+        /** 长按字母弹不弹小窗；关掉后按多久都只打这个字母 */
+        val longPressPopup = switch(R.string.ifb_long_press_popup, "ifb_long_press_popup", true)
+        /** 小窗里放哪几块 */
+        val longPressCase = switch(R.string.ifb_long_press_case, "ifb_long_press_case", true) { longPressPopup.getValue() }
+        val longPressDigits = switch(R.string.ifb_long_press_digits, "ifb_long_press_digits", true) { longPressPopup.getValue() }
+        val longPressSymbols = switch(R.string.ifb_long_press_symbols, "ifb_long_press_symbols", true) { longPressPopup.getValue() }
+        val longPressTones = switch(R.string.ifb_long_press_tones, "ifb_long_press_tones", true) { longPressPopup.getValue() }
         val spaceKeyLongPressBehavior = enumList(
             R.string.space_long_press_behavior,
             "space_long_press_behavior",

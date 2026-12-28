@@ -1243,15 +1243,16 @@ object KeyboardCatalog {
                 add(ch)
             }.distinct().toTypedArray()
             if (alt.isNotEmpty()) {
-                arrayOf(KeyDef.Popup.AltPreview(ch, alt), KeyDef.Popup.Keyboard.Explicit(items))
+                arrayOf(KeyDef.Popup.AltPreview(ch, alt), KeyDef.Popup.Keyboard.Explicit(items, ch))
             } else {
-                arrayOf(KeyDef.Popup.Preview(ch), KeyDef.Popup.Keyboard.Explicit(items))
+                arrayOf(KeyDef.Popup.Preview(ch), KeyDef.Popup.Keyboard.Explicit(items, ch))
             }
         } else if (alt.isNotEmpty()) {
             // 俄语、希腊语等没有现成长按表的字母：长按至少要能打出角上标的那个
             val preset = PopupPreset[ch].orEmpty()
             val menu = if (alt in preset) KeyDef.Popup.Keyboard.Preset(ch)
-            else KeyDef.Popup.Keyboard.Explicit((listOf(alt, ch) + preset).distinct().toTypedArray())
+            // 键角上标的不是这个数字，就别混进来（法语布局的 Q 不在第一排）
+            else KeyDef.Popup.Keyboard.Explicit((listOf(alt, ch) + preset.filterNot(LetterLongPress::isDigit)).distinct().toTypedArray(), ch)
             arrayOf(KeyDef.Popup.AltPreview(ch, alt), menu)
         } else {
             arrayOf(KeyDef.Popup.Preview(ch))
