@@ -124,6 +124,13 @@ foreach ($pair in @(@('Source', 'ifb_select_all.lua'), @('FilterSource', 'ifb_se
     $luaBody = $luaMatch.Groups["body"].Value -replace "`r`n", "`n"
     [System.IO.File]::WriteAllText((Join-Path $stageDir "lua\$($pair[1])"), $luaBody + "`n", [System.Text.UTF8Encoding]::new($false))
 }
+
+# 6c. 换行统一成 LF：Windows 上的 git 可能把仓库里的码表、脚本取成 CRLF，多出来的回车会混进编码里
+foreach ($f in Get-ChildItem -Path $stageDir -Recurse -File | Where-Object { $_.Extension -in @(".yaml", ".txt", ".lua", ".json") }) {
+    $text = [System.IO.File]::ReadAllText($f.FullName, [System.Text.UTF8Encoding]::new($false))
+    if ($text.Contains("`r`n")) { [System.IO.File]::WriteAllText($f.FullName, $text.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false)) }
+}
+
 # 7. 严格的个人隐私泄露审计
 Write-Host "[Ifboard Audit] 正在扫描公开版打包目录隐私项..." -ForegroundColor Cyan
 $forbiddenNames = @("*.userdb*", "installation.yaml", "user.yaml", "webdav*", "*.gram", "*.gram.part")
