@@ -164,6 +164,7 @@ public partial class App : System.Windows.Application
         Theme.RenderGuard.Install();
         EnsureImeIconCustomConfigOnStartup(settings);
         _ = Task.Run(EnsureSelectAllOnStartupAsync);
+        _ = Task.Run(FontFiles.DeleteLeftovers); // 上次删皮肤时被占着的字体文件
 
         // 任务栏图标的右键列表要问一圈系统，放到窗口出来以后
         Dispatcher.BeginInvoke(() => ConfigureJumpList(AppSettingsService.Load()), DispatcherPriority.ApplicationIdle);

@@ -256,6 +256,7 @@ public partial class MainWindow : Window
             BindSkinSizes();
             FillFontCombo();
             _ = LoadFontChoicesAsync();
+            _ = RefreshSkinListRowAsync();
 
             AutoAccentTrayCheck.IsChecked = _settings.AutoFollowSystemAccentTray;
             AutoStartCheck.IsChecked = AppSettingsService.IsAutoStartEnabled();
@@ -593,7 +594,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>底部浮出玻璃胶囊提示，1.5 秒后淡出</summary>
-    private void ShowToast(string text, bool isError = false, bool sticky = false)
+    internal void ShowToast(string text, bool isError = false, bool sticky = false)
     {
         ToastText.Text = text;
         ToastDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, isError ? "WpErrorBrush" : (sticky ? "WpAmberBrush" : "WpSageBrush"));
@@ -1263,25 +1264,78 @@ public partial class MainWindow : Window
         if (!imported) return;
         BuildSkinCards();
         SkinSwitched();
+        await RefreshSkinListRowAsync();
         if (fontError.Length > 0)
             MessageBox.Show(this, "皮肤已经导入，但字体没装上，先用微软雅黑代替。\n" + fontError, "导入皮肤", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
-    private void DeleteSkin(ImportedSkin skin)
+    // ---- 已导入的皮肤 ----
+
+    internal AppSettings CurrentSettings => _settings;
+
+    private void SkinList_Click(object sender, RoutedEventArgs e) => new SkinListWindow(this) { Owner = this }.ShowDialog();
+
+    /// <summary>有导入的皮肤，或者还留着以前装的字体，才显示这一行</summary>
+    private async Task RefreshSkinListRowAsync()
     {
-        if (MessageBox.Show(this, $"删除皮肤「{skin.Name}」？以后还可以重新导入。", "删除皮肤", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
-        RemoveSkin(skin);
+        var own = await Task.Run(FontFiles.InstalledByUs);
+        var count = _settings.Skins?.Count ?? 0;
+        SetRowAvailable(SkinListRow, count > 0 || own.Count > 0);
+        var size = SkinListWindow.Megabytes(own);
+        SkinListRow.Hint = count == 0 ? $"皮肤都删了，还留着以前装的字体（{size}）。"
+            : own.Count == 0 ? $"{count} 个。" : $"{count} 个，装的字体占 {size}。";
     }
 
-    internal void RemoveSkin(ImportedSkin skin)
+    /// <summary>删掉皮肤和它装的字体；skin 是 null 时只删没有皮肤在用的字体。返回要告诉用户的话，null = 现在忙，没有删</summary>
+    internal async Task<string?> RemoveSkinAsync(ImportedSkin? skin, Func<Task>? stopEngine = null)
     {
-        _settings.Skins?.RemoveAll(k => k.Id == skin.Id);
-        var wasActive = _settings.SkinId == skin.Id;
-        if (wasActive) _settings.SkinId = null;
-        AppSettingsService.Save(_settings);
+        bool restyle = false, fontsGone = false;
+        var note = "已删除";
+        var ran = await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                SetStatus("正在删除…", isBusy: true, progressPercent: -1);
+                var plan = SkinStyle.PlanRemoval(_settings, skin, await Task.Run(FontFiles.InstalledByUs));
+                if (skin != null)
+                {
+                    _settings.Skins?.RemoveAll(k => k.Id == skin.Id);
+                    if (_settings.SkinId == skin.Id) { _settings.SkinId = null; restyle = true; }
+                }
+                if (plan.ResetsPicked) { _settings.CandidateFont = null; restyle = true; }
+                AppSettingsService.Save(_settings);
+
+                if (plan.Delete.Count > 0)
+                {
+                    fontsGone = true;
+                    if (await Task.Run(() => FontFiles.Uninstall(plan.Delete)) > 0)
+                    {
+                        // 多半是候选窗正用着：停一下引擎让它放开，下面会再开
+                        await (stopEngine ?? RimeProcessService.StopEngineAsync)();
+                        var left = await Task.Run(FontFiles.DeleteLeftovers);
+                        if (!restyle) await RimeProcessService.EnsureEngineRunningAsync();
+                        if (left > 0) note = "已删除。有字体文件还被占着，下次启动 Ifboard 时会自动删掉";
+                    }
+                }
+                SetStatus("已删除", detail: DateTime.Now.ToString("HH:mm:ss"));
+            }
+            catch (Exception ex)
+            {
+                note = "没有删干净：" + ex.Message;
+                SetStatus(note, isError: true);
+            }
+        });
+        if (!ran) return null;
         BuildSkinCards();
-        if (wasActive) SkinSwitched();
-        else ShowToast("已删除");
+        if (fontsGone)
+        {
+            _installedFonts = null;
+            await LoadFontChoicesAsync();
+        }
+        FillFontCombo();
+        await RefreshSkinListRowAsync();
+        if (restyle) SkinSwitched();
+        return note;
     }
 
     private void UiModeRadio_Checked(object sender, RoutedEventArgs e)
@@ -1409,54 +1463,48 @@ public partial class MainWindow : Window
         return b;
     }
 
+    /// <summary>皮肤缩略图</summary>
+    internal static Border MiniCandidate(WeaselColorSchemeSpec spec)
+    {
+        var mini = new Border
+        {
+            Width = 150,
+            CornerRadius = new CornerRadius(7),
+            BorderThickness = new Thickness(1),
+            Background = Frozen(spec.BackColor),
+            BorderBrush = Frozen(spec.BorderColor),
+            Padding = new Thickness(8, 6, 8, 7)
+        };
+        var col = new StackPanel();
+        col.Children.Add(new TextBlock { Text = "ni'hao", FontSize = 10.5, Foreground = Frozen(spec.HilitedBackColor), Margin = new Thickness(0, 0, 0, 4) });
+        var line = new StackPanel { Orientation = Orientation.Horizontal };
+        line.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(5),
+            Background = Frozen(spec.HilitedBackColor),
+            Padding = new Thickness(6, 1, 6, 2),
+            Child = new TextBlock { Text = "1.你好", FontSize = 12, Foreground = Frozen(spec.HilitedTextColor) }
+        });
+        line.Children.Add(new TextBlock { Text = "2.拟好", FontSize = 12, Margin = new Thickness(7, 1, 0, 0), Foreground = Frozen(spec.TextColor) });
+        col.Children.Add(line);
+        mini.Child = col;
+        return mini;
+    }
+
     /// <summary>皮肤卡片：每张卡片本身就是一个迷你候选窗缩略图</summary>
     private void BuildSkinCards()
     {
         var dark = WarmPaperPalette.IsDarkActive(_settings.UiMode);
-        void Fill(RadioButton radio, WeaselColorSchemeSpec spec, string name, Action? delete = null)
+        void Fill(RadioButton radio, WeaselColorSchemeSpec spec, string name)
         {
-            var mini = new Border
-            {
-                Width = 150,
-                CornerRadius = new CornerRadius(7),
-                BorderThickness = new Thickness(1),
-                Background = Frozen(spec.BackColor),
-                BorderBrush = Frozen(spec.BorderColor),
-                Padding = new Thickness(8, 6, 8, 7)
-            };
-            var col = new StackPanel();
-            col.Children.Add(new TextBlock { Text = "ni'hao", FontSize = 10.5, Foreground = Frozen(spec.HilitedBackColor), Margin = new Thickness(0, 0, 0, 4) });
-            var line = new StackPanel { Orientation = Orientation.Horizontal };
-            line.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(5),
-                Background = Frozen(spec.HilitedBackColor),
-                Padding = new Thickness(6, 1, 6, 2),
-                Child = new TextBlock { Text = "1.你好", FontSize = 12, Foreground = Frozen(spec.HilitedTextColor) }
-            });
-            line.Children.Add(new TextBlock { Text = "2.拟好", FontSize = 12, Margin = new Thickness(7, 1, 0, 0), Foreground = Frozen(spec.TextColor) });
-            col.Children.Add(line);
-            mini.Child = col;
-
             var card = new StackPanel();
-            card.Children.Add(mini);
+            card.Children.Add(MiniCandidate(spec));
             var label = new TextBlock { Text = name, FontSize = 12.5, Margin = new Thickness(2, 8, 0, 0) };
             label.SetResourceReference(TextBlock.ForegroundProperty, "WpTextSecondaryBrush");
-            if (delete == null) card.Children.Add(label);
-            else
-            {
-                label.MaxWidth = 100;
-                label.HorizontalAlignment = HorizontalAlignment.Left;
-                label.TextTrimming = TextTrimming.CharacterEllipsis;
-                var remove = new Button { Content = "删除", FontSize = 12, Padding = new Thickness(6, 1, 6, 2), MinHeight = 0, MinWidth = 0, Margin = new Thickness(0, 5, -4, -3), Style = (Style)FindResource("TextButtonStyle") };
-                AutomationProperties_SetName(remove, "删除皮肤 " + name);
-                remove.Click += (_, _) => delete();
-                var foot = new DockPanel { LastChildFill = true };
-                DockPanel.SetDock(remove, Dock.Right);
-                foot.Children.Add(remove);
-                foot.Children.Add(label);
-                card.Children.Add(foot);
-            }
+            label.MaxWidth = 146;
+            label.HorizontalAlignment = HorizontalAlignment.Left;
+            label.TextTrimming = TextTrimming.CharacterEllipsis;
+            card.Children.Add(label);
             radio.Content = card;
             AutomationProperties_SetName(radio, name);
         }
@@ -1482,7 +1530,7 @@ public partial class MainWindow : Window
             {
                 var radio = new RadioButton { Style = (Style)FindResource("SkinCardStyle"), GroupName = "SkinPreset", Tag = skin.Id };
                 radio.Checked += SkinCard_Checked;
-                Fill(radio, SkinPreview.Spec(skin, dark), skin.Name, () => DeleteSkin(skin));
+                Fill(radio, SkinPreview.Spec(skin, dark), skin.Name);
                 SkinCardsPanel.Children.Add(radio);
                 radio.IsChecked = active == skin;
             }

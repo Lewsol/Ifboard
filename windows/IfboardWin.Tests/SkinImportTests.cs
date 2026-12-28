@@ -351,7 +351,7 @@ public class SkinImportTests
     }
 
     /// <summary>只有名字表和粗细的最小字体，够测名字怎么读</summary>
-    private static byte[] FakeFont(string family, int weight)
+    internal static byte[] FakeFont(string family, int weight = 400)
     {
         var text = Encoding.BigEndianUnicode.GetBytes(family);
         var ms = new MemoryStream();

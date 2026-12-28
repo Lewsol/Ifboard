@@ -157,6 +157,23 @@ public static class SkinStyle
         return picked;
     }
 
+    public static bool UsesFont(ImportedSkin skin, FontFiles.FontInfo font) =>
+        SkinImport.FontKeys.Any(k => FontFiles.ParseFaces(skin.Style.GetValueOrDefault(k)).Any(f => font.Families.Any(x => FontFiles.SameFamily(f.Family, x))));
+
+    /// <summary>删一个皮肤会动到什么：一起删的字体、别的皮肤还在用所以留下的字体、「候选字体」要不要改回跟随皮肤</summary>
+    public sealed record Removal(List<FontFiles.OwnFont> Delete, List<FontFiles.OwnFont> Keep, bool ResetsPicked);
+
+    /// <summary>skin 是 null 时，指的是没有皮肤在用、以前留下来的字体</summary>
+    public static Removal PlanRemoval(AppSettings s, ImportedSkin? skin, IEnumerable<FontFiles.OwnFont> own)
+    {
+        var others = (s.Skins ?? []).Where(k => k.Id != skin?.Id).ToList();
+        var mine = own.Where(f => skin != null ? UsesFont(skin, f.Info) : !others.Any(k => UsesFont(k, f.Info))).ToList();
+        var keep = mine.Where(f => others.Any(k => UsesFont(k, f.Info))).ToList();
+        var delete = mine.Except(keep).ToList();
+        var picked = PickedFont(s);
+        return new Removal(delete, keep, picked != null && delete.Any(f => f.Info.Families.Any(x => FontFiles.SameFamily(picked, x))));
+    }
+
     // ---------------------------------------------------------------- 颜色
 
     /// <summary>补齐没写的颜色，规则和引擎一样</summary>

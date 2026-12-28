@@ -549,6 +549,9 @@
                                     <theme:SettingRow Title="导入皮肤" Hint="认 .zip 和 .yaml 的小狼毫皮肤。只用里面的配色、字体和排版，别的设置不动。" Keywords="小狼毫 weasel 主题 皮肤包 自定义 zip yaml import skin" Margin="0,8,0,0">
                                         <Button x:Name="ImportSkinBtn" Style="{StaticResource GhostButtonStyle}" Content="选文件…" Click="ImportSkin_Click" />
                                     </theme:SettingRow>
+                                    <theme:SettingRow x:Name="SkinListRow" Title="已导入的皮肤" Keywords="删除皮肤 卸载 字体 管理 已导入 delete skin" Visibility="Collapsed">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="查看" Click="SkinList_Click" />
+                                    </theme:SettingRow>
                                     <theme:SettingRow Title="Windows 主体色" Hint="「跟随 Windows 主体色」皮肤使用的颜色。" Keywords="强调色 accent 取色 主题色">
                                         <StackPanel Orientation="Horizontal">
                                             <Ellipse x:Name="AccentSwatchDot" Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center" />

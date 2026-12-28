@@ -109,12 +109,14 @@ public static class FontFiles
     public static HashSet<string> InstalledFamilies()
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try { ReadDirectWrite(names); } catch { }
+        if (names.Count > 0) return names;
+        // 只在问不到时才用 GDI+：它的名单在程序开着期间不更新，删掉的字体会一直以为还在
         try
         {
             foreach (var f in new System.Drawing.Text.InstalledFontCollection().Families) names.Add(f.Name);
         }
         catch { }
-        try { ReadDirectWrite(names); } catch { }
         return names;
     }
 
@@ -244,7 +246,11 @@ public static class FontFiles
 
     // ---------------------------------------------------------------- 只给当前用户安装
 
-    private const string FontsKey = @"Software\Microsoft\Windows NT\CurrentVersion\Fonts";
+    private const string SystemFontsKey = @"Software\Microsoft\Windows NT\CurrentVersion\Fonts";
+    // 单测和界面测试会换成自己的位置，不碰真的
+    internal static string FontsKey = SystemFontsKey;
+    internal static string UserFontsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Windows", "Fonts");
+    private const string OwnPrefix = "Ifboard-";
 
     [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
     private static extern int AddFontResourceW(string path);
@@ -255,7 +261,7 @@ public static class FontFiles
     /// <summary>装一个字体文件；文件名由字体自己的名字生成，不用压缩包里的</summary>
     public static void InstallForCurrentUser(byte[] data, FontInfo info)
     {
-        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Windows", "Fonts");
+        var dir = UserFontsDir;
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, FileNameFor(info));
         if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(data))
@@ -266,6 +272,83 @@ public static class FontFiles
         using (var key = Registry.CurrentUser.CreateSubKey(FontsKey))
             key.SetValue($"{info.FullName} ({(info.OpenTypeCff ? "OpenType" : "TrueType")})", path);
         if (AddFontResourceW(path) == 0) throw new InvalidOperationException($"Windows 没有接受字体「{info.FullName}」。");
+    }
+
+    // ---------------------------------------------------------------- 删掉自己装的
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool RemoveFontResourceW(string path);
+
+    /// <summary>导入皮肤时由 Ifboard 装上的一个字体</summary>
+    public sealed record OwnFont(string ValueName, string Path, long Size, FontInfo Info);
+
+    private static readonly Dictionary<string, (long Size, DateTime Time, FontInfo? Info)> ReadCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>只认自己起的文件名、放在当前用户字体目录里的；用户自己装的字体不会算进来</summary>
+    private static bool IsOwn(string path) =>
+        IsFontName(path) && Path.GetFileName(path).StartsWith(OwnPrefix, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Path.GetDirectoryName(path), UserFontsDir, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Ifboard 装过、现在还在的字体</summary>
+    public static List<OwnFont> InstalledByUs()
+    {
+        var list = new List<OwnFont>();
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(FontsKey);
+            foreach (var name in key?.GetValueNames() ?? [])
+            {
+                if (key!.GetValue(name) is not string path || !IsOwn(path)) continue;
+                var file = new FileInfo(path);
+                if (!file.Exists) continue;
+                FontInfo? info;
+                lock (ReadCache)
+                {
+                    if (!ReadCache.TryGetValue(path, out var had) || had.Size != file.Length || had.Time != file.LastWriteTimeUtc)
+                        ReadCache[path] = had = (file.Length, file.LastWriteTimeUtc, ReadInfo(File.ReadAllBytes(path)));
+                    info = had.Info;
+                }
+                if (info != null) list.Add(new OwnFont(name, path, file.Length, info));
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    /// <summary>从 Windows 里去掉这几个字体，再删文件。返回还被占着、没删掉的文件数</summary>
+    public static int Uninstall(IReadOnlyCollection<OwnFont> fonts)
+    {
+        using (var key = Registry.CurrentUser.OpenSubKey(FontsKey, writable: true))
+            foreach (var f in fonts)
+            {
+                if (!IsOwn(f.Path)) continue;
+                if (key?.GetValue(f.ValueName) is string path && string.Equals(path, f.Path, StringComparison.OrdinalIgnoreCase)) key.DeleteValue(f.ValueName, false);
+                for (var i = 0; i < 8 && RemoveFontResourceW(f.Path); i++) { } // 装过几次就要去掉几次
+            }
+        NotifyFontsChanged();
+        return DeleteLeftovers();
+    }
+
+    /// <summary>已经从 Windows 里去掉、当时却被占着没删成的字体文件，再删一次。每次启动也会做</summary>
+    public static int DeleteLeftovers()
+    {
+        try
+        {
+            if (!Directory.Exists(UserFontsDir)) return 0;
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var key = Registry.CurrentUser.OpenSubKey(FontsKey))
+                foreach (var name in key?.GetValueNames() ?? [])
+                    if (key!.GetValue(name) is string path) used.Add(Path.GetFileName(path));
+            var left = 0;
+            foreach (var path in Directory.GetFiles(UserFontsDir, OwnPrefix + "*"))
+            {
+                if (!IsOwn(path) || used.Contains(Path.GetFileName(path))) continue;
+                try { File.Delete(path); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { left++; }
+            }
+            return left;
+        }
+        catch { return 0; } // 登记表读不到就什么都不删
     }
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
@@ -279,7 +362,7 @@ public static class FontFiles
         {
             try
             {
-                using var key = root.OpenSubKey(FontsKey);
+                using var key = root.OpenSubKey(SystemFontsKey);
                 if (key != null && RegQueryInfoKeyW(key.Handle, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, out var ft) == 0 && DateTime.FromFileTime(ft) > time) return true;
             }
             catch { }
@@ -294,6 +377,6 @@ public static class FontFiles
     internal static string FileNameFor(FontInfo info)
     {
         var safe = new string(info.FullName.Select(c => char.IsLetterOrDigit(c) || c is '-' or ' ' ? c : '_').ToArray()).Trim();
-        return "Ifboard-" + (safe.Length > 60 ? safe[..60] : safe) + (info.OpenTypeCff ? ".otf" : ".ttf");
+        return OwnPrefix + (safe.Length > 60 ? safe[..60] : safe) + (info.OpenTypeCff ? ".otf" : ".ttf");
     }
 }
