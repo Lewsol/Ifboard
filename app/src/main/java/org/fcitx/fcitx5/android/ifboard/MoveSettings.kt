@@ -203,11 +203,13 @@ internal object MoveSettings {
         saveEngine()
         UserDataManager.saveUndo().getOrThrow()
         try {
-            UserDataManager.newFiles.track { use(app, prefs, files) }
+            use(app, prefs, files)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             throw Halfway(e)
+        } finally {
+            UserDataManager.newFiles.finish()
         }
     }
 

@@ -26,6 +26,7 @@ import org.fcitx.fcitx5.android.utils.versionCodeCompat
 import org.fcitx.fcitx5.android.utils.withTempDir
 import timber.log.Timber
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
@@ -179,7 +180,7 @@ object UserDataManager {
      */
     fun import(src: InputStream, keepUndo: Boolean = true, secrets: BackupSecrets.Payload? = null): Result<Metadata> {
         var replacing = false
-        val result = if (keepUndo) newFiles.track { importFrom(src, true, secrets) { replacing = true } }
+        val result = if (keepUndo) importFrom(src, true, secrets) { replacing = true }.also { newFiles.finish() }
         else importFrom(src, false, secrets) { replacing = true; newFiles.setAside() }
         val e = result.exceptionOrNull() ?: return result
         // 换到一半失败（多半是空间不够）：原来的词库已经清掉了，马上用恢复前那份还原
@@ -200,7 +201,7 @@ object UserDataManager {
     /** [check] 看过没问题才换掉上一份，不行就抛错 */
     private fun saveUndo(check: (File) -> Unit) {
         // 上次换到一半，现在的样子是坏的，要留着的是换之前那份
-        if (halfway) return check(undoFile)
+        if (halfway) return check(undoFile).also { newFiles.resume() }
         // 先写到旁边，完整了再换上：中途失败不会把上一份也弄坏
         val tmp = File(undoFile.parentFile, undoFile.name + ".tmp")
         try {
@@ -208,6 +209,7 @@ object UserDataManager {
             check(tmp)
             if (!tmp.renameTo(undoFile)) error("无法保存恢复前的备份")
             undoPrivateDir.deleteRecursively()
+            newFiles.start()
         } finally {
             tmp.delete()
         }
@@ -220,9 +222,26 @@ object UserDataManager {
         }
     }
 
-    /** 备份里加密的那部分；没有就返回 null */
-    fun secretsIn(zip: File): ByteArray? =
-        ZipFile(zip).use { z -> z.getEntry(BackupSecrets.ENTRY)?.let { e -> z.getInputStream(e).use { it.readBytes() } } }
+    /** 看看选的是不是 Ifboard 的备份，不是就抛错。返回里面加密的那部分，没有就是 null */
+    fun inspect(zip: File): ByteArray? {
+        val file = try {
+            ZipFile(zip)
+        } catch (e: IOException) {
+            Timber.w(e, "not a zip")
+            errorRuntime(R.string.exception_user_data_metadata)
+        }
+        return file.use { z ->
+            fun read(name: String) = z.getEntry(name)?.let { e -> z.getInputStream(e).use { it.readBytes() } }
+            val metadata = read("metadata.json")
+            // 电脑的备份里是 manifest.json 和 app/settings.json
+            if (metadata == null && z.getEntry("manifest.json") != null && z.getEntry("app/settings.json") != null)
+                errorRuntime(R.string.ifb_backup_from_pc)
+            if (metadata == null) errorRuntime(R.string.exception_user_data_metadata)
+            if (json.decodeFromString<Metadata>(metadata.decodeToString()).packageName != BuildConfig.APPLICATION_ID)
+                errorRuntime(R.string.exception_user_data_package_name_mismatch)
+            read(BackupSecrets.ENTRY)
+        }
+    }
 
     private fun importFrom(
         src: InputStream, keepUndo: Boolean, secrets: BackupSecrets.Payload?, onReplace: () -> Unit

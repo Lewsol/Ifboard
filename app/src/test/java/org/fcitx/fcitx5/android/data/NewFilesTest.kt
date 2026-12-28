@@ -20,7 +20,7 @@ class NewFilesTest {
         val home = tmp.newFolder("home")
         val files = NewFiles(rime, home)
         File(rime, "rime_ice.custom.yaml").writeText("旧")
-        files.track {
+        files.change {
             File(rime, "rime_ice.custom.yaml").writeText("换过")
             File(rime, "default.custom.yaml").writeText("新")
             File(rime, "default.yaml").writeText("不是个人设置")
@@ -44,7 +44,7 @@ class NewFilesTest {
         fun put(path: String, text: String) = File(rime, path).apply { parentFile!!.mkdirs(); writeText(text) }
         put("mine.userdb/CURRENT", "原来的词")
         put("sync/me/mine.userdb.txt", "原来的快照")
-        files.track {
+        files.change {
             put("mine.userdb/000001.ldb", "合并进来的")
             put("rime_ice.userdb/CURRENT", "搬来的词")
             put("sync/other/rime_ice.userdb.txt", "搬来的快照")
@@ -63,8 +63,55 @@ class NewFilesTest {
     fun failedChangeIsRemembered() {
         val rime = tmp.newFolder("rime")
         val files = NewFiles(rime, tmp.newFolder("home"))
-        runCatching { files.track { File(rime, "a.txt").writeText("x"); error("换到一半失败") } }
+        runCatching { files.change { File(rime, "a.txt").writeText("x"); error("换到一半失败") } }
         files.setAside()
         assertFalse(File(rime, "a.txt").exists())
+    }
+
+    /** 选错了文件：什么都没换，上一次的清单还要能用 */
+    @Test
+    fun wrongFileKeepsTheLastList() {
+        val rime = tmp.newFolder("rime")
+        val files = NewFiles(rime, tmp.newFolder("home"))
+        files.change { File(rime, "a.txt").writeText("上次恢复带来的") }
+        files.finish()
+        files.setAside()
+        assertFalse(File(rime, "a.txt").exists())
+    }
+
+    /** 换到一半被关掉，没来得及记：重新打开以后换回去，多出来的也要拿掉 */
+    @Test
+    fun killedHalfwayStillKnowsWhatWasAdded() {
+        val rime = tmp.newFolder("rime")
+        val home = tmp.newFolder("home")
+        File(rime, "mine.txt").writeText("原来的")
+        NewFiles(rime, home).start()
+        File(rime, "a.txt").writeText("换进来的")
+        NewFiles(rime, home).setAside()
+        assertEquals(setOf("mine.txt"), NewFiles(rime, home).personal())
+    }
+
+    /** 上次没换完又恢复一份：撤回用的还是最早那份，两次带来的都要拿掉 */
+    @Test
+    fun secondTryCountsFromTheFirst() {
+        val rime = tmp.newFolder("rime")
+        val home = tmp.newFolder("home")
+        val files = NewFiles(rime, home)
+        File(rime, "mine.txt").writeText("原来的")
+        files.change { File(rime, "a.txt").writeText("第一次") }
+        files.resume()
+        File(rime, "b.txt").writeText("第二次")
+        files.finish()
+        files.setAside()
+        assertEquals(setOf("mine.txt"), files.personal())
+    }
+
+    private inline fun NewFiles.change(block: () -> Unit) {
+        start()
+        try {
+            block()
+        } finally {
+            finish()
+        }
     }
 }

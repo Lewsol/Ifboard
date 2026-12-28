@@ -279,7 +279,7 @@ object StorageClassifier {
                 FileClassification(StorageCategory.OTHER, SUB_OTHER_BACKUP_UNDO)
             "ifboard_pins.json" ->
                 FileClassification(StorageCategory.CLIPBOARD_AND_SYNC, SUB_CLIPBOARD_RECORDS)
-            "before_import.zip", "before_import.busy", "before_import.new.txt", "undone" ->
+            "before_import.zip", "before_import.busy", "before_import.new.txt", "before_import.had.txt", "undone" ->
                 FileClassification(StorageCategory.OTHER, SUB_OTHER_BACKUP_UNDO)
             "before_import.zip.tmp" ->
                 FileClassification(StorageCategory.TEMP_CACHE, SUB_TEMP_GENERAL)

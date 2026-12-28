@@ -101,7 +101,7 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
         val blob = try {
             withContext(Dispatchers.IO) {
                 open().use { src -> tmp.outputStream().use { src.copyTo(it) } }
-                UserDataManager.secretsIn(tmp)
+                UserDataManager.inspect(tmp)
             }
         } catch (e: Exception) {
             tmp.delete()

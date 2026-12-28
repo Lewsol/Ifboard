@@ -14,15 +14,29 @@ import java.io.File
 class NewFiles(private val rime: File, private val home: File) {
     private val list get() = File(home, "before_import.new.txt")
 
-    /** 做 [change]，记下它新添了哪些 */
-    inline fun <T> track(change: () -> T): T {
-        val before = personal()
-        try {
-            return change()
-        } finally {
-            remember(personal() - before)
-        }
+    /** 正在换：开始时有哪些。换到一半被关掉的话它还在，换回去时照样算得出多了哪些 */
+    private val before get() = File(home, "before_import.had.txt")
+
+    /** 撤回用的备份刚存好，要开始换了 */
+    fun start() {
+        before.writeText(personal().joinToString("\n"))
+        list.delete()
     }
+
+    /** 上次没换完、撤回用的还是那一份：接着算在它头上 */
+    fun resume() {
+        if (before.isFile) return
+        before.writeText((personal() - lines(list)).joinToString("\n"))
+    }
+
+    /** 换完了，记下新添了哪些。没有 [start] 过就什么都不做，上次的清单还有用 */
+    fun finish() {
+        if (!before.isFile) return
+        list.writeText((personal() - lines(before)).joinToString("\n"))
+        before.delete()
+    }
+
+    private fun lines(f: File) = if (f.isFile) f.readLines().toSet() else emptySet()
 
     /** Rime 文件夹里的个人设置和短语、学到的词（*.userdb 文件夹）和各设备的词库快照，都是相对路径 */
     fun personal(): Set<String> {
@@ -36,10 +50,9 @@ class NewFiles(private val rime: File, private val home: File) {
         return (top + snapshots).toSet()
     }
 
-    fun remember(names: Set<String>) = list.writeText(names.joinToString("\n"))
-
     /** 把上次新添的挪到一边，不直接删。引擎要先停下 */
     fun setAside() {
+        finish()
         if (!list.isFile) return
         val here = personal()
         val keep = File(home, "undone")
