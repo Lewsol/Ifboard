@@ -267,7 +267,7 @@ open class MainActivity : AppCompatActivity() {
             checkNotificationPermission()
         }
         promptBackgroundStart()
-        if (bgStartDialog?.isShowing != true && !promptRedownload()) promptGrammarModel()
+        if (bgStartDialog?.isShowing != true && !promptHalfway() && !promptRedownload()) promptGrammarModel()
         org.fcitx.fcitx5.android.ifboard.IfboardSync.maybeAutoSync(applicationContext)
     }
 
@@ -277,6 +277,27 @@ open class MainActivity : AppCompatActivity() {
         val navHost = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
         val current = navHost?.childFragmentManager?.primaryNavigationFragment
         (sidebar ?: current as? MainFragment)?.takeIf { it.view != null }?.refreshDynamicState()
+    }
+
+    private var halfwayDialog: androidx.appcompat.app.AlertDialog? = null
+    private var halfwayAsked = false
+
+    /** 上次恢复换到一半被关掉了：词库可能新旧混着，带去换回来。返回要不要由它先问 */
+    private fun promptHalfway(): Boolean {
+        if (halfwayDialog?.isShowing == true) return true
+        if (halfwayAsked || !org.fcitx.fcitx5.android.data.UserDataManager.halfway) return false
+        halfwayAsked = true
+        halfwayDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("上次恢复没有做完")
+            .setMessage("词库和剪贴板可能只换了一部分。可以换回恢复之前的样子，或者再恢复一次。")
+            .setPositiveButton("去处理") { _, _ ->
+                val host = supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
+                host?.navController?.navigate(org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute.CategoryBackup("ifb_adv_undo_restore"))
+            }
+            .setNegativeButton("以后再说", null)
+            .create()
+            .also { it.showWarm() }
+        return true
     }
 
     private var redownloadDialog: androidx.appcompat.app.AlertDialog? = null

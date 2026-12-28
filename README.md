@@ -108,6 +108,7 @@
 安卓版基于 [Fcitx5 for Android（小企鹅输入法）](https://github.com/fcitx5-android/fcitx5-android) 0.1.3 开发，Windows 版的输入引擎由 [小狼毫](https://github.com/rime/weasel) 修改而来（GPL-3.0，源码在 [`windows-engine` 分支](https://github.com/Wlaina/Ifboard/tree/windows-engine)），iPhone 版使用 Rime 引擎。感谢这些开源项目。
 
 - 自建中继服务器由 [@Lewsol](https://github.com/Lewsol) 贡献。
+- Qwen 小语法模型和「参考刚打的字」开关由 [@LIPiston](https://github.com/LIPiston) 推荐，并分享了测试结果。
 - 源代码使用 [LGPL-2.1-or-later](LICENSE) 协议（与原项目相同）。
 - [fcitx5-android](https://github.com/fcitx5-android/fcitx5-android)、[librime-xcframework](https://github.com/ghostflyby/librime-xcframework)（iOS 版使用）、[fcitx5-rime](https://github.com/fcitx/fcitx5-rime)、[librime](https://github.com/rime/librime)、[librime-octagram](https://github.com/lotem/librime-octagram)
 - [雾凇拼音 rime-ice](https://github.com/iDvel/rime-ice)（GPL-3.0，含 `ifboard/data/rime_ice.schema.yaml`）

@@ -408,6 +408,12 @@ class JoinActivity : AppCompatActivity() {
             FcitxDaemon.stopForRestore()
             try {
                 UserDataManager.import(file.inputStream()).getOrThrow()
+            } catch (e: UserDataManager.HalfwayException) {
+                file.delete()
+                AppUtil.showRestartNotification(app)
+                withContext(Dispatchers.Main) { app.toast(e.message.orEmpty()) }
+                delay(2000)
+                AppUtil.exit()
             } catch (e: Exception) {
                 FcitxDaemon.startFcitx()
                 throw e

@@ -97,6 +97,15 @@ object UserDataManager {
     /** 导入之前自动存的一份，后悔了可以换回去 */
     val undoFile: File get() = File(appContext.filesDir, "before_import.zip")
 
+    /** 正在换的标记，换完或退回去了就删掉。启动时还在，说明上次换到一半被关掉了 */
+    private val halfwayMark get() = File(appContext.filesDir, "before_import.busy")
+
+    /** 上次恢复停在了一半：词库可能新旧混着，[undoFile] 是换之前的样子 */
+    val halfway get() = halfwayMark.isFile && undoFile.isFile
+
+    /** 已经动过数据才失败的。剪贴板数据库已经关了，要重启应用 */
+    class HalfwayException(message: String, cause: Throwable) : Exception(message, cause)
+
     /** 导入以后才有的设置文件：[undoFile] 里没有它们，换回去时要拿掉 */
     val newFiles by lazy { NewFiles(File(externalDir, "data/rime"), appContext.filesDir) }
 
@@ -171,26 +180,43 @@ object UserDataManager {
     fun import(src: InputStream, keepUndo: Boolean = true, secrets: BackupSecrets.Payload? = null): Result<Metadata> {
         var replacing = false
         val result = if (keepUndo) newFiles.track { importFrom(src, true, secrets) { replacing = true } }
-        else importFrom(src, false, secrets) { newFiles.setAside() }
-        return result.onFailure {
-            // 换到一半失败（多半是空间不够）：原来的词库已经清掉了，马上用恢复前那份还原
-            if (replacing && keepUndo) runCatching { importFrom(undoFile.inputStream(), false, null) { newFiles.setAside() }.getOrThrow() }
-                .onFailure { e -> Timber.w(e, "roll back failed import") }
-            // 设置还没换过，不能等下次启动时才突然变
-            PendingRestore.clear(appContext.filesDir)
-        }
+        else importFrom(src, false, secrets) { replacing = true; newFiles.setAside() }
+        val e = result.exceptionOrNull() ?: return result
+        // 换到一半失败（多半是空间不够）：原来的词库已经清掉了，马上用恢复前那份还原
+        val back = replacing && keepUndo && importFrom(undoFile.inputStream(), false, null) { newFiles.setAside() }
+            .onFailure { Timber.w(it, "roll back failed import") }.isSuccess
+        // 设置还没换过，不能等下次启动时才突然变
+        PendingRestore.clear(appContext.filesDir)
+        if (!replacing) return result
+        val why = e.message ?: "出错了"
+        return Result.failure(
+            HalfwayException(if (back) "恢复没有成功，已经退回原来的样子：$why" else "恢复没有做完：$why", e)
+        )
     }
 
     /** 把现在的样子存成 [undoFile] */
-    fun saveUndo() = runCatching {
+    fun saveUndo() = runCatching { saveUndo {} }
+
+    /** [check] 看过没问题才换掉上一份，不行就抛错 */
+    private fun saveUndo(check: (File) -> Unit) {
+        // 上次换到一半，现在的样子是坏的，要留着的是换之前那份
+        if (halfway) return check(undoFile)
         // 先写到旁边，完整了再换上：中途失败不会把上一份也弄坏
         val tmp = File(undoFile.parentFile, undoFile.name + ".tmp")
         try {
             tmp.outputStream().use { export(it).getOrThrow() }
+            check(tmp)
             if (!tmp.renameTo(undoFile)) error("无法保存恢复前的备份")
             undoPrivateDir.deleteRecursively()
         } finally {
             tmp.delete()
+        }
+    }
+
+    private fun requireSpace(bytes: Long) {
+        val need = bytes + 32L * 1024 * 1024
+        if (externalDir.usableSpace < need || dataBasesDir.usableSpace < need) {
+            error("手机剩余空间不足，需要约 ${need / 1024 / 1024} MB")
         }
     }
 
@@ -203,14 +229,6 @@ object UserDataManager {
     ) = runCatching {
         val fresh = secrets?.takeIf { !it.isEmpty }?.let { BackupSecrets.forThisPhone(it) }
         val secretsFile = File(sharedPrefsDir, SECRETS)
-        if (keepUndo) {
-            saveUndo().getOrThrow()
-            if (fresh != null) {
-                undoPrivateDir.mkdirs()
-                if (mainPrefs.isFile) mainPrefs.copyTo(File(undoPrivateDir, mainPrefs.name), overwrite = true)
-                if (secretsFile.isFile) secretsFile.copyTo(File(undoPrivateDir, SECRETS), overwrite = true)
-            }
-        }
         // 换回去时，上次恢复要是动过配对和登录，也一起换回来
         val undoPrivate = undoPrivateDir.takeIf { !keepUndo && it.isDirectory }
         val local = (undoPrivate?.let { File(it, mainPrefs.name) } ?: mainPrefs).takeIf { it.isFile }?.readBytes()
@@ -236,11 +254,21 @@ object UserDataManager {
                     f.writeBytes(PrefsBackup.merge(f.readBytes(), local, fresh?.sync))
                 }
                 // 放不下就一个字节都不动，比换到一半再退回来安全
-                val need = tempDir.walkTopDown().filter { it.isFile }.sumOf { it.length() } + 32L * 1024 * 1024
-                if (externalDir.usableSpace < need || dataBasesDir.usableSpace < need) {
-                    error("手机剩余空间不足，需要约 ${need / 1024 / 1024} MB")
-                }
+                val size = tempDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                requireSpace(size)
                 File(tempDir, "shared_prefs/$SECRETS").delete()
+                // 备份没问题、也放得下，才存现在的样子：选错了文件不能把上一份冲掉
+                if (keepUndo) {
+                    val again = halfway
+                    // 万一要退回去，那份也得解得开
+                    saveUndo { f -> requireSpace(size + ZipFile(f).use { z -> z.entries().asSequence().sumOf { maxOf(it.size, 0L) } }) }
+                    if (fresh != null && !(again && undoPrivateDir.isDirectory)) {
+                        undoPrivateDir.mkdirs()
+                        if (mainPrefs.isFile) mainPrefs.copyTo(File(undoPrivateDir, mainPrefs.name), overwrite = true)
+                        if (secretsFile.isFile) secretsFile.copyTo(File(undoPrivateDir, SECRETS), overwrite = true)
+                    }
+                }
+                halfwayMark.createNewFile()
                 onReplace()
                 val databases = File(tempDir, "databases")
                 if (File(databases, "clbdb").isFile) {
@@ -267,6 +295,7 @@ object UserDataManager {
                 }
                 // 换回去了就用完了。留着的话，以后重新配对过、再点一次「换回」会把配对也冲掉
                 if (!keepUndo) undoPrivateDir.deleteRecursively()
+                halfwayMark.delete()
                 metadata
             }
         }

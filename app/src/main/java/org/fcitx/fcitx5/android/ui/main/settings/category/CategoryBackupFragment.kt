@@ -129,6 +129,12 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
                     app.toast(app.getString(R.string.user_data_imported, formatDateTime(metadata.exportTime)))
                     delay(400L)
                     AppUtil.exit()
+                } catch (e: UserDataManager.HalfwayException) {
+                    from?.delete()
+                    AppUtil.showRestartNotification(app)
+                    app.toast(e.message.orEmpty())
+                    delay(2000L)
+                    AppUtil.exit()
                 } catch (e: Exception) {
                     from?.delete()
                     FcitxDaemon.startFcitx()

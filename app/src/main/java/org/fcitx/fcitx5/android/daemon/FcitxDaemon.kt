@@ -158,7 +158,11 @@ object FcitxDaemon {
             // 正在启动时 stop() 什么都不做
             withTimeout(180_000L) { realFcitx.lifecycle.stateFlow.first { it == FcitxLifecycle.State.READY || it == FcitxLifecycle.State.STOPPED } }
         } catch (e: TimeoutCancellationException) {
+            restoring = false
             throw IllegalStateException("输入法还在准备词库，请过几分钟再试", e)
+        } catch (e: Throwable) {
+            restoring = false
+            throw e
         }
         realFcitx.stop()
     }
