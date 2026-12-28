@@ -72,6 +72,9 @@ public sealed class AppSettings
     public LayoutDensity Density { get; set; } = LayoutDensity.Compact;
     public int FontPoint { get; set; } = 12;
     public int CornerRadius { get; set; } = 7;
+    /// <summary>导入的候选窗皮肤（Services/SkinImport.cs）；SkinId 是正在用的那个，空 = 用内置皮肤 WeaselTheme</summary>
+    public List<ImportedSkin>? Skins { get; set; }
+    public string? SkinId { get; set; }
     public bool AutoFollowSystemAccentTray { get; set; } = true;
     public bool DisableAppForcedAscii { get; set; } = true;
     public bool AutoSyncDaily { get; set; } = true;
@@ -141,6 +144,23 @@ public sealed class AppSettings
 
     /// <summary>控制中心背景色晕缓慢流动（关闭后静止，更省电）</summary>
     public bool AnimatedBackground { get; set; } = true;
+}
+
+/// <summary>
+/// 导入的小狼毫皮肤，只留配色、字体和排版。颜色统一成 0xRRGGBBAA；Style 的键不带 style/ 前缀。
+/// 字号、圆角、间距是用户在这个皮肤上自己改的，空 = 用皮肤原来的。
+/// </summary>
+public sealed class ImportedSkin
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Author { get; set; }
+    public Dictionary<string, string> Light { get; set; } = new();
+    public Dictionary<string, string> Dark { get; set; } = new();
+    public Dictionary<string, string> Style { get; set; } = new();
+    public int? FontPoint { get; set; }
+    public int? CornerRadius { get; set; }
+    public LayoutDensity? Density { get; set; }
 }
 
 public sealed class RimePreferences

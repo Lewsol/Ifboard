@@ -1321,6 +1321,7 @@ public partial class App : System.Windows.Application
         {
             var settings = AppSettingsService.Load();
             settings.WeaselTheme = kind;
+            settings.SkinId = null;
             AppSettingsService.Save(settings);
             WeaselSkinService.WriteWeaselCustomYaml(settings);
             await RimeProcessService.DeployOrThrowAsync();
@@ -1579,7 +1580,7 @@ public partial class App : System.Windows.Application
                         TitleBarTheme.ApplyAll(settings.UiMode);
                     });
 
-                    if (settings.WeaselTheme == ThemePresetKind.SystemAccent && settings.AutoFollowSystemAccentTray)
+                    if (SkinStyle.Active(settings) == null && settings.WeaselTheme == ThemePresetKind.SystemAccent && settings.AutoFollowSystemAccentTray)
                     {
                         WeaselSkinService.WriteWeaselCustomYaml(settings);
                         await RimeProcessService.DeployAsync();

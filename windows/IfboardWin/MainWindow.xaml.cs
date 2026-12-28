@@ -253,16 +253,7 @@ public partial class MainWindow : Window
             UiDarkRadio.IsChecked = _settings.UiMode == UiThemeMode.Dark;
             AnimatedGlowCheck.IsChecked = _settings.AnimatedBackground;
 
-            SkinTerracottaRadio.IsChecked = _settings.WeaselTheme == ThemePresetKind.ClaudeTerracotta;
-            SkinSystemAccentRadio.IsChecked = _settings.WeaselTheme == ThemePresetKind.SystemAccent;
-            SkinAmberRadio.IsChecked = _settings.WeaselTheme == ThemePresetKind.WarmAmber;
-            DensityCompactRadio.IsChecked = _settings.Density == LayoutDensity.Compact;
-            DensityStandardRadio.IsChecked = _settings.Density == LayoutDensity.Standard;
-
-            _fontPoint = Math.Clamp(_settings.FontPoint, 10, 18);
-            FontValueText.Text = $"{_fontPoint} pt";
-            CornerSlider.Value = Math.Clamp(_settings.CornerRadius, 0, 14);
-            CornerValueText.Text = $"{(int)CornerSlider.Value} px";
+            BindSkinSizes();
 
             AutoAccentTrayCheck.IsChecked = _settings.AutoFollowSystemAccentTray;
             AutoStartCheck.IsChecked = AppSettingsService.IsAutoStartEnabled();
@@ -273,6 +264,7 @@ public partial class MainWindow : Window
             BuildSkinCards();
             BuildAccentPicker();
             UpdateSkinPreview();
+            RefreshSkinFontNote();
             RefreshHomeRow();
         }
         finally
@@ -670,6 +662,7 @@ public partial class MainWindow : Window
         DictWanxiangRadio.IsEnabled = enabled;
         DeleteWanxiangBtn.IsEnabled = enabled;
         ImportDictBtn.IsEnabled = enabled;
+        ImportSkinBtn.IsEnabled = enabled;
         UserDictList.IsEnabled = enabled;
         DownloadGrammarBtn.IsEnabled = enabled;
         BannerDownloadGrammarBtn.IsEnabled = enabled;
@@ -1064,7 +1057,164 @@ public partial class MainWindow : Window
     {
         if (SkinSystemAccentRadio.IsChecked == true) return ThemePresetKind.SystemAccent;
         if (SkinAmberRadio.IsChecked == true) return ThemePresetKind.WarmAmber;
-        return ThemePresetKind.ClaudeTerracotta;
+        if (SkinTerracottaRadio.IsChecked == true) return ThemePresetKind.ClaudeTerracotta;
+        return _settings.WeaselTheme; // 正用着导入的皮肤：记住原来选的内置皮肤
+    }
+
+    /// <summary>字号、圆角、间距三个选项显示当前皮肤实际用的值</summary>
+    private void BindSkinSizes()
+    {
+        var prev = _isBindingUi;
+        _isBindingUi = true;
+        try
+        {
+            var skin = SkinStyle.Active(_settings);
+            _fontPoint = Math.Clamp(SkinStyle.FontPoint(_settings, skin), SkinStyle.FontMin(skin), SkinStyle.FontMax(skin));
+            FontValueText.Text = $"{_fontPoint} pt";
+            CornerSlider.Maximum = SkinStyle.CornerMax(skin);
+            CornerSlider.Value = Math.Clamp(SkinStyle.Corner(_settings, skin), 0, SkinStyle.CornerMax(skin));
+            CornerValueText.Text = $"{(int)CornerSlider.Value} px";
+            var density = SkinStyle.Density(_settings, skin);
+            DensityFollowRadio.Visibility = SkinStyle.OwnsSpacing(skin) ? Visibility.Visible : Visibility.Collapsed;
+            DensityFollowRadio.IsChecked = density == null;
+            DensityCompactRadio.IsChecked = density == LayoutDensity.Compact;
+            DensityStandardRadio.IsChecked = density == LayoutDensity.Standard;
+            ResetSkinSizesBtn.Visibility = SkinStyle.Changed(skin) ? Visibility.Visible : Visibility.Collapsed;
+        }
+        finally { _isBindingUi = prev; }
+    }
+
+    private void StoreSkinSizes()
+    {
+        var skin = SkinStyle.Active(_settings);
+        SkinStyle.Store(_settings, skin, _fontPoint, (int)CornerSlider.Value,
+            DensityFollowRadio.IsChecked == true ? null : DensityStandardRadio.IsChecked == true ? LayoutDensity.Standard : LayoutDensity.Compact);
+        ResetSkinSizesBtn.Visibility = SkinStyle.Changed(skin) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SkinCard_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_isBindingUi || !IsLoaded) return;
+        _settings.SkinId = (sender as FrameworkElement)?.Tag as string;
+        _settings.WeaselTheme = SelectedSkinFromRadios();
+        SkinSwitched();
+    }
+
+    private void SkinSwitched()
+    {
+        BindSkinSizes();
+        UpdateSkinPreview();
+        RefreshSkinFontNote();
+        ScheduleSkinApply();
+    }
+
+    private void ResetSkinSizes_Click(object sender, RoutedEventArgs e)
+    {
+        if (SkinStyle.Active(_settings) is not { } skin) return;
+        skin.FontPoint = null;
+        skin.CornerRadius = null;
+        skin.Density = null;
+        SkinSwitched();
+    }
+
+    private HashSet<string>? _installedFonts;
+
+    /// <summary>当前皮肤缺字体时说清楚缺哪个</summary>
+    private async void RefreshSkinFontNote()
+    {
+        if (SkinStyle.Active(_settings) is not { } skin) { SkinFontNote.Visibility = Visibility.Collapsed; return; }
+        _installedFonts ??= await Task.Run(FontFiles.InstalledFamilies);
+        if (SkinStyle.Active(_settings) != skin) return;
+        var missing = _installedFonts.Count == 0 ? [] : SkinStyle.MissingFonts(skin, _installedFonts);
+        SkinFontNoteText.Text = $"这个皮肤用的字体，这台电脑上没有：{string.Join("、", missing)}。现在用微软雅黑代替，装上字体后重新打开控制中心就会用上。";
+        SkinFontNote.Visibility = missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void ImportSkin_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "导入候选窗皮肤",
+            Filter = "小狼毫皮肤 (*.zip;*.yaml)|*.zip;*.yaml;*.yml|所有文件 (*.*)|*.*"
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        await ImportSkinAsync(dlg.FileName, SkinFontWindow.Ask);
+    }
+
+    internal async Task ImportSkinAsync(string path, Func<Window, string, string, double, bool> askFonts)
+    {
+        var imported = false;
+        var fontError = "";
+        var ran = await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                SetStatus("正在读皮肤…", isBusy: true, progressPercent: -1);
+                if ((_settings.Skins?.Count ?? 0) >= SkinImport.MaxSkins)
+                    throw new SkinFormatException($"最多存 {SkinImport.MaxSkins} 个导入的皮肤，先删掉几个再试。");
+                var (result, installed) = await Task.Run(() =>
+                {
+                    var baseFile = Paths.FindEngineDir() is { } dir ? System.IO.Path.Combine(dir, "data", "weasel.yaml") : null;
+                    return (SkinImport.Load(path, baseFile != null && System.IO.File.Exists(baseFile) ? System.IO.File.ReadAllText(baseFile) : null), FontFiles.InstalledFamilies());
+                });
+                _installedFonts = installed;
+                var missing = installed.Count == 0 ? [] : SkinStyle.MissingFonts(result.Skin, installed);
+                var fonts = SkinStyle.FontsToInstall(result.Skin, result.Fonts, missing);
+                if (fonts.Count > 0 && askFonts(this, string.Join("、", missing), string.Join("、", fonts.Select(f => f.Info.FullName)), fonts.Sum(f => f.Size) / 1048576.0))
+                {
+                    SetStatus("正在安装字体…", isBusy: true, progressPercent: -1);
+                    try
+                    {
+                        _installedFonts = await Task.Run(() =>
+                        {
+                            foreach (var f in fonts)
+                                FontFiles.InstallForCurrentUser(SkinImport.ReadPackedFont(path, f) ?? throw new System.IO.InvalidDataException("压缩包里的字体读不出来。"), f.Info);
+                            FontFiles.NotifyFontsChanged();
+                            return FontFiles.InstalledFamilies();
+                        });
+                        await RimeProcessService.StopEngineAsync(); // 重新启动后候选窗才认得新字体
+                    }
+                    catch (Exception ex) { fontError = ex.Message; }
+                }
+
+                // 同一个皮肤再导入一次就是更新，不多出一张卡片
+                _settings.Skins ??= [];
+                var old = _settings.Skins.FindIndex(k => k.Name == result.Skin.Name && k.Author == result.Skin.Author);
+                if (old >= 0) { result.Skin.Id = _settings.Skins[old].Id; _settings.Skins[old] = result.Skin; }
+                else _settings.Skins.Add(result.Skin);
+                _settings.SkinId = result.Skin.Id;
+                AppSettingsService.Save(_settings);
+                imported = true;
+            }
+            catch (Exception ex)
+            {
+                SetStatus("皮肤没有导入", isError: true);
+                MessageBox.Show(this, ex is SkinFormatException ? ex.Message : "读这个文件时出了问题：" + ex.Message, "导入皮肤", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        });
+        if (!ran) { ShowToast("另一项任务还在进行，等一下再导入"); return; }
+        if (!imported) return;
+        BuildSkinCards();
+        SkinSwitched();
+        if (fontError.Length > 0)
+            MessageBox.Show(this, "皮肤已经导入，但字体没装上，先用微软雅黑代替。\n" + fontError, "导入皮肤", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void DeleteSkin(ImportedSkin skin)
+    {
+        if (MessageBox.Show(this, $"删除皮肤「{skin.Name}」？以后还可以重新导入。", "删除皮肤", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        RemoveSkin(skin);
+    }
+
+    internal void RemoveSkin(ImportedSkin skin)
+    {
+        _settings.Skins?.RemoveAll(k => k.Id == skin.Id);
+        var wasActive = _settings.SkinId == skin.Id;
+        if (wasActive) _settings.SkinId = null;
+        AppSettingsService.Save(_settings);
+        BuildSkinCards();
+        if (wasActive) SkinSwitched();
+        else ShowToast("已删除");
     }
 
     private void UiModeRadio_Checked(object sender, RoutedEventArgs e)
@@ -1092,6 +1242,7 @@ public partial class MainWindow : Window
     private void SkinControl_Changed(object sender, RoutedEventArgs e)
     {
         if (_isBindingUi || !IsLoaded) return;
+        StoreSkinSizes();
         UpdateSkinPreview();
         ScheduleSkinApply();
     }
@@ -1101,16 +1252,19 @@ public partial class MainWindow : Window
         if (!IsLoaded) return;
         CornerValueText.Text = $"{(int)CornerSlider.Value} px";
         if (_isBindingUi) return;
+        StoreSkinSizes();
         UpdateSkinPreview();
         ScheduleSkinApply();
     }
 
     private void FontStep_Click(object sender, RoutedEventArgs e)
     {
-        var next = Math.Clamp(_fontPoint + (ReferenceEquals(sender, FontPlusBtn) ? 1 : -1), 10, 18);
+        var skin = SkinStyle.Active(_settings);
+        var next = Math.Clamp(_fontPoint + (ReferenceEquals(sender, FontPlusBtn) ? 1 : -1), SkinStyle.FontMin(skin), SkinStyle.FontMax(skin));
         if (next == _fontPoint) return;
         _fontPoint = next;
         FontValueText.Text = $"{_fontPoint} pt";
+        StoreSkinSizes();
         UpdateSkinPreview();
         ScheduleSkinApply();
     }
@@ -1126,9 +1280,7 @@ public partial class MainWindow : Window
                 ShowToast("已保存，正在部署…", sticky: true);
                 SetStatus("正在部署…", isBusy: true, progressPercent: -1);
                 _settings.WeaselTheme = SelectedSkinFromRadios();
-                _settings.Density = DensityStandardRadio.IsChecked == true ? LayoutDensity.Standard : LayoutDensity.Compact;
-                _settings.FontPoint = _fontPoint;
-                _settings.CornerRadius = Math.Clamp((int)CornerSlider.Value, 0, 14);
+                StoreSkinSizes();
                 _settings.AutoFollowSystemAccentTray = AutoAccentTrayCheck.IsChecked == true;
                 _settings.DisableAppForcedAscii = DisableForcedAsciiCheck.IsChecked == true;
 
@@ -1171,7 +1323,7 @@ public partial class MainWindow : Window
     {
         BuildSkinCards();
         UpdateSkinPreview();
-        if (SelectedSkinFromRadios() == ThemePresetKind.SystemAccent)
+        if (SkinStyle.Active(_settings) == null && SelectedSkinFromRadios() == ThemePresetKind.SystemAccent)
             ScheduleSkinApply();
         else
             ShowToast("已重新取色");
@@ -1188,10 +1340,8 @@ public partial class MainWindow : Window
     private void BuildSkinCards()
     {
         var dark = WarmPaperPalette.IsDarkActive(_settings.UiMode);
-        void Fill(RadioButton radio, ThemePresetKind kind, string name)
+        void Fill(RadioButton radio, WeaselColorSchemeSpec spec, string name, Action? delete = null)
         {
-            var (light, darkSpec) = WeaselSkinService.ResolveActiveSchemes(kind);
-            var spec = dark ? darkSpec : light;
             var mini = new Border
             {
                 Width = 150,
@@ -1219,14 +1369,52 @@ public partial class MainWindow : Window
             card.Children.Add(mini);
             var label = new TextBlock { Text = name, FontSize = 12.5, Margin = new Thickness(2, 8, 0, 0) };
             label.SetResourceReference(TextBlock.ForegroundProperty, "WpTextSecondaryBrush");
-            card.Children.Add(label);
+            if (delete == null) card.Children.Add(label);
+            else
+            {
+                label.MaxWidth = 100;
+                label.HorizontalAlignment = HorizontalAlignment.Left;
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
+                var remove = new Button { Content = "删除", FontSize = 12, Padding = new Thickness(6, 1, 6, 2), MinHeight = 0, MinWidth = 0, Margin = new Thickness(0, 5, -4, -3), Style = (Style)FindResource("TextButtonStyle") };
+                AutomationProperties_SetName(remove, "删除皮肤 " + name);
+                remove.Click += (_, _) => delete();
+                var foot = new DockPanel { LastChildFill = true };
+                DockPanel.SetDock(remove, Dock.Right);
+                foot.Children.Add(remove);
+                foot.Children.Add(label);
+                card.Children.Add(foot);
+            }
             radio.Content = card;
             AutomationProperties_SetName(radio, name);
         }
 
-        Fill(SkinTerracottaRadio, ThemePresetKind.ClaudeTerracotta, "陶土橙（默认）");
-        Fill(SkinSystemAccentRadio, ThemePresetKind.SystemAccent, "跟随 Windows 主体色");
-        Fill(SkinAmberRadio, ThemePresetKind.WarmAmber, "暖纸琥珀");
+        var active = SkinStyle.Active(_settings);
+        void BuiltIn(RadioButton radio, ThemePresetKind kind, string name)
+        {
+            var (light, darkSpec) = WeaselSkinService.ResolveActiveSchemes(kind);
+            Fill(radio, dark ? darkSpec : light, name);
+            radio.IsChecked = active == null && _settings.WeaselTheme == kind;
+        }
+
+        var prev = _isBindingUi;
+        _isBindingUi = true;
+        try
+        {
+            BuiltIn(SkinTerracottaRadio, ThemePresetKind.ClaudeTerracotta, "陶土橙（默认）");
+            BuiltIn(SkinSystemAccentRadio, ThemePresetKind.SystemAccent, "跟随 Windows 主体色");
+            BuiltIn(SkinAmberRadio, ThemePresetKind.WarmAmber, "暖纸琥珀");
+            for (var i = SkinCardsPanel.Children.Count - 1; i >= 0; i--)
+                if (SkinCardsPanel.Children[i] is RadioButton { Tag: string }) SkinCardsPanel.Children.RemoveAt(i);
+            foreach (var skin in _settings.Skins ?? [])
+            {
+                var radio = new RadioButton { Style = (Style)FindResource("SkinCardStyle"), GroupName = "SkinPreset", Tag = skin.Id };
+                radio.Checked += SkinCard_Checked;
+                Fill(radio, SkinPreview.Spec(skin, dark), skin.Name, () => DeleteSkin(skin));
+                SkinCardsPanel.Children.Add(radio);
+                radio.IsChecked = active == skin;
+            }
+        }
+        finally { _isBindingUi = prev; }
     }
 
     private static void AutomationProperties_SetName(DependencyObject d, string name) =>
@@ -1239,6 +1427,14 @@ public partial class MainWindow : Window
         AccentSwatchDot.Fill = Frozen(accent);
         AccentHexText.Text = $"#{accent.R:X2}{accent.G:X2}{accent.B:X2}";
 
+        if (SkinStyle.Active(_settings) is { } skin)
+        {
+            var shown = PageSize9Radio.IsChecked == true ? 9 : (PageSize7Radio.IsChecked == true ? 7 : 5);
+            CandPreviewHost.Child = BuildSkinPreviewPair(skin, shown);
+            LookPreviewHost.Child = BuildSkinPreviewPair(skin, shown);
+            return;
+        }
+
         var kind = SelectedSkinFromRadios();
         var (light, dark) = WeaselSkinService.ResolveActiveSchemes(kind);
         var count = PageSize9Radio.IsChecked == true ? 9 : (PageSize7Radio.IsChecked == true ? 7 : 5);
@@ -1250,15 +1446,21 @@ public partial class MainWindow : Window
         LookPreviewHost.Child = BuildPreviewPair(light, dark, count, fontPx, radius, compact);
     }
 
-    private FrameworkElement BuildPreviewPair(WeaselColorSchemeSpec light, WeaselColorSchemeSpec dark, int count, double fontPx, int radius, bool compact)
+    private FrameworkElement BuildPreviewPair(WeaselColorSchemeSpec light, WeaselColorSchemeSpec dark, int count, double fontPx, int radius, bool compact) =>
+        PreviewPair(BuildCandidateWindow(light, count, fontPx, radius, compact), BuildCandidateWindow(dark, count, fontPx, radius, compact));
+
+    private FrameworkElement BuildSkinPreviewPair(ImportedSkin skin, int count) => PreviewPair(
+        SkinPreview.Build(_settings, skin, false, SampleCandidates[..count]), SkinPreview.Build(_settings, skin, true, SampleCandidates[..count]));
+
+    private static FrameworkElement PreviewPair(FrameworkElement light, FrameworkElement dark)
     {
         var root = new StackPanel();
         var head = new TextBlock { Text = "候选窗预览 · 浅色 / 深色", FontSize = 12.5, Margin = new Thickness(0, 0, 0, 10) };
         head.SetResourceReference(TextBlock.ForegroundProperty, "WpMutedBrush");
         root.Children.Add(head);
         var wrap = new WrapPanel();
-        wrap.Children.Add(BuildCandidateWindow(light, count, fontPx, radius, compact));
-        wrap.Children.Add(BuildCandidateWindow(dark, count, fontPx, radius, compact));
+        wrap.Children.Add(light);
+        wrap.Children.Add(dark);
         root.Children.Add(wrap);
         return root;
     }
