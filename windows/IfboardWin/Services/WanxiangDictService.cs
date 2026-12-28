@@ -18,17 +18,25 @@ public static class WanxiangDictService
     public const string Version = "18.4.1";
     public const long DownloadSize = 26_093_027;
     public const string GithubLatestReleaseApi = "https://api.github.com/repos/amzxyz/rime-wanxiang/releases/latest";
+    /// <summary>网页会跳转到最新版的发布页，地址里带版本号，不占 GitHub 的查询次数</summary>
+    public const string GithubLatestPage = "https://github.com/amzxyz/rime-wanxiang/releases/latest";
+    private const string CnbWeb = "https://cnb.cool";
+    public const string CnbLatestReleaseApi = CnbWeb + "/amzxyz/rime-wanxiang/-/releases/latest";
+    private const string AssetName = "rime-wanxiang-base.zip";
+    private const string SourceCnb = "CNB";
     internal const string Marker = "# Ifboard: wanxiang dictionary";
     private const string DirName = "wanxiang_dicts";
     private const int ReadStallTimeoutMs = 30_000;
 
-    public sealed record RemoteRelease(string Version, string DownloadUrl, string? MirrorUrl, string? Sha256, long SizeBytes, string UpdatedAt);
+    public sealed record RemoteRelease(string Version, string DownloadUrl, string? Sha256, long SizeBytes, string UpdatedAt, string? Source = null);
 
     public sealed class LocalMeta
     {
         public string Version { get; set; } = WanxiangDictService.Version;
         public string? Sha256 { get; set; }
         public string? UpdatedAt { get; set; }
+        /// <summary>从哪个源下的；空的就是 GitHub。两个源打的 zip 不一样，摘要只能和同一个源的比</summary>
+        public string? Source { get; set; }
     }
 
     private static readonly string[] Urls =
@@ -106,26 +114,129 @@ public static class WanxiangDictService
         File.WriteAllText(MetaFile(dir), JsonSerializer.Serialize(meta, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
     }
 
+    /// <summary>
+    /// 查最新版：GitHub 查询接口 → GitHub 网页跳转（只有版本号）→ CNB 国内镜像（有版本号和摘要）。
+    /// 只问到版本号、没拿到摘要时照样返回：能告诉用户是不是最新，但 <see cref="UpdateFromReleaseAsync"/> 不会下载它。
+    /// </summary>
     public static async Task<RemoteRelease> CheckUpdateAsync(HttpClient? httpClient = null, CancellationToken ct = default)
     {
-        var owned = httpClient == null;
-        var http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        if (owned)
-        {
-            http.DefaultRequestHeaders.UserAgent.ParseAdd(Paths.UserAgent);
-            http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-        }
+        using var owned = httpClient == null ? NewCheckClient() : null;
+        var http = httpClient ?? owned!;
+        Exception github;
         try
         {
-            using var resp = await http.GetAsync(GithubLatestReleaseApi, ct);
-            resp.EnsureSuccessStatusCode();
-            var json = await resp.Content.ReadAsStringAsync(ct);
-            return ParseGithubReleaseJson(json);
+            return ParseGithubReleaseJson(await GetTextAsync(http, GithubLatestReleaseApi, "application/vnd.github+json", ct));
         }
-        finally
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) { github = ex; }
+
+        string? version = null;
+        try { version = await FetchLatestVersionFromPageAsync(http, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { }
+
+        RemoteRelease? cnb = null;
+        try { cnb = await FetchCnbReleaseAsync(http, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { }
+
+        if (cnb != null && (version == null || CompareVersions(cnb.Version, version) >= 0)) return cnb;
+        if (version != null) return new RemoteRelease(version, GithubDownloadUrl(version), null, 0, "");
+        throw NetErrors.AllSourcesFailed(github);
+    }
+
+    private static HttpClient NewCheckClient()
+    {
+        // 自动跳转关掉：发布页跳到哪里就是我们要的版本号；CNB 的跳转自己跟
+        var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(Paths.UserAgent);
+        return http;
+    }
+
+    private static async Task<string> GetTextAsync(HttpClient http, string url, string accept, CancellationToken ct)
+    {
+        for (var hop = 0; ; hop++)
         {
-            if (owned) http.Dispose();
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Accept.ParseAdd(accept);
+            using var resp = await http.SendAsync(req, ct);
+            if (hop < 5 && RedirectTarget(resp, url) is { } next) { url = next; continue; }
+            resp.EnsureSuccessStatusCode();
+            return await resp.Content.ReadAsStringAsync(ct);
         }
+    }
+
+    /// <summary>跳转去的地址；不是跳转、或者想跳到不加密的地址，返回 null</summary>
+    private static string? RedirectTarget(HttpResponseMessage resp, string from)
+    {
+        if ((int)resp.StatusCode is not (301 or 302 or 303 or 307 or 308) || resp.Headers.Location is not { } to) return null;
+        var target = new Uri(new Uri(from), to);
+        return target.Scheme == Uri.UriSchemeHttps ? target.ToString() : null;
+    }
+
+    private static async Task<string> FetchLatestVersionFromPageAsync(HttpClient http, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, GithubLatestPage);
+        using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        return VersionFromReleaseUrl(RedirectTarget(resp, GithubLatestPage))
+               ?? throw new InvalidDataException("GitHub 发布页没有给出版本号。");
+    }
+
+    internal static string? VersionFromReleaseUrl(string? url)
+    {
+        const string prefix = "https://github.com/amzxyz/rime-wanxiang/releases/tag/";
+        if (url == null || !url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+        var ver = Uri.UnescapeDataString(url[prefix.Length..]).Trim().TrimStart('v', 'V');
+        return IsVersion(ver) ? ver : null;
+    }
+
+    private static bool IsVersion(string v) =>
+        v.Length is > 0 and < 32 && char.IsAsciiDigit(v[0]) && v.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_');
+
+    private static async Task<RemoteRelease> FetchCnbReleaseAsync(HttpClient http, CancellationToken ct) =>
+        ParseCnbReleaseJson(await GetTextAsync(http, CnbLatestReleaseApi, "application/vnd.cnb.web+json", ct));
+
+    private static string GithubDownloadUrl(string version) =>
+        $"https://github.com/amzxyz/rime-wanxiang/releases/download/v{version}/{AssetName}";
+
+    /// <summary>CNB 的发布信息：版本号在 tag_ref（refs/tags/v18.4.2）里，摘要在附件的 hash_value 里</summary>
+    internal static RemoteRelease ParseCnbReleaseJson(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement.TryGetProperty("release", out var r) ? r : doc.RootElement;
+        var tag = Text(root, "tag_ref") is { Length: > 0 } tagRef ? tagRef[(tagRef.LastIndexOf('/') + 1)..] : Text(root, "tag_name");
+        var ver = tag.Trim().TrimStart('v', 'V');
+        if (!IsVersion(ver)) throw new InvalidDataException("无法解析万象词库最新版本号。");
+        if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            foreach (var asset in assets.EnumerateArray())
+            {
+                if (!string.Equals(Text(asset, "name"), AssetName, StringComparison.OrdinalIgnoreCase)) continue;
+                var url = new Uri(new Uri(CnbWeb), Text(asset, "path"));
+                if (url.Scheme != Uri.UriSchemeHttps || url.Host != "cnb.cool") break;
+                var hash = Text(asset, "hash_value").Trim().ToLowerInvariant();
+                var trusted = Text(asset, "hash_algo").Equals("sha256", StringComparison.OrdinalIgnoreCase) && IsSha256(hash);
+                var size = asset.TryGetProperty("size_in_byte", out var sz) && sz.TryGetInt64(out var n) ? n : 0;
+                var updated = Text(asset, "updated_at") is { Length: > 0 } u ? u : Text(root, "published_at");
+                return new RemoteRelease(ver, url.ToString(), trusted ? hash : null, size, updated, SourceCnb);
+            }
+        throw new InvalidDataException("国内镜像里没有找到万象词库。");
+    }
+
+    private static string Text(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+
+    private static bool IsSha256(string? s) => s is { Length: 64 } && s.All(char.IsAsciiHexDigit);
+
+    internal static int CompareVersions(string a, string b)
+    {
+        static int[] Parts(string v) => [.. v.TrimStart('v', 'V').Split('.', '-', '_').Select(p => int.TryParse(p, out var n) ? n : 0)];
+        int[] x = Parts(a), y = Parts(b);
+        for (var i = 0; i < Math.Max(x.Length, y.Length); i++)
+        {
+            var d = (i < x.Length ? x[i] : 0).CompareTo(i < y.Length ? y[i] : 0);
+            if (d != 0) return d;
+        }
+        return 0;
     }
 
     internal static RemoteRelease ParseGithubReleaseJson(string json)
@@ -162,18 +273,19 @@ public static class WanxiangDictService
             }
         }
 
-        url ??= $"https://github.com/amzxyz/rime-wanxiang/releases/download/v{ver}/rime-wanxiang-base.zip";
-        var mirror = $"https://cnb.cool/amzxyz/rime-wanxiang/-/releases/download/v{ver}/rime-wanxiang-base.zip";
-        return new RemoteRelease(ver, url, mirror, sha, size, updatedAt);
+        return new RemoteRelease(ver, url ?? GithubDownloadUrl(ver), sha, size, updatedAt);
     }
 
     public static bool HasUpdateAvailable(RemoteRelease remote, string? rimeDir = null, string? dataDir = null)
     {
         var local = ReadLocalMeta(rimeDir, dataDir);
         if (local == null) return false;
-        if (!string.IsNullOrEmpty(remote.Sha256) && !string.IsNullOrEmpty(local.Sha256))
-            return !string.Equals(remote.Sha256, local.Sha256, StringComparison.OrdinalIgnoreCase);
-        return !string.Equals(remote.Version.TrimStart('v', 'V'), local.Version.TrimStart('v', 'V'), StringComparison.OrdinalIgnoreCase);
+        var newer = CompareVersions(remote.Version, local.Version);
+        if (newer != 0) return newer > 0;
+        // 版本号一样，看作者有没有重新打包；不同源的 zip 本来就不一样，不能互相比
+        return !string.IsNullOrEmpty(remote.Sha256) && !string.IsNullOrEmpty(local.Sha256) &&
+               string.Equals(remote.Source ?? "", local.Source ?? "", StringComparison.Ordinal) &&
+               !string.Equals(remote.Sha256, local.Sha256, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -188,6 +300,9 @@ public static class WanxiangDictService
         bool deployAfter = true,
         CancellationToken ct = default)
     {
+        if (!IsSha256(remote.Sha256))
+            throw new InvalidDataException($"有新版 v{remote.Version}，但没拿到校验信息，没法确认下载的文件是不是完好，为了安全先不更新。过一会儿再试。");
+
         var targetRime = rimeDir ?? Paths.RimeUserDir;
         var dictDir = Path.Combine(targetRime, DirName);
         var mainFile = Path.Combine(targetRime, "rime_ice.dict.yaml");
@@ -204,41 +319,38 @@ public static class WanxiangDictService
 
         try
         {
-            var urls = new List<string> { remote.DownloadUrl };
-            if (!string.IsNullOrWhiteSpace(remote.MirrorUrl)) urls.Add(remote.MirrorUrl!);
-
-            Exception? first = null;
-            var actualZipSha = "";
-            foreach (var url in urls)
+            async Task FetchAndUnpackAsync(RemoteRelease from)
             {
+                await FetchWithClientAsync(from.DownloadUrl, zip, progress, httpClient, ct);
+                if (!(await ComputeFileSha256Async(zip, ct)).Equals(from.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("下载的万象词库和发布页给的摘要对不上，已停止更新，原来的词库没有动。");
+                progress?.Report((from.SizeBytes > 0 ? from.SizeBytes : DownloadSize, "正在解包并转换万象词库…"));
+                if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+                Directory.CreateDirectory(staging);
+                var verifyFixedSha = string.Equals(from.Version, Version, StringComparison.OrdinalIgnoreCase);
+                await Task.Run(() => UnpackCore(zip, staging, from.Version, verifyFixedSha, ct), ct);
+            }
+
+            try
+            {
+                await FetchAndUnpackAsync(remote);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (remote.Source == null)
+            {
+                // GitHub 没下成就换国内镜像。镜像的 zip 是另外打的，要用镜像自己的摘要核对
+                RemoteRelease? mirror = null;
                 try
                 {
-                    await FetchWithClientAsync(url, zip, progress, httpClient, ct);
-                    actualZipSha = await ComputeFileSha256Async(zip, ct);
-                    if (!string.IsNullOrWhiteSpace(remote.Sha256) &&
-                        !actualZipSha.Equals(remote.Sha256, StringComparison.OrdinalIgnoreCase))
-                    {
-                        throw new InvalidDataException("万象词库安装包 SHA-256 摘要校验失败，已终止更新。");
-                    }
-                    progress?.Report((remote.SizeBytes > 0 ? remote.SizeBytes : DownloadSize, "正在解包并转换万象词库…"));
-                    if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
-                    Directory.CreateDirectory(staging);
-                    var verifyFixedSha = string.Equals(remote.Version, Version, StringComparison.OrdinalIgnoreCase);
-                    await Task.Run(() => UnpackCore(zip, staging, remote.Version, verifyFixedSha, ct), ct);
-                    first = null;
-                    break;
+                    using var owned = httpClient == null ? NewCheckClient() : null;
+                    mirror = await FetchCnbReleaseAsync(httpClient ?? owned!, ct);
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    first ??= ex;
-                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch { }
+                if (mirror == null || !IsSha256(mirror.Sha256) || CompareVersions(mirror.Version, remote.Version) < 0) throw new InvalidOperationException($"没能下载万象词库：{NetErrors.Describe(ex)}", ex);
+                await FetchAndUnpackAsync(mirror);
+                remote = mirror;
             }
-            if (first != null)
-                throw new InvalidOperationException($"更新万象词库失败：{first.Message}", first);
 
             // 同目录 .ifbold 改名替换 + 失败改名退回，全部成功后才删 .ifbold
             var hadOldDict = Directory.Exists(dictDir);
@@ -272,8 +384,9 @@ public static class WanxiangDictService
                 SaveLocalMeta(new LocalMeta
                 {
                     Version = remote.Version,
-                    Sha256 = string.IsNullOrWhiteSpace(remote.Sha256) ? actualZipSha : remote.Sha256,
-                    UpdatedAt = remote.UpdatedAt
+                    Sha256 = remote.Sha256,
+                    UpdatedAt = remote.UpdatedAt,
+                    Source = remote.Source
                 }, dataDir);
 
                 // 全部落盘成功后再清理 .ifbold 备份
@@ -461,7 +574,7 @@ public static class WanxiangDictService
                     first ??= ex;
                 }
             }
-            throw new HttpRequestException($"GitHub 和国内镜像都没能下载：{first!.Message}", first);
+            throw new HttpRequestException($"GitHub 和国内镜像都没能下载：{NetErrors.Describe(first!)}", first);
         }
         finally
         {

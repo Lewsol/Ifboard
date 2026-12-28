@@ -1020,7 +1020,7 @@ public static class WebDavService
         }
         catch (HttpRequestException ex)
         {
-            throw new InvalidOperationException($"无法连接 GitHub 发布服务：{ex.Message}", ex);
+            throw new InvalidOperationException("没连上 GitHub，检查一下网络再试。", ex);
         }
 
         using (resp)
@@ -1032,8 +1032,8 @@ public static class WebDavService
             {
                 var code = (int)resp.StatusCode;
                 if (resp.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
-                    throw new InvalidOperationException($"GitHub API 访问受限（HTTP {code}），请稍后再试。");
-                throw new InvalidOperationException($"查询版本失败（HTTP {code} {resp.ReasonPhrase}）。");
+                    throw new InvalidOperationException("GitHub 的查询次数用完了，过一会儿再试。");
+                throw new InvalidOperationException("GitHub 暂时有问题，没查到最新版本，过一会儿再试。");
             }
 
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));

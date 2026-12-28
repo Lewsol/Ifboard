@@ -2871,7 +2871,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                SetStatus($"检查/更新词库失败：{ex.Message}", isError: true);
+                SetStatus($"词库没更新成：{NetErrors.Describe(ex)}", isError: true);
                 ShowToast("词库更新失败", isError: true);
             }
         });

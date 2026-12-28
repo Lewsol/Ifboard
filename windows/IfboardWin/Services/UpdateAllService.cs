@@ -113,7 +113,7 @@ public static class UpdateAllService
         catch (Exception ex)
         {
             appItem.State = ItemState.Failed;
-            appItem.Detail = ex.Message;
+            appItem.Detail = NetErrors.Describe(ex);
         }
         Notify(appItem);
 
@@ -149,7 +149,7 @@ public static class UpdateAllService
         catch (Exception ex)
         {
             iceItem.State = ItemState.Failed;
-            iceItem.Detail = ex.Message;
+            iceItem.Detail = NetErrors.Describe(ex);
         }
         Notify(iceItem);
 
@@ -192,7 +192,7 @@ public static class UpdateAllService
             catch (Exception ex)
             {
                 wxItem.State = ItemState.Failed;
-                wxItem.Detail = ex.Message;
+                wxItem.Detail = NetErrors.Describe(ex);
             }
             Notify(wxItem);
         }
@@ -229,7 +229,7 @@ public static class UpdateAllService
             catch (Exception ex)
             {
                 gramItem.State = ItemState.Failed;
-                gramItem.Detail = ex.Message;
+                gramItem.Detail = NetErrors.Describe(ex);
             }
             Notify(gramItem);
         }
@@ -392,7 +392,7 @@ public static class UpdateAllService
             catch (Exception ex)
             {
                 item.State = ItemState.Failed;
-                item.Detail = "更新失败（已自动回滚）：" + ex.Message;
+                item.Detail = "更新失败（已自动回滚）：" + NetErrors.Describe(ex);
                 fail++;
             }
             onItemUpdated?.Invoke(item);

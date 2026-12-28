@@ -3,12 +3,14 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace IfboardWin.Services;
 
 /// <summary>
 /// 雾凇词库更新（与安卓 RimeIceDict.kt 同一套做法）：
 /// 看上游最近一次改动词典的提交，逐个比对内容摘要，只下载有变化的词典；
+/// GitHub 的查询次数用完时，从不占次数的网页提交记录拿提交号，再向 jsDelivr 要这个提交的大小和 SHA-256；
 /// 下载后核对摘要，再一起替换，任何一步失败都换回原来的。不碰 *.custom.yaml、短语和学过的词。
 /// 上游的正式发布常常落后好几个月，所以不看 Release，否则会把新词库换成旧的。
 /// </summary>
@@ -18,10 +20,16 @@ public static class RimeIceDictUpdater
     internal const string CommitApi = "https://api.github.com/repos/" + Repo + "/commits?path=cn_dicts&per_page=1";
     internal const string TreeApi = "https://api.github.com/repos/" + Repo + "/git/trees/";
 
+    /// <summary>网页上的提交记录，不占 GitHub 的查询次数</summary>
+    internal const string CommitFeed = "https://github.com/" + Repo + "/commits/main/cn_dicts.atom";
+    internal const string JsDelivrVersions = "https://data.jsdelivr.com/v1/packages/gh/" + Repo;
+
     internal static readonly string[] DictFiles =
         ["8105.dict.yaml", "41448.dict.yaml", "base.dict.yaml", "ext.dict.yaml", "tencent.dict.yaml", "others.dict.yaml"];
 
-    public sealed record RemoteFile(string Name, long SizeBytes, string GitSha1);
+    /// <param name="GitSha1">GitHub 给的摘要</param>
+    /// <param name="Sha256">jsDelivr 给的摘要；两个摘要总有一个</param>
+    public sealed record RemoteFile(string Name, long SizeBytes, string? GitSha1, string? Sha256 = null);
 
     /// <param name="TagName">词典最后一次改动的日期</param>
     /// <param name="Commit">对应的提交</param>
@@ -46,22 +54,111 @@ public static class RimeIceDictUpdater
 
         using var owned = httpClient == null ? NewClient(TimeSpan.FromSeconds(20)) : null;
         var http = httpClient ?? owned!;
+        Exception github;
+        try { return await CheckGithubAsync(http, cnDir, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) { github = ex; }
+
+        try { return await CheckFeedAsync(http, cnDir, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { }
+
+        RemoteRelease? tagged;
+        try { tagged = await CheckTagAsync(http, cnDir, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { throw NetErrors.AllSourcesFailed(github); }
+        // 正式发布常落后好几个月：备用源上没有更新的，不等于已经最新，不能说「已是最新」
+        return tagged ?? throw new HttpRequestException(
+            (NetErrors.IsRateLimited(github) ? "GitHub 的查询次数用完了" : "没连上 GitHub") + "，备用源上暂时没有比现在更新的词库，过一会儿再试。", github);
+    }
+
+    private static async Task<RemoteRelease> CheckGithubAsync(HttpClient http, string cnDir, CancellationToken ct)
+    {
         using var commits = JsonDocument.Parse(await http.GetStringAsync(CommitApi, ct));
         var head = commits.RootElement[0];
         var sha = head.GetProperty("sha").GetString()!;
         var date = head.GetProperty("commit").GetProperty("committer").GetProperty("date").GetString() ?? "";
         using var tree = JsonDocument.Parse(await http.GetStringAsync(TreeApi + sha + "?recursive=1", ct));
-        var changed = new List<RemoteFile>();
+        var files = new List<RemoteFile>();
         foreach (var item in tree.RootElement.GetProperty("tree").EnumerateArray())
         {
             var path = item.GetProperty("path").GetString() ?? "";
             if (!path.StartsWith("cn_dicts/", StringComparison.Ordinal)) continue;
             var name = path["cn_dicts/".Length..];
-            if (!DictFiles.Contains(name)) continue;
-            var file = new RemoteFile(name, item.GetProperty("size").GetInt64(), item.GetProperty("sha").GetString()!);
-            if (!await MatchesAsync(Path.Combine(cnDir, name), file, ct)) changed.Add(file);
+            if (DictFiles.Contains(name))
+                files.Add(new RemoteFile(name, item.GetProperty("size").GetInt64(), item.GetProperty("sha").GetString()!));
         }
-        return new RemoteRelease(date.Length >= 10 ? date[..10] : sha[..7], sha, changed);
+        return new RemoteRelease(date.Length >= 10 ? date[..10] : sha[..7], sha, await ChangedAsync(cnDir, files, ct));
+    }
+
+    private static async Task<RemoteRelease> CheckFeedAsync(HttpClient http, string cnDir, CancellationToken ct)
+    {
+        var (commit, date) = ParseCommitFeed(await http.GetStringAsync(CommitFeed, ct));
+        var files = ParseJsDelivrFiles(await http.GetStringAsync($"{JsDelivrVersions}@{commit}?structure=flat", ct));
+        return new RemoteRelease(date, commit, await ChangedAsync(cnDir, files, ct));
+    }
+
+    /// <summary>GitHub 完全连不上时，只能看 jsDelivr 上最新的正式发布；没有比本机新就返回 null</summary>
+    private static async Task<RemoteRelease?> CheckTagAsync(HttpClient http, string cnDir, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(await http.GetStringAsync(JsDelivrVersions, ct));
+        var tag = doc.RootElement.GetProperty("versions").EnumerateArray()
+            .Select(v => v.GetProperty("version").GetString() ?? "")
+            .Where(v => DateTag.IsMatch(v)).Max(StringComparer.Ordinal) ?? throw new InvalidDataException("备用源没有给出词库版本。");
+        if (string.CompareOrdinal(tag.Replace('.', '-'), LocalDate(cnDir)) <= 0) return null;
+        var files = ParseJsDelivrFiles(await http.GetStringAsync($"{JsDelivrVersions}@{tag}?structure=flat", ct));
+        return new RemoteRelease(tag.Replace('.', '-'), tag, await ChangedAsync(cnDir, files, ct));
+    }
+
+    private static readonly Regex DateTag = new(@"^\d{4}\.\d{2}\.\d{2}$", RegexOptions.CultureInvariant);
+    private static readonly Regex DictVersion = new("""^version:\s*["']?(\d{4})[.\-](\d{2})[.\-](\d{2})""", RegexOptions.CultureInvariant);
+    private static readonly Regex FeedCommit = new(@"<entry>.*?Commit/([0-9a-f]{40})</id>.*?<updated>(\d{4}-\d{2}-\d{2})", RegexOptions.Singleline | RegexOptions.CultureInvariant);
+
+    internal static (string Commit, string Date) ParseCommitFeed(string atom) =>
+        FeedCommit.Match(atom) is { Success: true } m
+            ? (m.Groups[1].Value, m.Groups[2].Value)
+            : throw new InvalidDataException("GitHub 的提交记录看不懂。");
+
+    /// <summary>jsDelivr 的文件清单：大小和 base64 的 SHA-256。6 个词典缺一个就不认</summary>
+    internal static List<RemoteFile> ParseJsDelivrFiles(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var files = new List<RemoteFile>();
+        foreach (var item in doc.RootElement.GetProperty("files").EnumerateArray())
+        {
+            var path = item.GetProperty("name").GetString() ?? "";
+            const string dir = "/cn_dicts/";
+            if (!path.StartsWith(dir, StringComparison.Ordinal) || !DictFiles.Contains(path[dir.Length..])) continue;
+            var hash = new byte[33];
+            if (!Convert.TryFromBase64String(item.GetProperty("hash").GetString() ?? "", hash, out var n) || n != 32)
+                throw new InvalidDataException("备用源没有给出校验信息。");
+            files.Add(new RemoteFile(path[dir.Length..], item.GetProperty("size").GetInt64(), null, Convert.ToHexString(hash, 0, 32).ToLowerInvariant()));
+        }
+        return files.Count == DictFiles.Length ? files : throw new InvalidDataException("备用源的词库不完整。");
+    }
+
+    /// <summary>本机词典里最新的日期（yyyy-MM-dd），版本号写在词典开头、「...」之前</summary>
+    internal static string LocalDate(string cnDir)
+    {
+        var max = "";
+        foreach (var name in DictFiles)
+        {
+            var path = Path.Combine(cnDir, name);
+            if (!File.Exists(path)) continue;
+            var m = File.ReadLines(path).TakeWhile(l => l.TrimEnd() != "...").Select(l => DictVersion.Match(l)).FirstOrDefault(x => x.Success);
+            if (m == null) continue;
+            var date = $"{m.Groups[1].Value}-{m.Groups[2].Value}-{m.Groups[3].Value}";
+            if (string.CompareOrdinal(date, max) > 0) max = date;
+        }
+        return max;
+    }
+
+    private static async Task<List<RemoteFile>> ChangedAsync(string cnDir, IEnumerable<RemoteFile> files, CancellationToken ct)
+    {
+        var changed = new List<RemoteFile>();
+        foreach (var file in files)
+            if (!await MatchesAsync(Path.Combine(cnDir, file.Name), file, ct)) changed.Add(file);
+        return changed;
     }
 
     public static bool HasUpdateAvailable(RemoteRelease remote) => remote.Files.Count > 0;
@@ -69,8 +166,11 @@ public static class RimeIceDictUpdater
     private static async Task<bool> MatchesAsync(string path, RemoteFile file, CancellationToken ct)
     {
         var info = new FileInfo(path);
-        return info.Exists && info.Length == file.SizeBytes &&
-               (await GitSha1Async(path, ct)).Equals(file.GitSha1, StringComparison.OrdinalIgnoreCase);
+        if (!info.Exists || info.Length != file.SizeBytes) return false;
+        if (file.GitSha1 != null) return (await GitSha1Async(path, ct)).Equals(file.GitSha1, StringComparison.OrdinalIgnoreCase);
+        await using var fs = File.OpenRead(path);
+        return file.Sha256 != null &&
+               Convert.ToHexString(await SHA256.HashDataAsync(fs, ct)).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Git 给文件算的摘要：sha1("blob 长度\0" + 内容)</summary>
@@ -158,8 +258,7 @@ public static class RimeIceDictUpdater
         foreach (var url in new[]
                  {
                      $"https://raw.githubusercontent.com/{Repo}/{commit}/cn_dicts/{file.Name}",
-                     $"https://cdn.jsdelivr.net/gh/{Repo}@{commit}/cn_dicts/{file.Name}",
-                     $"https://cnb.cool/{Repo}/-/git/raw/{commit}/cn_dicts/{file.Name}"
+                     $"https://cdn.jsdelivr.net/gh/{Repo}@{commit}/cn_dicts/{file.Name}"
                  })
         {
             try
@@ -172,6 +271,6 @@ public static class RimeIceDictUpdater
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex) { first ??= ex; }
         }
-        throw first!;
+        throw first is InvalidDataException ? first : new HttpRequestException($"没能下载雾凇词库：{NetErrors.Describe(first!)}", first);
     }
 }

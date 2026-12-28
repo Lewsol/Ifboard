@@ -95,9 +95,9 @@ public static class GrammarModelService
             {
                 throw;
             }
-            catch (Exception cnbEx)
+            catch
             {
-                throw new HttpRequestException($"GitHub 与 CNB 国内镜像均暂不可达（{ghEx.Message}；{cnbEx.Message}）", cnbEx);
+                throw NetErrors.AllSourcesFailed(ghEx);
             }
         }
     }
