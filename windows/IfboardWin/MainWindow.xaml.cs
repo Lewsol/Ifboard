@@ -81,7 +81,7 @@ public partial class MainWindow : Window
                 }
                 else
                 {
-                    MaybePromptFirstInstallSyncWizard();
+                    MaybeShowFirstGuide();
                 }
             }, DispatcherPriority.Background);
         };
@@ -968,6 +968,8 @@ public partial class MainWindow : Window
         SetStatus("有改动，马上保存…", isBusy: true);
     }
 
+    private int _lastDeployCode;
+
     private async Task ApplyRimeNowAsync()
     {
         if (!_rimePending) return;
@@ -980,7 +982,7 @@ public partial class MainWindow : Window
                 SetStatus("正在部署输入方案…", isBusy: true, progressPercent: -1);
                 _rimePrefs = CollectRimePrefsFromUi();
                 RimeConfigService.ApplyPreferences(_rimePrefs);
-                var code = await RimeProcessService.DeployAsync();
+                var code = _lastDeployCode = await RimeProcessService.DeployAsync();
                 SetStatus(code == 0 ? "已生效" : $"已保存，部署返回码 {code}", isError: code != 0, detail: DateTime.Now.ToString("HH:mm:ss"));
                 ShowToast(code == 0 ? "已生效" : $"部署返回码 {code}", isError: code != 0);
             }
@@ -2406,33 +2408,51 @@ public partial class MainWindow : Window
         UpdateRowSeparators();
     }
 
-    private void MaybePromptFirstInstallSyncWizard()
+    /// <summary>全新安装后第一次打开时的短引导；从旧版升级上来的不弹</summary>
+    private void MaybeShowFirstGuide()
     {
         if (_wizardPromptChecked) return;
         _wizardPromptChecked = true;
 
         var s = AppSettingsService.Load();
-        if (s.SyncWizardPrompted) return;
+        if (!s.FirstGuidePending) return;
 
-        var alreadyConfigured = ClipboardSyncService.IsPaired
+        var syncConfigured = ClipboardSyncService.IsPaired
             || !string.IsNullOrWhiteSpace(s.RelayUrl)
             || !string.IsNullOrWhiteSpace(s.SelfHostedRelayUrl)
             || WebDavService.IsBackupConfigured()
             || OneDriveService.Current != null
             || s.ClipboardSyncEnabled;
 
-        s.SyncWizardPrompted = true;
+        // 先记下「看过了」：中途关掉也不再弹
+        foreach (var x in new[] { s, _settings })
+        {
+            x.FirstGuidePending = false;
+            x.SyncWizardPrompted = true;
+        }
         AppSettingsService.Save(s);
-        if (alreadyConfigured) return;
-
-        var answer = MessageBox.Show(
-            this,
-            "要现在配置多设备同步吗？\n\n配置后可以在电脑和手机之间加密同步词库、个人设置、剪贴板和文件。以后随时也可以在「同步与传输」页打开向导。",
-            "欢迎使用 Ifboard",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Information);
-        if (answer == MessageBoxResult.Yes)
+        if (FirstGuideWindow.Run(this, _rimePrefs.PrimarySchema, askSync: !syncConfigured, ApplyGuideSchemaAsync))
             RunSyncWizard(startAtMethodSelect: false);
+    }
+
+    /// <summary>引导里选了输入方案：和在「输入方案」页点选走同一条路。成功返回 null</summary>
+    private async Task<string?> ApplyGuideSchemaAsync(string id)
+    {
+        // 刚装好时后台可能还在编译词库，等它做完
+        for (var i = 0; i < 120 && (_isOperationBusy || App.OperationGate.CurrentCount == 0); i++) await Task.Delay(500);
+        var before = _rimePrefs.PrimarySchema;
+        _isBindingUi = true;
+        try { BuildSchemaChoices(id); }
+        finally { _isBindingUi = false; }
+        _rimeApplyTimer.Stop();
+        _rimePending = true;
+        _lastDeployCode = -1;
+        await ApplyRimeNowAsync();
+        if (_lastDeployCode == 0) return null;
+        _isBindingUi = true;
+        try { BuildSchemaChoices(before); }
+        finally { _isBindingUi = false; }
+        return "没有换成功，可以再试一次，或者先跳过，之后在「输入方案」页换。";
     }
 
     private void RunSyncWizard(bool startAtMethodSelect, string? directMethod = null)

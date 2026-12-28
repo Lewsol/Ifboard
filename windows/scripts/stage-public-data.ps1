@@ -26,6 +26,17 @@ foreach ($d in $dirsToCopy) {
     if (-not (Test-Path $src)) { throw "缺少上游目录: $src" }
     Copy-Item -Path $src -Destination (Join-Path $stageDir $d) -Recurse -Force
 }
+# 小狼毫把「1️⃣ #️⃣」这类数字键帽画成「1□」，电脑端去掉这些候选；每次打包都从最新的表里删，手机端照旧
+$emojiPath = Join-Path $stageDir "opencc\emoji.txt"
+$emojiLines = [System.IO.File]::ReadAllLines($emojiPath, [System.Text.UTF8Encoding]::new($false))
+$emojiKept = @($emojiLines | ForEach-Object {
+    if (-not $_.Contains([char]0x20E3)) { return $_ }
+    $key, $values = $_ -split "`t", 2
+    $rest = @($values -split " " | Where-Object { -not $_.Contains([char]0x20E3) })
+    if (@($rest | Where-Object { $_ -ne $key }).Count -gt 0) { "$key`t$($rest -join ' ')" }
+})
+[System.IO.File]::WriteAllText($emojiPath, ($emojiKept -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+Write-Host "[Ifboard Stage] 去掉 $($emojiLines.Count - $emojiKept.Count) 行会显示成方块的数字表情" -ForegroundColor Cyan
 # 随包的雾凇中文词典优先用单独存放的官方最新版（..\..\rime-ice-dicts，由 GitHub 下载并核对过），不动电脑上自己用的 Rime 目录
 $iceDicts = if ($env:RIME_ICE_DICTS) { $env:RIME_ICE_DICTS } else { Join-Path (Split-Path $RepoRoot -Parent | Split-Path -Parent) "rime-ice-dicts" }
 if (Test-Path (Join-Path $iceDicts "cn_dicts")) {

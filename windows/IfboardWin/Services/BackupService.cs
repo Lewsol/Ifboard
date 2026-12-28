@@ -99,6 +99,7 @@ public static class BackupService
         merged.SelfHostedRelayUrl = localCurrent.SelfHostedRelayUrl;
         merged.OneDriveClientId = localCurrent.OneDriveClientId;
         merged.SyncWizardPrompted = localCurrent.SyncWizardPrompted;
+        merged.FirstGuidePending = localCurrent.FirstGuidePending;
 
         // 清空同步进度并标记：导入后第一次同步前须询问用户
         merged.LastSyncVia = null;

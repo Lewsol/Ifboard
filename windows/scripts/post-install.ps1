@@ -133,6 +133,10 @@ function Import-OldUserDir([string]$From, [string]$To) {
     Write-Host "[Ifboard Setup] 已从原来的用户文件夹抄来词库和设置"
 }
 $stageSrc = Join-Path $AppDir "defaults\rime-data"
+# 这台电脑以前没用过 Ifboard：第一次打开控制中心时给个短引导。要在复制默认配置之前看
+$weaselCustom = Join-Path $rimeUserDir "weasel.custom.yaml"
+$firstInstall = -not (Test-Path (Join-Path $env:LOCALAPPDATA "Ifboard\settings.json")) -and
+    -not ((Test-Path $weaselCustom) -and (Select-String -Path $weaselCustom -Pattern "Ifboard" -SimpleMatch -Quiet))
 $preserveIfExists = @(
     "custom_phrase.txt",
     "custom_phrase_double.txt",
@@ -224,7 +228,9 @@ $server = Join-Path $engineDir "IfboardEngine.exe"
 # 先让控制中心把要补的配置补好，下面只编译一次；否则它第一次启动又会编译一遍，那段时间打不出中文
 $control = Join-Path $AppDir "IfboardWin.exe"
 if (Test-Path $control) {
-    $p = Start-Process -FilePath $control -ArgumentList "--prepare" -PassThru
+    $prepareArgs = @("--prepare")
+    if ($firstInstall) { $prepareArgs += "--first-install" }
+    $p = Start-Process -FilePath $control -ArgumentList $prepareArgs -PassThru
     if ($p -and -not $p.WaitForExit(60000)) { try { $p.Kill() } catch {} }
 }
 

@@ -91,6 +91,12 @@
 不用。直接覆盖安装，设置、词库和模型都会保留。
 </details>
 
+<details>
+<summary>玩带反作弊的游戏时打字异常怎么办？</summary>
+
+有些游戏（例如 Apex 英雄）的反作弊会拦截第三方输入法。进游戏前先按 Win + 空格，切到系统自带的英文键盘或微软拼音，退出游戏后再切回来。
+</details>
+
 问题反馈：[Issues](https://github.com/Wlaina/Ifboard/issues)，请写明设备型号和 Ifboard 版本。
 
 ## 编译

@@ -382,7 +382,7 @@
                                             </StackPanel>
                                         </Border>
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="切换时在光标旁提示「中 / 英」" Hint="切换中英文时，光标旁短暂弹出一个小图标。" Keywords="浮动提示 图标 show_notifications">
+                                    <theme:SettingRow Title="切换时在光标旁提示" Hint="切换中英文时弹出「中 / 英」，换输入方案时弹出方案名字，一会儿就消失。" Keywords="浮动提示 图标 中英 方案 f4 show_notifications">
                                         <CheckBox x:Name="ShowAsciiSwitchTipCheck" Style="{StaticResource PillSwitchStyle}" Click="ImeIconSetting_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -1121,6 +1121,7 @@
                                     <theme:SettingRow Title="GitHub 主页" Hint="使用说明、更新记录和问题反馈。" Keywords="github 主页 反馈 源码 开源 帮助">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="打开" Click="OpenGithub_Click" />
                                     </theme:SettingRow>
+                                    <theme:SettingRow Title="玩带反作弊的游戏" Hint="有些游戏（例如 Apex 英雄）的反作弊会拦第三方输入法。进游戏前先按 Win + 空格 切到系统自带的英文键盘或微软拼音，玩完再切回来。" Keywords="游戏 反作弊 apex eac 英雄 全屏" />
                                 </StackPanel>
                             </Border>
                             <TextBlock Text="开源许可" Style="{StaticResource SectionTitleStyle}" />

@@ -126,6 +126,8 @@ public sealed class AppSettings
     public string ClipPanelSize { get; set; } = "standard";
     /// <summary>文件传输总开关（默认开启，从属于同步总开关）；关闭后不发也不收，相关入口全部隐藏</summary>
     public bool FileTransferEnabled { get; set; } = true;
+    /// <summary>安装程序认出是全新安装时置为 true：第一次打开控制中心弹短引导，弹过就清掉</summary>
+    public bool FirstGuidePending { get; set; } = false;
     /// <summary>是否已向新用户提示过同步设置向导（老用户或关闭过一次后不再重复弹）</summary>
     public bool SyncWizardPrompted { get; set; } = false;
     /// <summary>上一次词库/设置同步实际走的通道（Cloudflare / WebDAV / OneDrive / 备用 WebDAV / 备用 OneDrive）</summary>

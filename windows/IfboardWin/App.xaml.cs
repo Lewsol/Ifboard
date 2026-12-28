@@ -96,7 +96,7 @@ public partial class App : System.Windows.Application
 
         if (e.Args.Contains("--prepare"))
         {
-            PrepareForInstall();
+            PrepareForInstall(firstInstall: e.Args.Contains("--first-install"));
             Shutdown();
             return;
         }
@@ -1343,11 +1343,16 @@ public partial class App : System.Windows.Application
     /// 安装程序在编译词库之前调用：把启动时会补的配置先补好，词库只编译一次。
     /// 不然控制中心第一次启动会再编译一遍，那十来秒里打字全是英文字母
     /// </summary>
-    private static void PrepareForInstall()
+    private static void PrepareForInstall(bool firstInstall)
     {
         try
         {
             var settings = AppSettingsService.Load();
+            if (firstInstall && !File.Exists(Paths.SettingsFile))
+            {
+                settings.FirstGuidePending = true;
+                AppSettingsService.Save(settings);
+            }
             if (!ImeIconCustomOk(settings)) WeaselSkinService.WriteWeaselCustomYaml(settings);
             RimeConfigService.EnsureSelectAllInstalled();
             WanxiangDictService.Repair();
@@ -1514,7 +1519,7 @@ public partial class App : System.Windows.Application
             ShowBalloon(
                 2500,
                 "Ifboard 切换「中 / 英」浮动提示设置已更新",
-                settings.ShowAsciiSwitchTip ? "已开启切换中英文时的浮动「中 / 英」提示图标。" : "已关闭切换中英文时的浮动「中 / 英」提示图标。",
+                settings.ShowAsciiSwitchTip ? "已开启：切换中英文、换输入方案时会在光标旁提示。" : "已关闭切换时的光标旁提示。",
                 WinForms.ToolTipIcon.Info
             );
         }
