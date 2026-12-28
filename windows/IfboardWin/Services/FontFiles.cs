@@ -213,13 +213,14 @@ public static class FontFiles
         return list.DistinctBy(c => c.Name, StringComparer.OrdinalIgnoreCase).OrderBy(c => c.Chinese).ThenBy(c => c.Label, zh).ToList();
     }
 
-    private static void ReadDirectWrite(HashSet<string> into) =>
-        EachFamily((names, _) => { foreach (var n in names) into.Add(n.Name); });
+    private static void ReadDirectWrite(HashSet<string> into, bool asNewProgram = false) =>
+        EachFamily((names, _) => { foreach (var n in names) into.Add(n.Name); }, asNewProgram);
 
-    private static void EachFamily(Action<List<(string Locale, string Name)>, IDWriteFontFamily> visit)
+    /// <param name="asNewProgram">false：直接看现在装了哪些；true：看系统字体服务记着的那份，新开的程序拿到的就是它，更新得慢一些</param>
+    private static void EachFamily(Action<List<(string Locale, string Name)>, IDWriteFontFamily> visit, bool asNewProgram = false)
     {
-        Marshal.ThrowExceptionForHR(DWriteCreateFactory(0, typeof(IDWriteFactory).GUID, out var factory));
-        factory.GetSystemFontCollection(out var fonts, true);
+        Marshal.ThrowExceptionForHR(DWriteCreateFactory(asNewProgram ? 1 : 0, typeof(IDWriteFactory).GUID, out var factory));
+        factory.GetSystemFontCollection(out var fonts, !asNewProgram);
         var count = fonts.GetFontFamilyCount();
         for (uint i = 0; i < count; i++)
         {
@@ -322,11 +323,24 @@ public static class FontFiles
             foreach (var f in fonts)
             {
                 if (!IsOwn(f.Path)) continue;
+                for (var i = 0; i < 8 && RemoveFontResourceW(f.Path); i++) { } // 装过几次就要去掉几次；要在去掉登记之前做
                 if (key?.GetValue(f.ValueName) is string path && string.Equals(path, f.Path, StringComparison.OrdinalIgnoreCase)) key.DeleteValue(f.ValueName, false);
-                for (var i = 0; i < 8 && RemoveFontResourceW(f.Path); i++) { } // 装过几次就要去掉几次
             }
         NotifyFontsChanged();
+        WaitUntilGone(fonts);
         return DeleteLeftovers();
+    }
+
+    /// <summary>Windows 要过一会儿才把字体从名单里去掉。文件删得比它早，名单里会一直留着一个空名字，重新导入时就以为字体还在</summary>
+    private static void WaitUntilGone(IReadOnlyCollection<OwnFont> fonts)
+    {
+        for (var i = 0; i < 50; i++)
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try { ReadDirectWrite(names); ReadDirectWrite(names, asNewProgram: true); } catch { return; }
+            if (!fonts.Any(f => f.Info.Families.Any(names.Contains))) return;
+            Thread.Sleep(100);
+        }
     }
 
     /// <summary>已经从 Windows 里去掉、当时却被占着没删成的字体文件，再删一次。每次启动也会做</summary>
