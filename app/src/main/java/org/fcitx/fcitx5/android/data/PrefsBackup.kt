@@ -17,6 +17,7 @@ object PrefsBackup {
     private val keys = setOf(
         "ifb_self_hosted_url", "ifb_clip_pair_v3", "ifb_clip_sync_keys", "ifb_clip_sync_id", "ifb_clip_sync_peers",
         "ifb_clip_sync_pc_addrs", "ifb_clip_sync_last_pc", "ifb_clip_last_ts",
+        "ifb_clip_gone", "ifb_clip_stamps",
         "ifb_webdav_password", "ifb_webdav_password_enc",
         "ifb_od_refresh", "ifb_od_account", "ifb_od_cid_used",
         "ifb_webdav_last", "ifb_sync_last_via", "ifb_sync_last_backup", "ifb_cf_store_migrated",

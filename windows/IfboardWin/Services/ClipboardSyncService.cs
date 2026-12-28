@@ -622,11 +622,11 @@ public sealed partial class ClipboardSyncService : IDisposable
             Interlocked.Increment(ref _copySeq);
             var self = EnsureDeviceId();
             var item = new ClipItem(NewId(), mime, bytes, Gone.TsForCopy(hash, NowMs()), self);
-            ClipHistory.Add(item.Id, mime, bytes, null, self, SelfName, item.Ts);
-            if (Current is not { } svc || !Features.ClipSyncActive()) return Task.CompletedTask;
-
-            var latest = svc._latest;
-            if (latest != null && latest.From == self && HashOf(latest.Mime, latest.Data) == hash) return Task.CompletedTask;
+            var svc = Features.ClipSyncActive() ? Current : null;
+            // 连着复制同样的内容不会再发一次，别的设备知道的还是上次的时间
+            var same = svc?._latest is { } latest && latest.From == self && HashOf(latest.Mime, latest.Data) == hash ? latest : null;
+            ClipHistory.Add(item.Id, mime, bytes, null, self, SelfName, item.Ts, same?.Ts);
+            if (svc == null || same != null) return Task.CompletedTask;
             svc._latest = item;
             svc.AddHistory(item);
             return svc.PublishLocalAsync(item);

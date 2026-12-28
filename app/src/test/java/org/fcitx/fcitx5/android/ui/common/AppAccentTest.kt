@@ -42,7 +42,7 @@ class AppAccentTest {
 
     private fun over(top: Int, under: Int) = PlateColor.blend(under, top or (0xff shl 24), (top ushr 24) / 255.0)
 
-    /** 和安卓系统从同一个颜色取出来的一致（小米 14 的系统配色就是 #D97757） */
+    /** 和安卓系统从同一个颜色取出来的一致（测试机的系统配色就是 #D97757） */
     @Test
     fun sameAsSystemPalette() {
         val light = ThemeMonet.of(0xffd97757.toInt(), false)

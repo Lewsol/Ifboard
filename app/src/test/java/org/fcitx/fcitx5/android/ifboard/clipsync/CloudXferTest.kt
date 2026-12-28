@@ -22,14 +22,14 @@ class CloudXferTest {
 
     @Test
     fun opensManifestSealedByNode() {
-        val m = CloudXfer.openManifest(store, unhex("c0c1c2c3c4c5c6c7c8c9cacb7b6a51454d49ba7ce0b09980088ed8667d42d10d0fd12b8e1ff67d3c004a478e85aff6c610b92660ac29317c9fa247a5af0bbe17b7ef9a3b6290a5384d7215697558a911cbb515d607b7222fc47b3df52d278895e43414bd9b4dd125d07821f3a2b546c6723af8c93369a76c3cea2fafed64b64547d3d2872b48354c9a0f8220581533766de62bfb491757035d2fcc0f97411886e465a74a20ce335f4730d8c509269f1f11d48109ce65023d08c7c8c775b62f5eace672bec0e525827c7d07869ccb46976d9e9e9a7141867dab1d3eabb7fbb4f50e686e53677dcc1709822cb4141618c823ef16f827dd2d32e609be5385d7f42e11f7c99ac4e2511563496bbf6cc4249c46706e00cec82178363dad5d2ece6de5"))!!
+        val m = CloudXfer.openManifest(store, unhex("c0c1c2c3c4c5c6c7c8c9cacb7b6a51454d49ba7ce0b09980088ed8667d42d10d0fd12b8e1ff67d3c004a478e85aff6c610b92660ac29317c9fa247a5af0bbe17b7ef9a3b6290a5384d7215697558a911cbb515d607b7222fc47b3df52d278895e43414bd9b4dd125d07821f3a2b546c6723af8c93369a76c3cea2fafed64b64547d3d2872b48354c9a0f8220581533766de62bfb491757035d2fcc0f97411886e465a74a20ce335f4730d8c509269f1f11d48109ce65023d08c7c8c775b62f5eace672bec0e525827c7d07869ccb46976d9e9e9a7141867dab1d3eabb7fbb4f50e686e536569f91406baea0cabd2a85075ac16b613dd670af448ff3e98d7dd7111b98b8fc7e55e1c65416bbf6cc424d1b6ecc8ed5b2675255296c04f0ccc99a095598a"))!!
         assertEquals(xid, m.xid)
         assertEquals("测试.txt", m.name)
         assertEquals(30L, m.size)
         assertEquals("9108ce6f421b46a463a2b5cd89f733202a88ce004e6ca854e189ebd107e88217", m.sha)
         assertEquals(2, m.chunks)
         assertEquals("ad0011223344", m.from)
-        assertEquals("小米 14", m.fromName)
+        assertEquals("示例手机", m.fromName)
         assertEquals(listOf("pc01"), m.to)
         assertEquals(1796800000000L, m.ts)
     }

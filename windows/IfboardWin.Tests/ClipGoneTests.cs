@@ -74,13 +74,17 @@ public class ClipGoneTests
     [Fact]
     public void ErasingKeepsPinnedAndNewerCopies()
     {
-        static ClipEntry E(string t, long ts, bool pinned = false) => new()
+        static ClipEntry E(string t, long ts, bool pinned = false, long sent = 0) => new()
         {
-            Id = t, Mime = "text/plain", Data = Encoding.UTF8.GetBytes(t), FromId = "", FromName = "电脑", Ts = ts, Pinned = pinned,
+            Id = t, Mime = "text/plain", Data = Encoding.UTF8.GetBytes(t), FromId = "", FromName = "电脑", Ts = ts, SentTs = sent, Pinned = pinned,
             Hash = ClipHistory.HashOf("text/plain", Encoding.UTF8.GetBytes(t))
         };
-        ClipEntry[] items = [E("482913", T0), E("固定的", T0, pinned: true), E("后来又复制的", T0 + 10 * 60_000)];
+        ClipEntry[] items =
+        [
+            E("482913", T0), E("固定的", T0, pinned: true), E("后来又复制的", T0 + 30_000),
+            E("在面板里用过", T0 + 60 * 60_000, sent: T0), E("晚一点又收到", T0, sent: T0 + 30_000)
+        ];
         var gone = items.Select(e => new ClipGone.Entry(ClipGone.Key(e.Hash), T0 + 1)).ToList();
-        Assert.Equal(["482913"], items.Where(e => ClipHistory.IsErased(e, gone)).Select(e => e.Text));
+        Assert.Equal(["482913", "在面板里用过"], items.Where(e => ClipHistory.IsErased(e, gone)).Select(e => e.Text));
     }
 }

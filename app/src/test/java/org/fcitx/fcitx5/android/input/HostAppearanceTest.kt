@@ -10,7 +10,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 颜色都是 2026-12-21 在小米 14 上各应用实际报来的 */
+/** 颜色都是 2026-12-21 在真机上各应用实际报来的 */
 class HostAppearanceTest {
     private fun dark(argb: Long) = HostAppearance.isDarkFromTextColor(argb.toInt())
 

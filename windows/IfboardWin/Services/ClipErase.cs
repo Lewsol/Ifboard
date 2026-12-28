@@ -56,7 +56,7 @@ public sealed partial class ClipboardSyncService
         if (!IsPaired) return;
         var now = NowMs();
         // 内容可能是钟比较快的设备发来的，删除的时间不能比它早
-        var fresh = Gone.Add([e.Hash], Math.Max(now, Math.Max(e.Ts, LoadLastClipTs())), now);
+        var fresh = Gone.Add([e.Hash], new[] { now, e.Ts, e.SentTs, LoadLastClipTs() }.Max(), now);
         if (fresh.Count == 0 || Current is not { } svc) return;
         svc.ForgetGone();
         _ = Task.Run(() => svc.SendGoneAsync(fresh, except: null, relay: true));

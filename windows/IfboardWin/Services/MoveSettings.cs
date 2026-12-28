@@ -214,7 +214,10 @@ internal static partial class MoveSettings
         return Zip(Current(AppSettingsService.Load(), RimeConfigService.LoadPreferences()), store.Files);
     });
 
-    /// <summary>用上收到的那份，之前先存一份现在的。返回没能用上的</summary>
+    /// <summary>换到一半失败：有的已经换了，要告诉用户可以换回去</summary>
+    public sealed class HalfwayException(Exception inner) : Exception(inner.Message, inner);
+
+    /// <summary>用上收到的那份，之前先存一份现在的。返回没能用上的。开始换以后出错抛 <see cref="HalfwayException"/></summary>
     public static Task<List<string>> ApplyAsync(bool full, byte[] data, CancellationToken ct) => AloneAsync(async () =>
     {
         var got = full ? default : Unzip(data);
@@ -225,6 +228,10 @@ internal static partial class MoveSettings
             if (!full) return await ApplySharedAsync(got.Prefs, got.Files, ct);
             await BackupService.ImportZipAsync(data, null, ct);
             return new List<string>();
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            throw new HalfwayException(e);
         }
         finally
         {
