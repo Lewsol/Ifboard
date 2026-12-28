@@ -173,7 +173,8 @@ class JoinTest {
     @Test
     fun strangersSendingRubbishDoNotStopTheRealDevice() = runBlocking {
         val host = JoinLink.Host(secret, true, me("甲"), null, listOf("127.0.0.1"))
-        val s = async { host.await(20_000) }
+        // 下面发数据会占住这条线程，等人的要放到别的线程，不然没人接、两边一直等
+        val s = async(Dispatchers.IO) { host.await(20_000) }
         val t = host.ticket()
         val port = t.lan.single().second
         val rubbish = listOf<(Socket) -> Unit>(
