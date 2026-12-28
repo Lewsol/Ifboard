@@ -253,39 +253,52 @@ public static class BackupSecrets
     /// <summary>上次恢复换掉过配对和登录，还能换回去</summary>
     public static bool CanUndo => File.Exists(UndoPath);
 
-    /// <summary>换掉配对和登录之前留一份，用本机 DPAPI 加密，不进任何备份</summary>
-    public static void SaveUndo()
+    /// <summary>现在的配对和登录，用本机 DPAPI 加密好。真要换的时候再 <see cref="SaveUndo"/>，免得没换成却冲掉上一份</summary>
+    public static byte[] CaptureUndo()
     {
         var plain = SerializePayload(CollectFromMachine(AppSettingsService.Load()));
-        try { File.WriteAllBytes(UndoPath, WebDavService.DpapiProtect(plain)); }
+        try { return WebDavService.DpapiProtect(plain); }
         finally { CryptographicOperations.ZeroMemory(plain); }
     }
+
+    /// <summary>留在本机，不进任何备份</summary>
+    public static void SaveUndo(byte[] captured) => SettingsSyncEngine.WriteAtomically(UndoPath, captured, 0L);
 
     /// <summary>把配对和登录换回上次恢复之前的；当时没有的，现在也清掉</summary>
     public static void Undo()
     {
-        var plain = WebDavService.DpapiUnprotect(File.ReadAllBytes(UndoPath));
+        byte[] plain;
+        try { plain = WebDavService.DpapiUnprotect(File.ReadAllBytes(UndoPath)); }
+        catch (Exception e) when (e is not IOException)
+        {
+            File.Delete(UndoPath);
+            throw new InvalidOperationException("之前留的那份已经打不开了，只能重新配对和登录。");
+        }
         BackupSecretsPayload old;
         try { old = ParsePayload(plain); }
         finally { CryptographicOperations.ZeroMemory(plain); }
 
+        // 最容易写不成的先来：没成就什么都不动，那份也留着，可以再点一次
+        if (old.OneDrive == null) OneDriveService.Logout();
+        else if (!OneDriveService.ImportTokenJson(old.OneDrive))
+            throw new InvalidOperationException("OneDrive 登录没能写回去，请再试一次。");
+
         var settings = AppSettingsService.Load();
         ApplySyncSettings(settings, old);
-        if (old.Pair == null) settings.ClipPairProtected = null;
         settings.PendingRestoreSyncChoice = true;
         AppSettingsService.Save(settings);
         // 写配对要读改同一份设置，放在后面，不然会被盖掉
         if (old.Pair != null) ClipboardSyncService.SetPairing(old.Pair);
         if (old.WebDav != null) WebDavService.SaveConfig(old.WebDav);
         else File.Delete(Paths.WebDavFile);
-        if (old.OneDrive == null || !OneDriveService.ImportTokenJson(old.OneDrive)) OneDriveService.Logout();
         WebDavService.ClearSyncProgress(Paths.IfboardDataDir);
         File.Delete(UndoPath);
     }
 
-    /// <summary>将解开的同步方式设置应用到目标 AppSettings，严格保持本机设备号不变。</summary>
+    /// <summary>将解开的同步方式设置应用到目标 AppSettings，严格保持本机设备号不变。那份里没有配对的，配对也清掉</summary>
     public static void ApplySyncSettings(AppSettings target, BackupSecretsPayload payload)
     {
+        if (TrimOrNull(payload.Pair) == null) target.ClipPairProtected = null;
         target.SyncMethod = TrimOrNull(payload.SyncMethod);
         target.SyncBackup = TrimOrNull(payload.SyncBackup);
         target.RelayUrl = TrimOrNull(payload.RelayUrl);
@@ -298,6 +311,9 @@ public static class BackupSecrets
     {
         using var ms = new MemoryStream(zipBytes);
         using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
+        // 手机的备份，别等输完密码才说不能用
+        if (zip.GetEntry("metadata.json") != null && zip.GetEntry("manifest.json") == null)
+            throw new InvalidOperationException(BackupService.NotForComputer);
         foreach (var entry in zip.Entries)
         {
             if (string.IsNullOrEmpty(entry.Name)) continue;

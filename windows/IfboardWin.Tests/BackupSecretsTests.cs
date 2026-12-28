@@ -459,4 +459,59 @@ public class BackupSecretsTests
             try { Directory.Delete(tmp, recursive: true); } catch { }
         }
     }
+
+    private static async Task WithDirsAsync(Func<string, string, Task> body)
+    {
+        var tmp = Directory.CreateTempSubdirectory("ifb-sec-").FullName;
+        try { await body(Directory.CreateDirectory(Path.Combine(tmp, "rime")).FullName, Directory.CreateDirectory(Path.Combine(tmp, "data")).FullName); }
+        finally { Directory.Delete(tmp, recursive: true); }
+    }
+
+    /// <summary>备份里没有的登录也清掉，和安卓一样整组换</summary>
+    [Fact]
+    public Task MissingLoginsAreClearedAsAGroup() => WithDirsAsync(async (rime, data) =>
+    {
+        var from = new AppSettings { FontPoint = 19, SyncMethod = SyncPolicy.MethodWebDav };
+        var payload = BackupSecrets.BuildPayload(from, null, null, null);
+        var (zip, _) = BackupService.CreateBackupZipBytes(rime, null, "dev-A", from, "PC-A");
+        AppSettings? saved = null;
+        var dav = new List<WebDavConfig?>();
+        var od = new List<string?>();
+        await BackupService.ImportBackupZipBytesAsync(zip, rime, data, null, new AppSettings { ClipPairProtected = "LOCAL" },
+            s => saved = s, restoredSecrets: payload, saveWebDav: dav.Add, saveOneDrive: od.Add);
+        Assert.Null(saved!.ClipPairProtected);
+        Assert.Null(Assert.Single(dav));
+        Assert.Null(Assert.Single(od));
+    });
+
+    /// <summary>没换成的恢复不能冲掉上一份「换回」</summary>
+    [Fact]
+    public Task UndoIsOnlyKeptWhenSomethingIsReplaced() => WithDirsAsync(async (rime, data) =>
+    {
+        var kept = 0;
+        var payload = BackupSecrets.BuildPayload(new AppSettings(), "x", null, null);
+        await Assert.ThrowsAnyAsync<Exception>(() => BackupService.ImportBackupZipBytesAsync([1, 2, 3], rime, data, null, new AppSettings(),
+            _ => { }, restoredSecrets: payload, beforeSecrets: () => kept++));
+        Assert.Equal(0, kept);
+        var (zip, _) = BackupService.CreateBackupZipBytes(rime, null, "dev-A", new AppSettings(), "PC-A");
+        await BackupService.ImportBackupZipBytesAsync(zip, rime, data, null, new AppSettings(),
+            _ => Assert.Equal(1, kept), restoredSecrets: payload, beforeSecrets: () => kept++);
+        Assert.Equal(1, kept);
+    });
+
+    /// <summary>手机的备份：不用输密码就说清楚，硬塞进来也不动本机</summary>
+    [Fact]
+    public Task PhoneBackupIsRefused() => WithDirsAsync(async (rime, data) =>
+    {
+        using var ms = new MemoryStream();
+        using (var z = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+            foreach (var n in new[] { "metadata.json", BackupSecrets.EntryName })
+                using (var w = new StreamWriter(z.CreateEntry(n).Open())) w.Write("{}");
+        Assert.Contains("手机", Assert.Throws<InvalidOperationException>(() => BackupSecrets.TryReadSecretsBlob(ms.ToArray())).Message);
+        var phone = BackupSecrets.ParsePayload("{\"v\":1,\"platform\":\"android\"}"u8.ToArray());
+        var saved = false;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => BackupService.ImportBackupZipBytesAsync(ms.ToArray(), rime, data, null, new AppSettings(),
+            _ => saved = true, restoredSecrets: phone));
+        Assert.False(saved);
+    });
 }

@@ -18,6 +18,8 @@ namespace IfboardWin.Services;
 /// </summary>
 public static class BackupService
 {
+    internal const string NotForComputer = "这个文件里没有电脑版 Ifboard 的配置或词库，什么都没有改动。手机导出的备份请在手机上恢复。";
+
     public const string CloudBackupDir = "_backups";
     public const int MaxCloudBackupsPerDevice = 3;
     public const long MaxCloudBackupBytes = 20L * 1024 * 1024;
@@ -305,9 +307,11 @@ public static class BackupService
         CancellationToken ct = default,
         BackupSecretsPayload? restoredSecrets = null,
         Action<string>? savePairing = null,
-        Action<WebDavConfig>? saveWebDav = null,
-        Action<string>? saveOneDrive = null)
+        Action<WebDavConfig?>? saveWebDav = null,
+        Action<string?>? saveOneDrive = null,
+        Action? beforeSecrets = null)
     {
+        if (restoredSecrets != null && restoredSecrets.Platform != PlatformTag) throw new InvalidOperationException(NotForComputer);
         Directory.CreateDirectory(rimeDir);
         Directory.CreateDirectory(dataDir);
 
@@ -401,7 +405,7 @@ public static class BackupService
             }
 
             if (rimeFiles.Count == 0 && userDbCount == 0 && !settingsRestored && restoredSecrets == null)
-                throw new InvalidOperationException("这个文件里没有电脑版 Ifboard 的配置或词库，什么都没有改动。手机导出的备份请在手机上恢复。");
+                throw new InvalidOperationException(NotForComputer);
 
             using (var swap = new SafeFileReplacer.FileSwapSession())
             {
@@ -409,6 +413,7 @@ public static class BackupService
                 swap.Apply();
                 try
                 {
+                    if (restoredSecrets != null) beforeSecrets?.Invoke();
                     if (mergedSettings != null) saveSettings(mergedSettings);
                 }
                 catch
@@ -438,7 +443,8 @@ public static class BackupService
 
             if (restoredSecrets != null)
             {
-                // 凭据必须在 settings 落盘之后再写入，避免被 saveSettings 盖回旧密文；且通过现有保存函数重新以本机 DPAPI 加密
+                // 凭据必须在 settings 落盘之后再写入，避免被 saveSettings 盖回旧密文；且通过现有保存函数重新以本机 DPAPI 加密。
+                // 整组换成备份里的：备份里没有的也清掉（传 null），不然两台设备的登录会混着用
                 if (!string.IsNullOrWhiteSpace(restoredSecrets.Pair))
                     savePairing?.Invoke(restoredSecrets.Pair);
                 if (restoredSecrets.WebDav != null)
@@ -453,8 +459,8 @@ public static class BackupService
                     };
                     saveWebDav?.Invoke(davCopy);
                 }
-                if (!string.IsNullOrWhiteSpace(restoredSecrets.OneDrive))
-                    saveOneDrive?.Invoke(restoredSecrets.OneDrive);
+                else saveWebDav?.Invoke(null);
+                saveOneDrive?.Invoke(string.IsNullOrWhiteSpace(restoredSecrets.OneDrive) ? null : restoredSecrets.OneDrive);
             }
 
             // 清空本机全部同步进度记录
@@ -689,7 +695,7 @@ public static class BackupService
         var syncRoot = WebDavService.GetSyncRoot();
         Directory.CreateDirectory(syncRoot);
         var localSettings = AppSettingsService.Load();
-        if (restoredSecrets != null) BackupSecrets.SaveUndo();
+        var undo = restoredSecrets != null ? BackupSecrets.CaptureUndo() : null;
 
         return await ImportBackupZipBytesAsync(
             zipBytes,
@@ -721,7 +727,15 @@ public static class BackupService
             ct,
             restoredSecrets: restoredSecrets,
             savePairing: pair => ClipboardSyncService.SetPairing(pair),
-            saveWebDav: WebDavService.SaveConfig,
-            saveOneDrive: json => OneDriveService.ImportTokenJson(json));
+            saveWebDav: cfg =>
+            {
+                if (cfg != null) WebDavService.SaveConfig(cfg);
+                else File.Delete(Paths.WebDavFile);
+            },
+            saveOneDrive: json =>
+            {
+                if (json == null || !OneDriveService.ImportTokenJson(json)) OneDriveService.Logout();
+            },
+            beforeSecrets: () => BackupSecrets.SaveUndo(undo!));
     }
 }

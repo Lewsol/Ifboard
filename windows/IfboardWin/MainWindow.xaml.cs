@@ -2299,6 +2299,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
+                await ReloadAfterFailedRestoreAsync();
                 SetStatus($"导入失败：{ex.Message}", isError: true);
                 ShowToast("导入失败", isError: true);
             }
@@ -2321,6 +2322,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
+                await ReloadAfterFailedRestoreAsync();
                 SetStatus($"没有换回去：{ex.Message}", isError: true);
                 ShowToast("没有换回去", isError: true);
             }
@@ -2403,6 +2405,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
+                await ReloadAfterFailedRestoreAsync();
                 SetStatus($"云端恢复失败：{ex.Message}", isError: true);
                 ShowToast("恢复失败", isError: true);
             }
@@ -2423,6 +2426,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
+                await ReloadAfterFailedRestoreAsync();
                 SetStatus($"没能换回：{ex.Message}", isError: true);
             }
         });
@@ -2430,6 +2434,20 @@ public partial class MainWindow : Window
 
     private RestoreSecretsDecision AskRestoreSecrets(byte[] secretsBlob) =>
         Dispatcher.Invoke(() => BackupPasswordWindow.AskRestorePassword(this, secretsBlob));
+
+    /// <summary>最后一步才失败时（多半是重新部署），设置和配对已经换了：这里不重读，下次存设置会把旧的盖回去</summary>
+    private async Task ReloadAfterFailedRestoreAsync()
+    {
+        try
+        {
+            LoadAllStateIntoUi();
+            await ApplyRestoredSecretsRuntimeAsync();
+        }
+        catch (Exception)
+        {
+            // 要让用户看到的是前面那个错误
+        }
+    }
 
     private async Task ApplyRestoredSecretsRuntimeAsync()
     {
@@ -2483,6 +2501,7 @@ public partial class MainWindow : Window
             ItemsSource = items,
             DisplayMemberPath = nameof(BackupService.CloudBackupItem.DisplayLabel),
             SelectedIndex = 0,
+            ItemContainerStyle = (Style)FindResource("WarmListItemStyle"),
             Background = (Brush)FindResource("WpCardBgBrush"),
             BorderBrush = (Brush)FindResource("WpGlassBorderBrush"),
             BorderThickness = new Thickness(1),
