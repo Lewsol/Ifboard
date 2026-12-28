@@ -6,8 +6,10 @@ package org.fcitx.fcitx5.android.input.keyboard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.util.TypedValue
 import android.view.Gravity
 import android.widget.TextView
+import androidx.core.widget.TextViewCompat
 import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.data.theme.Theme
 
@@ -26,6 +28,14 @@ class StripCell(context: Context, theme: Theme, onTap: () -> Unit) : TextView(co
         isSoundEffectsEnabled = false
         isClickable = true
         setOnClickListener { onTap() }
+    }
+
+    /** 用户填的几个字挤在一格里：自己缩小到放得下 */
+    fun shrinkLong() {
+        if (text.length <= 2) return
+        maxLines = 1
+        val max = Math.round(textSize / resources.displayMetrics.density).coerceAtLeast(10)
+        TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 8, max, 1, TypedValue.COMPLEX_UNIT_DIP)
     }
 
     override fun setPressed(pressed: Boolean) {

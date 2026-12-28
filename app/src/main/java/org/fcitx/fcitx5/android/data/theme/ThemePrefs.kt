@@ -240,7 +240,8 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
         None(R.string.punctuation_pos_none),
         Bottom(R.string.punctuation_pos_bottom),
         TopRight(R.string.punctuation_pos_top_right),
-        TopRightDigits(R.string.ifb_punctuation_pos_digits);
+        TopRightDigits(R.string.ifb_punctuation_pos_digits),
+        Top(R.string.ifb_punctuation_pos_top);
     }
 
     val punctuationPosition = enumList(
@@ -248,6 +249,17 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
         "punctuation_position",
         PunctuationPosition.TopRightDigits
     )
+
+    /** 键上上下都有小字时，字母放在哪 */
+    enum class DualHintLetter(override val stringRes: Int) : ManagedPreferenceEnum {
+        Upper(R.string.ifb_dual_hint_upper),
+        Center(R.string.ifb_dual_hint_center);
+    }
+
+    val dualHintLetter = enumList(R.string.ifb_dual_hint_letter, "ifb_dual_hint_letter", DualHintLetter.Upper)
+
+    /** 上下能滑出不同东西的键，只标自己设过的那个方向 */
+    val hintOnlyCustom = switch(R.string.ifb_hint_only_custom, "ifb_hint_only_custom", false)
 
     enum class NavbarBackground(override val stringRes: Int) : ManagedPreferenceEnum {
         None(R.string.navbar_bkg_none),

@@ -62,6 +62,12 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
     /** 子类可重写此方法，指定从搜索跳入时需要滚动并短暂高亮的 Preference key */
     protected open fun highlightTargetKey(): String? = null
 
+    /** 列表底下要让开多少 */
+    protected open fun listBottom(insets: WindowInsetsCompat): Int = max(
+        insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom,
+        insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures()).bottom
+    )
+
     @CallSuper
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -83,9 +89,7 @@ abstract class PaddingPreferenceFragment : MyPreferenceFragment() {
 
         val baseBottom = WarmPaperUi.dp(rv.context, 20f)
         ViewCompat.setOnApplyWindowInsetsListener(rv) { _, windowInsets ->
-            val nav = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            val mandatory = windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
-            val wantBottom = max(nav.bottom, mandatory.bottom) + baseBottom
+            val wantBottom = listBottom(windowInsets) + baseBottom
             if (rv.paddingBottom != wantBottom) rv.bottomPadding = wantBottom
             windowInsets
         }

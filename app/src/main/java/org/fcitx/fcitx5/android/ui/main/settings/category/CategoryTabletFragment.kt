@@ -13,6 +13,8 @@ class CategoryTabletFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
 
     private val args by lazyRoute<SettingsRoute.CategoryTablet>()
 
+    override val canTryKeyboard get() = true
+
     override fun highlightTargetKey(): String? = args.highlightKey
 
     override fun buildPreferenceScreen(screen: PreferenceScreen) {

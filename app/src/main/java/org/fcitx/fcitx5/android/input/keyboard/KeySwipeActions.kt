@@ -30,6 +30,8 @@ enum class KeySwipeCommand(val id: String, val short: String, val label: String)
     SwitchInputMethod("switch_im", "切换", "切换输入法面板"),
     HideKeyboard("hide", "收起", "收起键盘"),
     Settings("settings", "设置", "打开 Ifboard 设置"),
+    /** 字母键专用：直接打出键上这个字母，不进拼音；按过大写键就出大写 */
+    Letter("letter", "", "直接打出这个字母"),
     /** 这个方向不起作用：不出符号，手指划过去归滑行输入 */
     None("none", "", "无动作");
 
@@ -42,21 +44,31 @@ sealed class KeySwipeBinding {
     data class Command(val command: KeySwipeCommand) : KeySwipeBinding()
     data class Text(val text: String) : KeySwipeBinding()
 
+    /**
+     * 整套换上来的符号，标得和键上自带的一样大
+     * @param exact 写什么出什么；否则和自带的一样，打中文时是「！」，打英文时是「!」
+     */
+    data class Symbol(val text: String, val exact: Boolean = false) : KeySwipeBinding()
+
     val short: String
         get() = when (this) {
             is Command -> command.short
+            is Symbol -> text
             is Text -> text.lineSequence().first().let { if (it.length <= 4) it else it.take(3) + "…" }
         }
 
     val label: String
         get() = when (this) {
             is Command -> command.label
+            is Symbol -> "输入 $text"
             is Text -> "输入文字：" + text.replace('\n', ' ')
         }
 }
 
 object KeySwipeActions {
     private const val TEXT_PREFIX = "text:"
+    private const val SYMBOL_PREFIX = "symbol:"
+    private const val MARK_PREFIX = "mark:"
 
     /** 一键套用的推荐配置：和电脑上的 Ctrl+A/Z/X/C/V 位置一致 */
     val Recommended: Map<Char, KeySwipeBinding> = linkedMapOf(
@@ -66,6 +78,14 @@ object KeySwipeActions {
         'c' to KeySwipeBinding.Command(KeySwipeCommand.Copy),
         'v' to KeySwipeBinding.Command(KeySwipeCommand.Paste)
     )
+
+    /** 「上滑出字母，下滑出符号」：下滑什么都不设，就是键上原来的符号 */
+    val LetterUp: Map<Char, KeySwipeBinding> = ('a'..'z').associateWith { KeySwipeBinding.Command(KeySwipeCommand.Letter) }
+
+    /** 搜狗安卓版 26 键的符号位置，往上滑。第一排数字和自带的一样，不用设 */
+    val Sogou: Map<Char, KeySwipeBinding> =
+        "a~ s! l? z( x) b: n;".split(' ').associate { it[0] to KeySwipeBinding.Symbol(it.substring(1)) } +
+            "d@ f# g% h“ j” k* c- v_ m/".split(' ').associate { it[0] to KeySwipeBinding.Symbol(it.substring(1), exact = true) }
 
     private val pref by lazy { AppPrefs.getInstance().internal.keySwipeActions }
     private val enabledPref by lazy { AppPrefs.getInstance().internal.keySwipeEnabled }
@@ -139,6 +159,7 @@ object KeySwipeActions {
         map.entries.sortedBy { it.key }.map { (c, b) ->
             "$c$sep" + when (b) {
                 is KeySwipeBinding.Command -> b.command.id
+                is KeySwipeBinding.Symbol -> (if (b.exact) MARK_PREFIX else SYMBOL_PREFIX) + b.text
                 is KeySwipeBinding.Text -> TEXT_PREFIX + b.text.replace("\\", "\\\\").replace("\n", "\\n")
             }
         }
@@ -154,6 +175,10 @@ object KeySwipeActions {
                 val text = unescape(value.substring(TEXT_PREFIX.length))
                 if (text.isEmpty()) continue
                 KeySwipeBinding.Text(text)
+            } else if (value.startsWith(MARK_PREFIX)) {
+                KeySwipeBinding.Symbol(value.substring(MARK_PREFIX.length).takeIf { it.length == 1 } ?: continue, exact = true)
+            } else if (value.startsWith(SYMBOL_PREFIX)) {
+                KeySwipeBinding.Symbol(value.substring(SYMBOL_PREFIX.length).takeIf { it.length == 1 } ?: continue)
             } else {
                 KeySwipeBinding.Command(KeySwipeCommand.of(value) ?: continue)
             }

@@ -141,4 +141,22 @@
     <string name="ifb_unified_color_summary">On: the keyboard follows the accent. Off: it uses the skin chosen below</string>
     <string name="ifb_unified_dark">Keep the keyboard dark</string>
     <string name="ifb_accent_scope_all">For the settings screens and the whole keyboard</string>
+    <string name="ifb_letters_case">Uppercase letters on keys</string>
+    <string name="ifb_letters_case_off">Off</string>
+    <string name="ifb_letters_case_chinese">Only when typing Chinese</string>
+    <string name="ifb_letters_case_always">Always</string>
+    <string name="ifb_caps_temp_english">Tap Caps to type English temporarily</string>
+    <string name="ifb_punctuation_pos_top">Above the letter</string>
+    <string name="ifb_dual_hint_letter">Letter position when hints are above and below</string>
+    <string name="ifb_dual_hint_upper">Upper</string>
+    <string name="ifb_dual_hint_center">Center</string>
+    <string name="ifb_hint_only_custom">Only label swipes you have customized</string>
+    <string name="ifb_route_bottom_row">Bottom row</string>
+    <string name="ifb_bottom_row_letters">Order and widths</string>
+    <string name="ifb_bottom_row_letters_summary">Drag a key left or right to move it</string>
+    <string name="ifb_bottom_row_t9">Order</string>
+    <string name="ifb_bottom_row_t9_summary">Drag a key left or right to move it</string>
+    <string name="ifb_number_strip">Symbols on the left of the number pad</string>
+    <string name="ifb_t9_strip">Punctuation on the left of the 9-key keyboard</string>
+    <string name="ifb_strip_hint">Separate with spaces, listed top to bottom</string>
 </resources>

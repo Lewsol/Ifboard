@@ -20,6 +20,7 @@ import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateM
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase
 import org.fcitx.fcitx5.android.input.bar.ToolbarEndButton
 import org.fcitx.fcitx5.android.input.keyboard.LangSwitchBehavior
+import org.fcitx.fcitx5.android.input.keyboard.LettersCase
 import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
 import org.fcitx.fcitx5.android.ui.common.AppAccent
 import org.fcitx.fcitx5.android.input.keyboard.DeviceType
@@ -67,6 +68,14 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         val keySwipeEnabled = bool("key_swipe_enabled", false)
         /** 指定动作打开时，没指定的键滑动什么都不做 */
         val keySwipeRestSilent = bool("key_swipe_rest_silent", false)
+
+        /** 底排按键的顺序和宽度，格式见 BottomRow；空的就按几个旧开关来排 */
+        val bottomRow = string("ifb_bottom_row", "")
+        val bottomRowT9 = string("ifb_bottom_row_t9", "")
+
+        /** 数字键盘、九键左边那一条放哪些符号，用空格隔开；空的用自带的，见 StripSymbols */
+        val numberStrip = string("ifb_number_strip", "")
+        val t9Strip = string("ifb_t9_strip", "")
 
         /** 打中文时用英文标点，见 PunctSwitch */
         val punctEnglish = bool("punct_english", false)
@@ -221,10 +230,13 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             switch(R.string.toolbar_num_row_on_password, "toolbar_num_row_on_password", true)
         val popupOnKeyPress = switch(R.string.popup_on_key_press, "popup_on_key_press", true)
         val capsSeparator = switch(R.string.ifb_caps_separator, "ifb_caps_separator", true)
-        val keepLettersUppercase = switch(
-            R.string.keep_keyboard_letters_uppercase,
-            "keep_keyboard_letters_uppercase",
-            false
+        val capsTempEnglish = switch(R.string.ifb_caps_temp_english, "ifb_caps_temp_english", false)
+
+        /** 键帽上的字母要不要写成大写。以前是一个开关，开着的就是「总是」 */
+        val lettersCase = enumList(
+            R.string.ifb_letters_case, "ifb_letters_case",
+            if (sharedPreferences.getBoolean("keep_keyboard_letters_uppercase", false)) LettersCase.Always
+            else LettersCase.Off
         )
         val floatingKeyboard = switch(
             R.string.floating_keyboard,

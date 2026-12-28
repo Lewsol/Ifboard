@@ -725,8 +725,10 @@ abstract class BaseKeyboard(
                                         when (val custom = customSwipe(owner, event.totalY < 0)) {
                                             null -> onAction(swipeActions[owner] ?: it.action)
                                             is KeySwipeBinding.Command ->
-                                                onAction(KeyAction.KeySwipeCommandAction(custom.command))
+                                                if (custom.command == KeySwipeCommand.Letter) letterKeys[owner]?.let(::onLetterSwipe)
+                                                else onAction(KeyAction.KeySwipeCommandAction(custom.command))
                                             is KeySwipeBinding.Text -> onAction(KeyAction.CommitAction(custom.text))
+                                            is KeySwipeBinding.Symbol -> runSwipe(custom)
                                         }
                                         true
                                     } else {
@@ -809,8 +811,11 @@ abstract class BaseKeyboard(
                                     GestureType.Move -> {
                                         val owner = touchedKeys[view] ?: view
                                         val triggered = swipeDirectionOf(owner).checkY(event.totalY)
-                                        val text = if (triggered) customSwipe(owner, event.totalY < 0)?.short ?: swipeHints[owner] ?: it.alternative
-                                        else it.content
+                                        val custom = if (triggered) customSwipe(owner, event.totalY < 0) else null
+                                        val text = when {
+                                            !triggered || custom == KeySwipeBinding.Command(KeySwipeCommand.Letter) -> it.content
+                                            else -> custom?.short ?: swipeHints[owner] ?: it.alternative
+                                        }
                                         onPopupAction(
                                             PopupAction.PreviewUpdateAction(view.id, text)
                                         )
@@ -899,9 +904,14 @@ abstract class BaseKeyboard(
         }
     }
 
+    /** 滑动指定成「直接打出这个字母」 */
+    protected open fun onLetterSwipe(letter: Char) = onAction(KeyAction.CommitAction(letter.toString()))
+
     private fun runSwipe(binding: KeySwipeBinding) = when (binding) {
         is KeySwipeBinding.Command -> onAction(KeyAction.KeySwipeCommandAction(binding.command))
         is KeySwipeBinding.Text -> onAction(KeyAction.CommitAction(binding.text))
+        is KeySwipeBinding.Symbol ->
+            onAction(if (binding.exact) KeyAction.CommitAction(binding.text) else KeyAction.FcitxKeyAction(binding.text))
     }
 
     /** 从「?123」「123」往下滑：指定了动作就去做，返回 true */

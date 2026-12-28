@@ -15,6 +15,8 @@ class CategoryFeedbackFragment : CategoryPreferenceFragment(AppPrefs.getInstance
 
     private val args by lazyRoute<SettingsRoute.CategoryFeedback>()
 
+    override val canTryKeyboard get() = true
+
     override fun highlightTargetKey(): String? = args.highlightKey
 
     // 换手感、拖强度时马上振一下，不用切出去打字试

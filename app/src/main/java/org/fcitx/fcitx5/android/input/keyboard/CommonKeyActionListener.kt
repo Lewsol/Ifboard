@@ -133,7 +133,7 @@ class CommonKeyActionListener :
             KeySwipeCommand.Floating -> act(KeyAction.FloatingKeyboardToggleAction)
             KeySwipeCommand.SwitchInputMethod -> onMain { showInputMethodPicker() }
             KeySwipeCommand.HideKeyboard -> service.requestHideSelf(0)
-            KeySwipeCommand.None -> {}
+            KeySwipeCommand.None, KeySwipeCommand.Letter -> {}
             KeySwipeCommand.Settings -> act(KeyAction.SettingsAction)
         }
     }
