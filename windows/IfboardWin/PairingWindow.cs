@@ -47,25 +47,37 @@ public sealed class PairingWindow : Window
             (_, e) => { DoCopy(); e.Handled = true; },
             (_, e) => { e.CanExecute = true; e.Handled = true; }));
 
+        var qr = false;
         w.AddButtons(
+            ("显示二维码", false, () => { qr = true; w.DialogResult = true; }),
             (hasRelay ? "复制配对信息" : "复制配对码", false, DoCopy),
             ("完成", true, () => w.DialogResult = true));
         w.Loaded += (_, _) => box.Focus();
         w.ShowDialog();
+        if (qr) JoinWindow.ShowCode(owner, gives: true);
     }
 
-    /// <summary>输入配对信息（支持 配对码@中转地址 或 仅配对码）；取消返回 null</summary>
-    public static SyncInvite.Parsed? AskInvite(Window? owner)
+    /// <summary>输入配对信息（支持 配对码@中转地址 或 仅配对码）；取消返回 null。扫码加入的已经在里面办完，joined 为 true</summary>
+    public static SyncInvite.Parsed? AskInvite(Window? owner, out bool joined)
     {
+        Func<bool>? join = null;
         var w = new PairingWindow("输入配对信息", owner);
-        w.AddText("把其他设备上看到的配对信息粘贴到这里：支持「配对码@中转地址」（一次填好两样），也支持只填 24 位配对码（不区分大小写，横线可省略）。");
+        w.AddText("把其他设备上看到的配对信息粘贴到这里，或者点「用手机扫这台」，让已经设置好的手机来扫码。\n支持「配对码@中转地址」（一次填好两样），也支持只填 24 位配对码（不区分大小写，横线可省略）。");
         var box = w.CodeBox("", readOnly: false, wide: true);
         var err = w.AddText("", muted: true);
         SyncInvite.Parsed? result = null;
         w.AddButtons(
+            ("用手机扫这台", false, () => { join = () => JoinWindow.ShowCode(owner, gives: false); w.DialogResult = false; }),
             ("取消", false, () => w.DialogResult = false),
             ("确定", true, () =>
             {
+                if (JoinTicket.LooksLike(box.Text))
+                {
+                    var text = box.Text;
+                    join = () => JoinWindow.UseTicket(owner, text);
+                    w.DialogResult = false;
+                    return;
+                }
                 var parsed = SyncInvite.Parse(box.Text);
                 if (parsed == null)
                 {
@@ -79,7 +91,9 @@ public sealed class PairingWindow : Window
                 w.DialogResult = true;
             }));
         w.Loaded += (_, _) => box.Focus();
-        return w.ShowDialog() == true ? result : null;
+        var ok = w.ShowDialog() == true;
+        joined = join?.Invoke() == true;
+        return ok ? result : null;
     }
 
     private readonly StackPanel _panel = new() { Margin = new Thickness(24, 20, 24, 20), MaxWidth = 540 };
@@ -120,7 +134,7 @@ public sealed class PairingWindow : Window
             FontSize = wide ? 15 : 21,
             FontFamily = (FontFamily)FindResource("WpMonoFont"),
             HorizontalContentAlignment = HorizontalAlignment.Center,
-            MaxLength = 256,
+            MaxLength = 512,
             Margin = new Thickness(0, 4, 0, 12),
             MinWidth = wide ? 460 : 400
         };

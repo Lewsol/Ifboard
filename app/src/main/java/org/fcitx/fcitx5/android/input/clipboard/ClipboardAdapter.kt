@@ -11,6 +11,7 @@ import androidx.paging.PagingDataAdapter
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
 import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.KeyboardPopupMenu
@@ -102,6 +103,11 @@ abstract class ClipboardAdapter(
                 val popup = KeyboardPopupMenu(ctx, root)
                 val menu = popup.menu
                 val iconTint = menuContext.styledColorCompat(android.R.attr.colorControlNormal)
+                if (!entry.pinned) {
+                    menu.item(R.string.ifb_paste_once, R.drawable.ic_baseline_content_paste_24, iconTint) {
+                        onPasteOnce(entry)
+                    }
+                }
                 if (entry.pinned) {
                     menu.item(R.string.unpin, R.drawable.ic_outline_push_pin_24, iconTint) {
                         onUnpin(entry.id)
@@ -145,6 +151,12 @@ abstract class ClipboardAdapter(
     }
 
     abstract fun onPaste(entry: ClipboardEntry)
+
+    /** 粘贴，然后把这条在所有设备上删掉 */
+    private fun onPasteOnce(entry: ClipboardEntry) {
+        onPaste(entry)
+        ClipboardManager.eraseEverywhere(entry.text)
+    }
 
     abstract fun onPin(id: Int)
 

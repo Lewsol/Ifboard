@@ -78,11 +78,12 @@ public sealed partial class ClipboardSyncService
         try
         {
             var m = ClipMessage.Of(item.Op,
-                ItemHead(item),
+                [.. ItemHead(item), new("gone", GoneHeader())],
                 item.Data);
             await od.UploadAsync("ev/" + EventName(NowMs(), _deviceId, item.Id), ClipSyncCrypto.Seal(_keys.Enc, m.Encode()), _cts.Token);
             Log($"cloud put {item.Mime} {item.Data.Length}B");
             _cloudPutId = item.Id;
+            _cloudPuts[item.Id] = HashOf(item);
             SetStatus("已经 OneDrive 同步给不在局域网的设备");
             return true;
         }
@@ -134,6 +135,7 @@ public sealed partial class ClipboardSyncService
                     continue;
                 }
                 if (m == null) continue; // 不是同一把钥匙加密的
+                NoteGone(m);
                 switch (m.Op)
                 {
                     case "clip" or "hist" when isClipFresh && Features.ClipSyncActive():

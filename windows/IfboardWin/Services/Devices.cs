@@ -127,7 +127,7 @@ public sealed partial class ClipboardSyncService
     public string DeviceName => DeviceRegistry.AliasOf(_deviceId) ?? Environment.MachineName;
 
     /// <summary>同步服务没启动时也能问本机叫什么</summary>
-    private static string SelfName => DeviceRegistry.AliasOf(EnsureDeviceId()) ?? Environment.MachineName;
+    internal static string SelfName => DeviceRegistry.AliasOf(EnsureDeviceId()) ?? Environment.MachineName;
 
     /// <summary>
     /// 改名（本机或任一手机）：存进名册，在线连接立即换名，并把新设备表推给所有手机，

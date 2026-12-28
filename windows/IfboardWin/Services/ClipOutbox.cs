@@ -50,6 +50,13 @@ public sealed class ClipOutbox<T>(Func<T, long> ts, long maxAgeMs = 30 * 60_000)
         }
     }
 
+    /// <summary>用户删掉了的不再补发</summary>
+    public void DropIf(Func<T, bool> gone)
+    {
+        lock (_lock)
+            if (_pending != null && gone(_pending)) _pending = null;
+    }
+
     /// <summary>这条或更新的一条送到了</summary>
     public void Delivered(T item)
     {

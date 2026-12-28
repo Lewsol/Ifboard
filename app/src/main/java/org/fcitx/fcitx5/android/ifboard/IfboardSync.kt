@@ -524,6 +524,20 @@ object IfboardSync {
         }
     }
 
+    /** 和放在内存里的「云端」同步一次：手机和电脑配对后搬词库、短语用（见 [MoveSettings]），不影响平时同步的进度 */
+    internal suspend fun exchange(ctx: Context, store: SettingsSync.RemoteStore, base: String) = withContext(Dispatchers.IO) {
+        val id = installationId(ctx) ?: error("还没有生成本机的 Rime 设备号，请先打一会儿字")
+        val dir = File(ctx.cacheDir, "move_state").apply { deleteRecursively(); mkdirs() }
+        try {
+            cloudMutex.withLock {
+                rimeSync()
+                syncWith(ctx, store, base, id, File(dir, "state.json"), touch = false)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     // ---------------------------------------------------------------- 个人补全词条 / 屏蔽表：改完马上同步
 
     /** 轻量同步只管这两个文件：不用导出词库、也不用重新部署（键盘和 Lua 按修改时间自己重读） */
@@ -650,7 +664,8 @@ object IfboardSync {
         store: SettingsSync.RemoteStore,
         base: String,
         id: String,
-        settingsState: File
+        settingsState: File,
+        touch: Boolean = true
     ): Result {
         val cloud = store as? CloudStore
         store.mkcol(base)
@@ -670,6 +685,7 @@ object IfboardSync {
                 store.getWithMeta("$base/$dev/$name")?.bytes?.takeIf { it.isNotEmpty() }?.let { bytes ->
                     dirDev.mkdirs()
                     writeAtomically(dirDev, name, bytes)
+                    if (store is MoveSettings.MemStore) MoveSettings.prepareDict(rimeDir(ctx), name)
                     down++
                 }
             }
@@ -692,7 +708,7 @@ object IfboardSync {
 
         // sync TypoCorrector touch model (_touch_model/touch_model.json)
         var touchSynced = false
-        runCatching {
+        if (touch) runCatching {
             store.mkcol("$base/$TOUCH_MODEL_DIR")
             val touchPath = "$base/$TOUCH_MODEL_DIR/$TOUCH_MODEL_FILE"
             val remoteBytes = store.getWithMeta(touchPath)?.bytes

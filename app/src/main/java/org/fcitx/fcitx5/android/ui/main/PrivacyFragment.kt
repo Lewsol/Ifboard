@@ -33,6 +33,10 @@ class PrivacyFragment : PaddingPreferenceFragment() {
                     summary = "只有打开翻译栏打字时，那句话才会发给您选的翻译服务；用离线语言包时文字不离开手机。语音输入用离线模型时声音不离开手机，否则交给系统的语音识别服务。本应用不留存录音。AI 接口默认不用，填了自己的接口才会连。"
                 )
                 addPreference(
+                    title = "相机",
+                    summary = "只有点「扫一扫」配对时才会打开，也是那时才申请权限。画面只在这台手机上认二维码，不保存，也不上传。"
+                )
+                addPreference(
                     title = "版本检查与模型下载",
                     summary = "向 GitHub 检查新版本、下载语法模型和语音模型，向 Mozilla 的服务器下载翻译语言包。下载后都会核对校验值，不带任何设备标识。"
                 )

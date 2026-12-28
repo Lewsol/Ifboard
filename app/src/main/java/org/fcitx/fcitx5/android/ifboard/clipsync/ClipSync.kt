@@ -166,7 +166,10 @@ object ClipSync {
                 }
                 main.post { notifyPeers() }
             },
-            onReplayed = { if (!outbox.isEmpty) scope.launch { flushOutbox() } },
+            onReplayed = {
+                if (!outbox.isEmpty) scope.launch { flushOutbox() }
+                if (gonePending) scope.launch { relaySendGone() }
+            },
             isForeground = { keyboardVisible || activeTransfers.get() > 0 }
         )
     }
@@ -548,7 +551,8 @@ object ClipSync {
         if (file != null) hashOf("file", data) else hashOf(mime, data)
 
     private fun newItem(mime: String, data: ByteArray, file: String? = null, hist: Boolean = false): HistItem {
-        val item = HistItem(hex(ClipSyncCrypto.randomBytes(8)), mime, System.currentTimeMillis(), data, file, hist)
+        val ts = gone.tsForCopy(contentHash(mime, data, file), System.currentTimeMillis())
+        val item = HistItem(hex(ClipSyncCrypto.randomBytes(8)), mime, ts, data, file, hist)
         rememberSeen(item.id)
         addHistory(item)
         if (!hist) noteClipTs(item.ts)
@@ -776,6 +780,7 @@ object ClipSync {
         }
         return if (!reached) null
         else synchronized(f) { f.got.distinctBy { it.first.str("id") }.sortedBy { it.first.long("ts") } }
+            .filterNot { isGone(it.first) }
     }
 
     // 送达过或收到过的内容（哈希前 16 位），用来判断还有什么没同步
@@ -883,6 +888,145 @@ object ClipSync {
         }
     }
 
+    // ------------------------------------------------------------------ 粘贴并删除
+
+    private const val PREF_GONE = "ifb_clip_gone"
+    private val gone by lazy {
+        ClipGone(sp.getString(PREF_GONE, null)) { sp.edit().putString(PREF_GONE, it).apply() }
+    }
+
+    /** 历史里去掉了跟踪参数的内容 → 对方发来时的样子（都是哈希）：删的时候两种写法都要说到 */
+    private val originals = object : LinkedHashMap<String, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 40
+    }
+
+    /** 传上网盘、还在上面的内容 */
+    private const val PREF_DAV_HASHES = "ifb_clip_dav_hashes"
+    private var davHashes: Set<String>
+        get() = sp.getStringSet(PREF_DAV_HASHES, null).orEmpty()
+        set(v) = sp.edit().putStringSet(PREF_DAV_HASHES, v).apply()
+
+    /** 传上 OneDrive 的内容编号 → 哈希 */
+    private val cloudPuts = object : LinkedHashMap<String, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 20
+    }
+
+    /** 本机传上 OneDrive 的那份也删掉，不等它过期 */
+    private suspend fun cloudErase(list: List<ClipGone.Entry>) {
+        val ids = synchronized(cloudPuts) {
+            cloudPuts.filterValues { h -> list.any { it.hash == ClipGone.key(h) } }.keys.toSet().onEach { cloudPuts.remove(it) }
+        }
+        if (ids.isEmpty()) return
+        runCatching {
+            CloudDrive.list("ev").filter { it.name.removeSuffix(".ifb").substringAfterLast('_') in ids }
+                .forEach { CloudDrive.delete(it.id) }
+        }.onFailure { Timber.w(it, "clip sync: cloud erase failed") }
+    }
+
+    /** 中转替本机留着的最后一条 */
+    @Volatile
+    private var lastRelayHash: String? = null
+
+    /** 删除的消息还没发给中转，连上再发 */
+    @Volatile
+    private var gonePending = false
+
+    private fun hashesOf(text: String): List<String> {
+        val hash = hashOf("text/plain", text.toByteArray(Charsets.UTF_8))
+        return listOfNotNull(hash, synchronized(originals) { originals[hash] })
+    }
+
+    private fun isGone(m: ClipMessage) =
+        gone.covers(contentHash(m.str("mime") ?: "text/plain", m.body, m.str("file")), m.long("ts"))
+
+    /** 用户在本机「粘贴并删除」了 [text]（本机的记录由 ClipboardManager 删）：告诉别的设备也删掉 */
+    fun onErased(text: String) {
+        if (!isPaired()) return
+        val now = System.currentTimeMillis()
+        // 内容可能是钟比较快的设备发来的，删除的时间不能比它早
+        val fresh = gone.add(hashesOf(text), maxOf(now, lastClipTs()), now)
+        if (fresh.isEmpty()) return
+        forgetGone(fresh)
+        if (isEnabled()) scope.launch { sendGone(fresh) }
+    }
+
+    /** 不再补发删掉的内容；返回里面有没有还放在网盘或中转上的 */
+    private fun forgetGone(list: List<ClipGone.Entry>) {
+        fun hit(it: HistItem) = gone.covers(contentHash(it.mime, it.data, it.file), it.ts)
+        synchronized(history) {
+            history.filter(::hit).forEach {
+                history.remove(it)
+                historyBytes -= it.data.size
+            }
+        }
+        outbox.dropIf(::hit)
+        if (lastRelayText?.let(::hit) == true) lastRelayText = null
+        justSent.forget()
+        list.forEach { markKnown(it.hash) } // 手动同步时不再当成「没传过的」
+    }
+
+    private fun goneMessage() = ClipMessage.of(
+        "gone", "ts" to System.currentTimeMillis(), "from" to deviceId(), "name" to deviceLabel(), "gone" to gone.encode()
+    )
+
+    /** 把删除的消息送出去：局域网、中转都发，都不通就放到网盘上；全都不行时等连上再说 */
+    private suspend fun sendGone(list: List<ClipGone.Entry>) {
+        gonePending = true
+        val viaRelay = scope.async { relaySendGone() }
+        val s = ensureSession()
+        val viaLan = s != null && send(
+            s, ClipMessage.of("gone", "s" to s.s, "c" to s.c, "from" to deviceId(), "gone" to gone.encode())
+        )
+        val relayed = viaRelay.await()
+        val onDav = list.any { e -> davHashes.any { ClipGone.key(it) == e.hash } }
+        if (hasInternet()) {
+            if (SyncPlan.oneDriveOn()) {
+                cloudErase(list)
+                if (!viaLan && !relayed) cloudPutGone()
+            } else if (onDav || (!viaLan && !relayed)) putDavBatch(null)
+        }
+        Timber.i("clip sync: erased, told lan=%s relay=%s", viaLan, relayed)
+        if (!keyboardVisible) scheduleIdleClose()
+        if (!relayWanted()) scheduleRelayClose()
+    }
+
+    /** 发给中转，顺便盖掉它替本机留着的那条 */
+    private suspend fun relaySendGone(): Boolean {
+        if (!ensureRelay() || !relay.awaitOpen()) return false
+        val k = keys() ?: return false
+        if (!relay.send(ClipSyncCrypto.seal(k.enc, goneMessage().encode()))) return false
+        gonePending = false
+        lastRelayHash = null
+        // 中转只留最后一条：正在用的文字补回去，晚上线的设备才拿得到（里面也带着删除的消息）
+        lastRelayText?.takeIf { System.currentTimeMillis() - it.ts < FRESH_MS }?.let { relaySendOne(it) }
+        return true
+    }
+
+    /** 别的设备说有内容删掉了：本机照着删 */
+    private fun noteGone(m: ClipMessage) {
+        val fresh = gone.merge(m.str("gone"), System.currentTimeMillis())
+        if (fresh.isEmpty()) return
+        forgetGone(fresh)
+        val byKey = fresh.associate { it.hash to it.ts }
+        scope.launch {
+            clips.eraseWhere { text, ts ->
+                hashesOf(text).any { h -> byKey[ClipGone.key(h)]?.let { ts <= it + ClipGone.CLOCK_SLACK_MS } == true }
+            }
+            // 中转或网盘上本机留的那份也要盖掉
+            if (lastRelayHash?.let { ClipGone.key(it) in byKey } == true) relaySendGone()
+            if (SyncPlan.oneDriveOn()) cloudErase(fresh)
+            else if (davHashes.any { ClipGone.key(it) in byKey }) putDavBatch(null)
+        }
+    }
+
+    private suspend fun cloudPutGone() {
+        val keys = keys() ?: return
+        runCatching {
+            val id = hex(ClipSyncCrypto.randomBytes(8))
+            CloudDrive.upload("ev/" + eventName(System.currentTimeMillis(), deviceId(), id), ClipSyncCrypto.seal(keys.enc, goneMessage().encode()))
+        }.onFailure { Timber.w(it, "clip sync: cloud gone failed") }
+    }
+
     /** 最近一次从别的设备收来的内容：「哈希|它的时间」 */
     private const val PREF_APPLIED = "ifb_clip_applied"
 
@@ -934,6 +1078,7 @@ object ClipSync {
         val body = m.body
         if (body.isEmpty() || body.size > MAX_LAN_ITEM) return
         if (!rememberSeen(id) && !force) return
+        if (isGone(m)) return
         if (m.op == "hist") {
             applyScreenshot(m, id, mime, via)
             return
@@ -950,7 +1095,9 @@ object ClipSync {
         if (!quiet) sp.edit().putString(PREF_APPLIED, "$hash|${m.long("ts")}").apply()
         if (file == null && !mime.startsWith("image/")) {
             // 存进历史时可能去掉了网址里的跟踪参数，两种写法都算收过
-            markKnown(hash, contentHash(mime, clips.cleaned(String(body, Charsets.UTF_8)).toByteArray(Charsets.UTF_8), null))
+            val stored = contentHash(mime, clips.cleaned(String(body, Charsets.UTF_8)).toByteArray(Charsets.UTF_8), null)
+            markKnown(hash, stored)
+            if (stored != hash) synchronized(originals) { originals[stored] = hash }
         } else markKnown(hash)
         val image = imageMime(mime, file)
         // 图片文件从剪贴板读回来时按图片算，那种写法也要认得
@@ -1252,9 +1399,11 @@ object ClipSync {
         val k = keys() ?: return false
         val m = ClipMessage.of(
             item.op, "id" to item.id, "mime" to item.mime, "ts" to item.ts, "from" to deviceId(), "name" to deviceLabel(),
-            "file" to item.file, body = item.data
+            "file" to item.file, "gone" to gone.encode().ifEmpty { null }, body = item.data
         )
-        return relay.send(ClipSyncCrypto.seal(k.enc, m.encode()))
+        return relay.send(ClipSyncCrypto.seal(k.enc, m.encode())).also {
+            if (it) lastRelayHash = contentHash(item.mime, item.data, item.file)
+        }
     }
 
     /** clip = 放进剪贴板；hist = 只进剪贴板历史（旧版不认，会直接忽略） */
@@ -1263,8 +1412,9 @@ object ClipSync {
     private fun onRelayMessage(bytes: ByteArray, replay: Boolean) {
         val k = keys() ?: return
         val m = ClipSyncCrypto.open(k.enc, bytes)?.let { ClipMessage.decode(it) } ?: return
-        if (m.op !in CLIP_OPS || m.str("from") == deviceId()) return
-        if (collect(m, "云中转")) return
+        if (m.str("from") == deviceId()) return
+        noteGone(m)
+        if (m.op !in CLIP_OPS || collect(m, "云中转")) return
         val ts = m.long("ts")
         if (System.currentTimeMillis() - ts > FRESH_MS) return
         if (m.op == "hist") return applyRemote(m, "云中转")
@@ -1452,6 +1602,7 @@ object ClipSync {
             val hello = readMsg(input, ch) ?: return null.also { socket.close() }
             val s = hello.str("s")
             if (hello.op != "hello" || s.isNullOrEmpty()) return null.also { socket.close() }
+            noteGone(hello)
             val c = Base64.getEncoder().encodeToString(ClipSyncCrypto.randomBytes(16))
             // 固定条目的摘要：和对方不同才互发整份
             val pins = if (PinSync.on) kotlinx.coroutines.runBlocking { PinSync.digest() } else null
@@ -1465,7 +1616,8 @@ object ClipSync {
                     "plat" to "android",
                     "ver" to 3,
                     "hist" to 1,
-                    "pins" to pins
+                    "pins" to pins,
+                    "gone" to gone.encode().ifEmpty { null }
                 )
             )
             socket.soTimeout = 0
@@ -1536,6 +1688,7 @@ object ClipSync {
                         m.str("id")?.let { send(s, ClipMessage.of("ack", "s" to s.s, "c" to s.c, "id" to it)) }
                         if (!collect(m, "局域网")) applyRemote(m, "局域网")
                     }
+                    "gone" -> noteGone(m)
                     "pins" -> if (PinSync.on) PinDoc.decode(m.body)?.let { PinSync.merge(it) }
                     "ack" -> m.str("id")?.let { pendingAcks[it]?.complete(Unit) }
                     "peers" -> onPeers(s, m.body)
@@ -1826,20 +1979,28 @@ object ClipSync {
             setStatus("未找到电脑；内容超过 20 MB，未经 WebDAV 同步")
             return
         }
+        putDavBatch(item, HistItem(id, mimeOut, item.ts, dataOut, file, item.hist))
+    }
+
+    /** 把最近几条放到网盘上；[last] 是刚复制的那条（[out] 是它压缩过的样子），删除内容以后重写时没有 */
+    private fun putDavBatch(last: HistItem?, out: HistItem? = last) {
+        val c = creds() ?: return
         davPutJob?.cancel()
         davPutJob = scope.launch {
-            delay(1500) // 连续复制只上传最后一次
+            if (last != null) delay(1500) // 连续复制只上传最后一次
             val keys = keys() ?: return@launch
             // 网盘里放最近几条（从旧到新），离线期间连续复制的内容电脑都能补收
             val cutoff = System.currentTimeMillis() - FRESH_MS
             val recent = synchronized(history) {
                 pruneExpiredHistoryLocked(cutoff)
-                history.filter { it.id != id && it.ts >= cutoff && it.data.size <= MAX_DAV_ITEM }
+                history.filter { it.id != last?.id && it.ts >= cutoff && it.data.size <= MAX_DAV_ITEM }
             }.toMutableList()
-            recent += HistItem(id, mimeOut, item.ts, dataOut, file, item.hist)
+            // 等着上传的这会儿里可能被用户删掉了
+            if (last != null && out != null && !gone.covers(contentHash(last.mime, last.data, last.file), last.ts)) recent += out
             while (recent.size > 1 && recent.sumOf { it.data.size.toLong() } > MAX_DAV_ITEM) recent.removeAt(0)
             val m = ClipMessage.of(
                 "batch", "ts" to System.currentTimeMillis(), "from" to deviceId(), "n" to recent.size,
+                "gone" to gone.encode().ifEmpty { null },
                 body = ClipMessage.encodeBatch(recent.map {
                     ClipMessage.of(
                         it.op, "id" to it.id, "mime" to it.mime, "ts" to it.ts, "from" to deviceId(), "name" to deviceLabel(),
@@ -1852,10 +2013,13 @@ object ClipSync {
                 runCatching {
                     val dav = IfboardSync.Dav(c.url, c.user, c.pass)
                     putWithFallback(dav, c, "clip-${deviceId()}.dat", sealed)
-                    Timber.i("clip sync: dav put ok %s %dB", mimeOut, dataOut.size)
-                    markDelivered(item)
+                    Timber.i("clip sync: dav put ok, %d item(s)", recent.size)
+                    davHashes = recent.map { contentHash(it.mime, it.data, it.file) }.toSet()
                     recent.forEach { markKnown(it) }
-                    setStatus("已通过 WebDAV 同步（未找到电脑）")
+                    if (last != null) {
+                        markDelivered(last)
+                        setStatus("已通过 WebDAV 同步（未找到电脑）")
+                    }
                 }.onFailure {
                     Timber.w(it, "clip sync: dav put failed")
                     setStatus("同步失败：${it.message ?: "网络不可用"}")
@@ -1887,6 +2051,7 @@ object ClipSync {
                     if (etag != null) davEtags[name] = etag
                     bytes ?: continue
                     val m = ClipSyncCrypto.open(keys.enc, bytes)?.let { ClipMessage.decode(it) } ?: continue
+                    noteGone(m)
                     // 兼容旧格式（单条 clip）与新格式（batch：最近几条，从旧到新）
                     val items = when (m.op) {
                         "batch" -> ClipMessage.decodeBatch(m.body)
@@ -2547,9 +2712,10 @@ object ClipSync {
         return runCatching {
             val m = ClipMessage.of(
                 item.op, "id" to item.id, "mime" to item.mime, "ts" to item.ts, "from" to deviceId(), "name" to myName(),
-                "file" to item.file, body = item.data
+                "file" to item.file, "gone" to gone.encode().ifEmpty { null }, body = item.data
             )
             CloudDrive.upload("ev/" + eventName(System.currentTimeMillis(), deviceId(), item.id), ClipSyncCrypto.seal(keys.enc, m.encode()))
+            synchronized(cloudPuts) { cloudPuts[item.id] = contentHash(item.mime, item.data, item.file) }
             setStatus("已经 OneDrive 同步（不在电脑的局域网）")
         }.onFailure {
             Timber.w(it, "clip sync: cloud put failed")
@@ -2588,6 +2754,7 @@ object ClipSync {
                     Timber.w(it, "clip sync: cloud get failed")
                     continue
                 } ?: continue
+                noteGone(m)
                 when {
                     m.op in CLIP_OPS && fresh -> {
                         if (!collect(m, "OneDrive")) applyRemote(m, "OneDrive")
@@ -3089,7 +3256,7 @@ object ClipSync {
     }
 
     /** 设备名：优先用系统设置里的「设备名称」，没有时用型号 */
-    private fun deviceLabel(): String = runCatching {
+    internal fun deviceLabel(): String = runCatching {
         android.provider.Settings.Global.getString(app.contentResolver, "device_name")
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: Build.MODEL
 

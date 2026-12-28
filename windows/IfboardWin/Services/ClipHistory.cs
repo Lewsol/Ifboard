@@ -135,7 +135,23 @@ public static class ClipHistory
         if (e.IsText) PinSync.Record(e.Text, pinned);
     }
 
-    private static string HashOf(string mime, byte[] data) =>
+    /// <summary>别的设备「粘贴并删除」了：没固定的、删除以前复制的都去掉</summary>
+    internal static void Erase(IReadOnlyCollection<ClipGone.Entry> gone)
+    {
+        int n;
+        lock (Lock) n = Items.RemoveAll(e => IsErased(e, gone));
+        if (n > 0) Raise();
+    }
+
+    internal static bool IsErased(ClipEntry e, IReadOnlyCollection<ClipGone.Entry> gone) =>
+        !e.Pinned && gone.Any(g => g.Hash == ClipGone.Key(e.Hash) && e.Ts <= g.Ts + ClipGone.ClockSlackMs);
+
+    internal static bool HasUnpinned(string hash)
+    {
+        lock (Lock) return Items.Any(e => !e.Pinned && e.Hash == hash);
+    }
+
+    internal static string HashOf(string mime, byte[] data) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(mime + "\n").Concat(data).ToArray()));
 
     /// <summary>按保存或同步来的文档更新置顶项：别处置顶的加进来，别处取消或删掉的跟着变</summary>

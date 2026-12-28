@@ -147,6 +147,7 @@ public partial class MainWindow : Window
             var devId = Paths.ReadInstallationId();
             DeviceBadgeText.Text = string.IsNullOrWhiteSpace(devId) ? $"v{Paths.AppVersion}" : $"v{Paths.AppVersion} · {devId}";
             DeviceBadgeText.ToolTip = DeviceBadgeText.Text;
+            UndoMoveRow.Visibility = File.Exists(MoveSettings.UndoFile) ? Visibility.Visible : Visibility.Collapsed;
             AboutVersionText.Text = $"v{Paths.AppVersion}";
 
             // 同步与剪贴板总开关
@@ -2304,6 +2305,28 @@ public partial class MainWindow : Window
         });
     }
 
+    private async void UndoMove_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show(this,
+                "设置、主色和短语会换回从别的设备搬过来之前的样子。学过的词已经合在一起，分不开，会留着。\n确定换回去？",
+                "换回搬设置之前的样子", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        await RunExclusiveAsync(async () =>
+        {
+            try
+            {
+                await MoveSettings.UndoAsync(new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1)));
+                LoadAllStateIntoUi();
+                SetStatus("已换回搬设置之前的样子", detail: DateTime.Now.ToString("HH:mm:ss"));
+                ShowToast("已换回去");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"没有换回去：{ex.Message}", isError: true);
+                ShowToast("没有换回去", isError: true);
+            }
+        });
+    }
+
     private async void BackupToCloud_Click(object sender, RoutedEventArgs e)
     {
         var opts = BackupPasswordWindow.AskBackupOptions(this, "备份到云端");
@@ -2772,7 +2795,13 @@ public partial class MainWindow : Window
 
     private async void PairInput_Click(object sender, RoutedEventArgs e)
     {
-        var parsed = PairingWindow.AskInvite(this);
+        var parsed = PairingWindow.AskInvite(this, out var joined);
+        if (joined)
+        {
+            LoadAllStateIntoUi();
+            RefreshClipboardSyncUi();
+            (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
+        }
         if (parsed == null) return;
         if (parsed.Relay != null && SyncInvite.IsSelfHosted(parsed.Relay) &&
             !await RelayDeployer.CheckAddressAsync(parsed.Relay))

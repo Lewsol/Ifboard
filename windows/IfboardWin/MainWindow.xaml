@@ -1085,6 +1085,9 @@
                                     <theme:SettingRow x:Name="UndoLoginRow" Title="换回恢复前的配对和登录" Hint="上次恢复时，配对、同步密码和登录换成了备份里的。点一下换回这台电脑原来的，其他内容不变。" Keywords="撤销 恢复 配对 登录 密码" Visibility="Collapsed">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="换回" Click="UndoLogin_Click" />
                                     </theme:SettingRow>
+                                    <theme:SettingRow x:Name="UndoMoveRow" Title="换回搬设置之前的样子" Hint="配对时从别的设备搬来了设置，不满意可以换回去。学过的词会留着。" Keywords="配对 搬设置 撤回 扫码" Visibility="Collapsed">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="换回去" Click="UndoMove_Click" />
+                                    </theme:SettingRow>
                                 </StackPanel>
                             </Border>
                             <StackPanel x:Name="CloudBackupSection">

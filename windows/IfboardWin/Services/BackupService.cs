@@ -377,6 +377,7 @@ public static class BackupService
                     tempImportDir ??= Path.Combine(syncRoot, $"_backup_import_{Guid.NewGuid():N}");
                     Directory.CreateDirectory(tempImportDir);
                     SettingsSyncEngine.WriteAtomically(Path.Combine(tempImportDir, name), data, 0L);
+                    MoveSettings.PrepareDict(rimeDir, name);
                     userDbCount++;
                 }
                 else if (full.Equals("app/settings.json", StringComparison.OrdinalIgnoreCase))
@@ -516,6 +517,9 @@ public static class BackupService
         }
         return await ImportToRealMachineAsync(zipBytes, progress, ct, restoredSecrets);
     }
+
+    internal static Task<RestoreSummary> ImportZipAsync(byte[] zipBytes, IProgress<string>? progress, CancellationToken ct) =>
+        ImportToRealMachineAsync(zipBytes, progress, ct);
 
     // ---------------------------------------------------------------- 云端备份 / 列表 / 恢复（规格 D）
 

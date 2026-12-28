@@ -250,6 +250,7 @@ public sealed partial class ClipboardSyncService
                         {
                             replaying = false;
                             _relayReady = true;
+                            if (_gonePending) _ = Task.Run(RelaySendGoneAsync);
                             _ = Task.Run(() => FlushOutboxAsync()); // 不能在这里等：送达的应答要靠这个循环读
                         }
                         else if (text == "files")
@@ -366,13 +367,14 @@ public sealed partial class ClipboardSyncService
     private async Task<bool> RelaySendOneAsync(ClientWebSocket ws, PongWaiter pongs, ClipItem item)
     {
         var m = ClipMessage.Of(item.Op,
-            ItemHead(item),
+            [.. ItemHead(item), new("gone", GoneHeader())],
             item.Data);
         var pong = await RelaySendRawAsync(ws, pongs, ClipSyncCrypto.Seal(_keys.Enc, m.Encode()), _cts.Token);
         if (pong == null) return false;
         try
         {
             var ok = await pong.WaitAsync(TimeSpan.FromMilliseconds(8_000 + item.Data.Length / 50), _cts.Token);
+            if (ok) _relayLastHash = HashOf(item);
             if (ok) Log($"sent via relay {item.Mime} {item.Data.Length}B");
             return ok;
         }
@@ -447,7 +449,9 @@ public sealed partial class ClipboardSyncService
     {
         var plain = ClipSyncCrypto.Open(_keys.Enc, sealedData);
         var m = plain == null ? null : ClipMessage.Decode(plain);
-        if (m == null || m.Op is not ("clip" or "hist") || m.Str("from") == _deviceId) return;
+        if (m == null || m.Str("from") == _deviceId) return;
+        NoteGone(m, viaRelay: true);
+        if (m.Op is not ("clip" or "hist")) return;
         MarkRelayDevice(m.Str("from"));
         var ts = m.Long("ts");
         if (NowMs() - ts > (long)CatchUpWindow.TotalMilliseconds) return;

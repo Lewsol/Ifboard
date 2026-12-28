@@ -57,6 +57,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 扫码配对画二维码用（MIT，约 140 KB，没有别的依赖）；1.6 以后要带 System.Drawing.Common，不升 -->
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="IfboardWin.Tests" />
   </ItemGroup>
 

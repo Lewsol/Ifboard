@@ -123,6 +123,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private val clipboardSuggestion = prefs.clipboard.clipboardSuggestion
     private val clipboardItemTimeout = prefs.clipboard.clipboardItemTimeout
     private val clipboardMaskSensitive by prefs.clipboard.clipboardMaskSensitive
+    private val clipboardPasteOnce by prefs.clipboard.clipboardPasteOnce
     private val expandedCandidateStyle by prefs.keyboard.expandedCandidateStyle
     private val expandToolbarByDefault by prefs.keyboard.expandToolbarByDefault
     private val toolbarNumRowOnPassword by prefs.keyboard.toolbarNumRowOnPassword
@@ -181,7 +182,9 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         ClipboardManager.OnClipboardUpdateListener {
             if (!clipboardSuggestion.getValue()) return@OnClipboardUpdateListener
             service.lifecycleScope.launch {
-                if (it.text.isEmpty()) {
+                if (it.text.isEmpty()) { // 提示着的那条被删掉了
+                    if (quickPasteImage != null) return@launch
+                    quickPasteOtp = null
                     isClipboardFresh = false
                 } else {
                     quickPasteImage = null
@@ -193,6 +196,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                     if (otpNow != null && otpNow.code == trimmed) {
                         quickPasteOtp = otpNow
                         idleUi.clipboardUi.showText("验证码 ${otpNow.code}")
+                        idleUi.clipboardUi.showPasteOnce(clipboardPasteOnce)
                     } else {
                         quickPasteOtp = null
                         val display = if (it.sensitive && clipboardMaskSensitive) {
@@ -201,6 +205,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                             it.text.take(42)
                         }
                         idleUi.clipboardUi.showText(display)
+                        idleUi.clipboardUi.showPasteOnce(clipboardPasteOnce && !it.pinned)
                     }
                     isClipboardFresh = true
                     launchClipboardTimeoutJob()
@@ -239,6 +244,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 quickPasteImage = null
                 quickPasteOtp = entry
                 idleUi.clipboardUi.showText("验证码 ${entry.code}")
+                idleUi.clipboardUi.showPasteOnce(clipboardPasteOnce)
                 isClipboardFresh = true
                 launchClipboardTimeoutJob()
                 evalIdleUiState()
@@ -256,6 +262,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             quickPasteOtp = null
             quickPasteImage = image
             idleUi.clipboardUi.showImage(bmp, label)
+            idleUi.clipboardUi.showPasteOnce(false)
             isClipboardFresh = true
             launchClipboardTimeoutJob()
             evalIdleUiState()
@@ -623,6 +630,18 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 quickPasteImage?.let { org.fcitx.fcitx5.android.input.clipboard.ClipboardImages.markQuickSuggestedUsed(it.uri) }
                 quickPasteOtp = null
                 quickPasteImage = null
+                clipboardTimeoutJob?.cancel()
+                clipboardTimeoutJob = null
+                isClipboardFresh = false
+                evalIdleUiState()
+            }
+            clipboardUi.onPasteOnce = {
+                (quickPasteOtp?.code ?: ClipboardManager.lastEntry?.takeIf { !it.pinned }?.text)?.let { text ->
+                    service.commitText(text)
+                    quickPasteOtp?.let { org.fcitx.fcitx5.android.ifboard.SmsCodeHelper.markConsumed(context) }
+                    ClipboardManager.eraseEverywhere(text)
+                }
+                quickPasteOtp = null
                 clipboardTimeoutJob?.cancel()
                 clipboardTimeoutJob = null
                 isClipboardFresh = false

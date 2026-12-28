@@ -48,6 +48,12 @@ internal class ClipOutbox<T>(
         if (pending?.let { ts(it) <= ts(item) } == true) pending = null
     }
 
+    /** 用户删掉了的不再补发 */
+    @Synchronized
+    fun dropIf(gone: (T) -> Boolean) {
+        if (pending?.let(gone) == true) pending = null
+    }
+
     @Synchronized
     fun clear() {
         pending = null
