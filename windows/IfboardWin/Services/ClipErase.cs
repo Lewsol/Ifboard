@@ -49,23 +49,43 @@ public sealed partial class ClipboardSyncService
 
     private static string? GoneHeader() => Gone.Encode() is { Length: > 0 } s ? s : null;
 
-    /// <summary>用户在面板里「粘贴并删除」了这条。剪贴板由调用方等对方粘贴完再清（<see cref="ClearOwnClipboard"/>）</summary>
-    public static void EraseEverywhere(ClipEntry e)
+    /// <summary>对方收到 Ctrl+V 以后才来读剪贴板，等它读完再清</summary>
+    private const int PasteOnceClearDelayMs = 1200;
+
+    /// <summary>放进剪贴板，只用一次：不进 Win+V 的历史，也不上传微软的云剪贴板。返回写完时的剪贴板序号，失败返回 null</summary>
+    internal static uint? CopyOnce(string text) => CopySensitiveText(text) ? _ownSequence : null;
+
+    /// <summary>粘贴 <see cref="CopyOnce"/> 放进去的那条，然后在所有设备上删掉</summary>
+    internal static Task PasteOnceAsync(ClipEntry e, uint wrote, Func<Task> keysUp, Func<bool> atTarget, Action paste) =>
+        PasteOnceAsync(wrote, keysUp, atTarget, paste, () => EraseEverywhere(e),
+            () => Task.Delay(PasteOnceClearDelayMs), GetClipboardSequenceNumber, ClearClipboard);
+
+    internal static async Task PasteOnceAsync(uint wrote, Func<Task> keysUp, Func<bool> atTarget, Action paste, Func<bool> erase,
+        Func<Task> settle, Func<uint> sequence, Action clear)
     {
-        ClipHistory.Remove(e);
-        if (!IsPaired) return;
+        await keysUp();
+        // 等松手的时候可能有别的窗口弹到前面：不能把密码贴给它
+        if (!atTarget()) return;
+        paste();
+        // 没回到原来的窗口就是没贴上，留着
+        if (!atTarget() || !erase()) return;
+        await settle();
+        // 序号变了，就是这期间又粘贴了一条，或者收到、复制了别的
+        if (sequence() == wrote) clear();
+    }
+
+    /// <summary>用户在面板里「粘贴并删除」了这条。刚被别的设备固定的不删，返回 false</summary>
+    private static bool EraseEverywhere(ClipEntry e)
+    {
+        if (!ClipHistory.RemoveUnpinned(e)) return false;
+        if (!IsPaired) return true;
         var now = NowMs();
         // 内容可能是钟比较快的设备发来的，删除的时间不能比它早
         var fresh = Gone.Add([e.Hash], new[] { now, e.Ts, e.SentTs, LoadLastClipTs() }.Max(), now);
-        if (fresh.Count == 0 || Current is not { } svc) return;
+        if (fresh.Count == 0 || Current is not { } svc) return true;
         svc.ForgetGone();
         _ = Task.Run(() => svc.SendGoneAsync(fresh, except: null, relay: true));
-    }
-
-    /// <summary>剪贴板里还是我们刚放的那条就清空；期间用户又复制了别的就不动。界面线程调用</summary>
-    public static void ClearOwnClipboard()
-    {
-        if (GetClipboardSequenceNumber() == _ownSequence) ClearClipboard();
+        return true;
     }
 
     private static void ClearClipboard()
@@ -93,6 +113,10 @@ public sealed partial class ClipboardSyncService
         if (_latest is { } l && IsGone(l)) _latest = null;
     }
 
+    /// <summary>剪贴板里的内容要不要跟着清空。先删历史再问：还留在历史里的，是固定的或者删除以后又复制的</summary>
+    internal static bool ClearsClipboard(string hash, IEnumerable<ClipGone.Entry> gone) =>
+        gone.Any(g => g.Hash == ClipGone.Key(hash)) && !ClipHistory.Contains(hash);
+
     /// <summary>别的设备说有内容删掉了：本机照着删，再转给没连在一起的设备</summary>
     private void NoteGone(ClipMessage m, Session? from = null, bool viaRelay = false)
     {
@@ -106,7 +130,7 @@ public sealed partial class ClipboardSyncService
             {
                 if (!WinForms.Clipboard.ContainsText()) return;
                 var hash = HashOf("text/plain", Encoding.UTF8.GetBytes(WinForms.Clipboard.GetText()));
-                if (fresh.Any(g => g.Hash == ClipGone.Key(hash)) && !ClipHistory.HasUnpinned(hash)) ClearClipboard();
+                if (ClearsClipboard(hash, fresh)) ClearClipboard();
             }
             catch
             {

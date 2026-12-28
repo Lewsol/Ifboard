@@ -297,22 +297,102 @@ public class JoinTests
         Assert.Equal("double_pinyin_flypy", rime.PrimarySchema);
     }
 
-    /// <summary>换回去时，搬来以后才有的文件要拿掉，原来就有的和子文件夹里的不动</summary>
-    [Fact]
-    public void UndoPutsNewFilesAside()
+    /// <summary>搬之前有一个设置、一份词库，搬来以后又多了设置、词库和图标</summary>
+    private sealed class Moved : IDisposable
     {
-        var dir = Directory.CreateTempSubdirectory("ifb-undo").FullName;
-        try
+        private readonly string _root = Directory.CreateTempSubdirectory("ifb-undo").FullName;
+        public string Rime => Path.Combine(_root, "Rime");
+        public string Data => Path.Combine(_root, "Ifboard");
+        public List<string> Before { get; }
+        public List<string> Created { get; }
+        public List<string> Now => [.. MoveSettings.PersonalFiles(Rime, Data).Order(StringComparer.Ordinal)];
+
+        public Moved()
         {
-            File.WriteAllText(Path.Combine(dir, "rime_ice.custom.yaml"), "旧");
-            var before = MoveSettings.PersonalFiles(dir);
-            File.WriteAllText(Path.Combine(dir, "default.custom.yaml"), "新");
-            var created = MoveSettings.PersonalFiles(dir).Except(before).ToList();
-            Assert.Equal(["default.custom.yaml"], created);
-            MoveSettings.SetAside(dir, [.. created, "..\\别处.txt", "没有的.txt"]);
-            Assert.Equal(["rime_ice.custom.yaml"], MoveSettings.PersonalFiles(dir));
-            Assert.Equal("新", File.ReadAllText(Path.Combine(dir, "_backup_before_restore", "default.custom.yaml")));
+            Put(Rime, "rime_ice.custom.yaml", "旧");
+            Put(Data, "dicts/原来的.txt", "旧");
+            Before = Now;
+            Put(Rime, "default.custom.yaml", "新");
+            Put(Rime, "icons/cn.ico", "新");
+            Put(Data, "dicts/搬来的.txt", "新");
+            Created = [.. Now.Except(Before)];
         }
+
+        public static void Put(string dir, string name, string text)
+        {
+            var p = Path.Combine(dir, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+            File.WriteAllText(p, text);
+        }
+
+        public Task Undo(byte[] zip, Func<Task> import) =>
+            MoveSettings.UndoAsync(zip, [.. Created, "..\\别处.txt", "dicts/../../别处.txt", "没有的.txt"], Rime, Data, import);
+
+        public void Dispose() => Directory.Delete(_root, true);
+    }
+
+    private static byte[] ZipOf(string name, string text)
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+        using (var w = new StreamWriter(zip.CreateEntry(name).Open())) w.Write(text);
+        return ms.ToArray();
+    }
+
+    private static readonly byte[] GoodBackup = ZipOf("app/settings.json", "{}");
+
+    /// <summary>换回去时，搬来以后才有的设置、词库和图标要拿掉，原来就有的不动</summary>
+    [Fact]
+    public async Task UndoPutsNewFilesAside()
+    {
+        using var m = new Moved();
+        Assert.Equal(3, m.Created.Count);
+        await m.Undo(GoodBackup, () => Task.CompletedTask);
+        Assert.Equal(m.Before, m.Now);
+        foreach (var n in m.Created) Assert.Equal("新", File.ReadAllText(Path.Combine(m.Rime, "_backup_before_restore", n)));
+    }
+
+    [Fact]
+    public async Task UndoFindsADictThatWasSwitchedOffSince()
+    {
+        using var m = new Moved();
+        File.Move(Path.Combine(m.Data, "dicts", "搬来的.txt"), Path.Combine(m.Data, "dicts", "搬来的.txt.off"));
+        await m.Undo(GoodBackup, () => Task.CompletedTask);
+        Assert.Equal(m.Before, m.Now);
+    }
+
+    [Fact]
+    public async Task FailedUndoChangesNothing()
+    {
+        using var m = new Moved();
+        var now = m.Now;
+        // 存的那份坏了：根本不开始
+        var started = false;
+        await Assert.ThrowsAsync<InvalidDataException>(() => m.Undo(GoodBackup[..^10], () => { started = true; return Task.CompletedTask; }));
+        Assert.False(started);
+        Assert.Equal(now, m.Now);
+        // 换到一半失败：挪走的放回来，还能再试
+        await Assert.ThrowsAsync<IOException>(() => m.Undo(GoodBackup, () =>
+        {
+            Assert.Equal(m.Before, m.Now);
+            throw new IOException("磁盘满了");
+        }));
+        Assert.Equal(now, m.Now);
+        await m.Undo(GoodBackup, () => Task.CompletedTask);
+        Assert.Equal(m.Before, m.Now);
+    }
+
+    [Fact]
+    public void OnlyReadableComputerBackupsAreUsed()
+    {
+        Assert.True(MoveSettings.IsBackup(GoodBackup));
+        Assert.False(MoveSettings.IsBackup([1, 2, 3]));
+        Assert.False(MoveSettings.IsBackup(GoodBackup[..^10]));
+        Assert.False(MoveSettings.IsBackup(ZipOf("app/settings.json", "{ 半截")));
+        Assert.False(MoveSettings.IsBackup(ZipOf("shared_prefs/a.xml", "手机的备份")));
+        // 自己打的包一定认得
+        var dir = Directory.CreateTempSubdirectory("ifb-pack").FullName;
+        try { Assert.True(MoveSettings.IsBackup(BackupService.CreateBackupZipBytes(dir, null, null, new AppSettings()).ZipBytes)); }
         finally { Directory.Delete(dir, true); }
     }
 

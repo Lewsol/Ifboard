@@ -126,6 +126,19 @@ public static class ClipHistory
         if (pinned && e.IsText) PinSync.Record(e.Text, pinned: false, deleted: true);
     }
 
+    /// <summary>「粘贴并删除」用：固定着的不删，返回 false（等粘贴的这会儿里可能刚被别的设备固定）</summary>
+    internal static bool RemoveUnpinned(ClipEntry e)
+    {
+        lock (Lock)
+        {
+            var cur = Items.FirstOrDefault(i => i.Hash == e.Hash);
+            if (cur is { Pinned: true }) return false;
+            if (cur != null) Items.Remove(cur);
+        }
+        Raise();
+        return true;
+    }
+
     public static void TogglePin(ClipEntry e)
     {
         bool pinned;
@@ -150,9 +163,9 @@ public static class ClipHistory
     internal static bool IsErased(ClipEntry e, IReadOnlyCollection<ClipGone.Entry> gone) =>
         !e.Pinned && gone.Any(g => g.Hash == ClipGone.Key(e.Hash) && (e.SentTs > 0 ? e.SentTs : e.Ts) <= g.Ts);
 
-    internal static bool HasUnpinned(string hash)
+    internal static bool Contains(string hash)
     {
-        lock (Lock) return Items.Any(e => !e.Pinned && e.Hash == hash);
+        lock (Lock) return Items.Any(e => e.Hash == hash);
     }
 
     internal static string HashOf(string mime, byte[] data) =>

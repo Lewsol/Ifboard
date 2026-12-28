@@ -309,12 +309,18 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
 
     /**
      * 「粘贴并删除」：本机的记录彻底删掉，系统剪贴板里还是这条就清掉，连着的其他设备也一起删。
-     * 固定的不动
+     * 固定的不动（可能是打开菜单以后，刚被别的设备固定）
      */
     fun eraseEverywhere(text: String) {
-        org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onErased(text)
-        launch { eraseWhere { t, _ -> t == text || t == cleaned(text) } }
+        launch {
+            if (mutex.withLock { pinnedTexts() }.any { it == text || it == cleaned(text) }) return@launch
+            org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onErased(text)
+            eraseWhere { t, _ -> t == text || t == cleaned(text) }
+        }
     }
+
+    private suspend fun pinnedTexts(): Set<String> =
+        if (::clbDao.isInitialized) clbDao.allPinned().map { it.text }.toSet() else emptySet()
 
     /** 彻底删掉没固定的、[match]（内容，复制的时间）说要删的记录，不能撤销 */
     internal suspend fun eraseWhere(match: (String, Long) -> Boolean) = mutex.withLock {
@@ -329,19 +335,20 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
         org.fcitx.fcitx5.android.ifboard.SmsCodeHelper.activePendingOtp(appContext)
             ?.takeIf { match(it.code, it.timestamp) }
             ?.let { org.fcitx.fcitx5.android.ifboard.SmsCodeHelper.markConsumed(appContext) }
-        clearSystemClipboard(match)
+        val pinned = pinnedTexts()
+        clearSystemClipboard(pinned, match)
         // 键盘顶上还提示着这条：收起来
-        if (shown != null && !shown.pinned && match(shown.text, shown.timestamp)) {
+        if (shown != null && !shown.pinned && shown.text !in pinned && match(shown.text, shown.timestamp)) {
             updateLastEntry(ClipboardEntry(text = ""))
             lastEntry = null
         }
     }
 
-    private fun clearSystemClipboard(match: (String, Long) -> Boolean) {
+    private fun clearSystemClipboard(pinned: Set<String>, match: (String, Long) -> Boolean) {
         runCatching {
             val clip = clipboardManager.primaryClip?.takeIf { it.itemCount > 0 } ?: return
             val text = clip.getItemAt(0).text?.toString() ?: return
-            if (!match(text, clip.timestamp()) && !match(cleaned(text), clip.timestamp())) return
+            if (!erasesClip(listOf(text, cleaned(text)), clip.timestamp(), pinned, match)) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) clipboardManager.clearPrimaryClip()
             else clipboardManager.setPrimaryClip(ClipData.newPlainText("", ""))
         }.onFailure { Timber.w(it, "clear system clipboard failed") }
@@ -571,3 +578,7 @@ internal class ManualCopyTracker(private val dedupWindowMs: Long = 2_000L) {
         return false
     }
 }
+
+/** 系统剪贴板里的这条要不要跟着清空；[spellings] 是它的几种写法。本机固定着的正在用，不清 */
+internal fun erasesClip(spellings: List<String>, copiedAt: Long, pinned: Set<String>, match: (String, Long) -> Boolean) =
+    spellings.none { it in pinned } && spellings.any { match(it, copiedAt) }

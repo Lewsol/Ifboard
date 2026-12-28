@@ -943,8 +943,8 @@ public partial class ClipPanelWindow : Window
         if (r == null || _pasting) return;
         var entry = r.Entry;
         once = once && CanPasteOnce(entry);
-        // 只用一次的不进 Win+V 的历史，也不上传微软的云剪贴板
-        if (!(once ? ClipboardSyncService.CopySensitiveText(entry.Text) : ClipboardSyncService.PutOnClipboard(entry)))
+        var wrote = once ? ClipboardSyncService.CopyOnce(entry.Text) : null;
+        if (once ? wrote == null : !ClipboardSyncService.PutOnClipboard(entry))
         {
             StatusText.Text = r.Entry.IsFile ? "文件已不存在" : "写入剪贴板失败，请重试";
             return;
@@ -973,18 +973,11 @@ public partial class ClipPanelWindow : Window
             for (var i = 0; i < 40 && GetForegroundWindow() != target; i++) await Task.Delay(10);
             await Task.Delay(60);
         }
-        // Shift 还按着就成了 Ctrl+Shift+V
-        if (once) await WaitModifiersReleasedAsync();
-        SendCtrlV();
-        // 没回到原来的窗口就是没贴上，留着
-        if (!once || GetForegroundWindow() != target) return;
-        ClipboardSyncService.EraseEverywhere(entry);
-        await Task.Delay(PasteOnceClearDelayMs);
-        ClipboardSyncService.ClearOwnClipboard();
+        if (wrote is { } sequence)
+            // Shift 还按着就成了 Ctrl+Shift+V，先等它松开
+            await ClipboardSyncService.PasteOnceAsync(entry, sequence, WaitModifiersReleasedAsync, () => GetForegroundWindow() == target, SendCtrlV);
+        else SendCtrlV();
     }
-
-    /// <summary>对方收到 Ctrl+V 以后才来读剪贴板，等它读完再清</summary>
-    private const int PasteOnceClearDelayMs = 1200;
 
     /// <summary>
     /// 快捷键带 Alt 时，主键被热键吃掉了，原窗口只看到 Alt 按下又松开，会去激活菜单栏（Office 会冒出一堆字母）。

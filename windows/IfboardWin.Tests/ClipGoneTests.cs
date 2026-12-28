@@ -87,4 +87,74 @@ public class ClipGoneTests
         var gone = items.Select(e => new ClipGone.Entry(ClipGone.Key(e.Hash), T0 + 1)).ToList();
         Assert.Equal(["482913", "在面板里用过"], items.Where(e => ClipHistory.IsErased(e, gone)).Select(e => e.Text));
     }
+
+    // ---------------------------------------------------------------- 粘贴并删除
+
+    /// <summary>假的剪贴板和窗口：每写一次序号加一</summary>
+    private sealed class Desk
+    {
+        public uint Sequence = 7;
+        public bool AtTarget = true, Pinned;
+        public Action DuringKeys = () => { }, DuringSettle = () => { };
+        public readonly List<string> Did = [];
+
+        public async Task<string> PasteOnce()
+        {
+            await ClipboardSyncService.PasteOnceAsync(Sequence,
+                () => { DuringKeys(); return Task.CompletedTask; }, () => AtTarget, () => Did.Add("贴"),
+                () => { if (!Pinned) Did.Add("删"); return !Pinned; },
+                () => { DuringSettle(); return Task.CompletedTask; }, () => Sequence, () => Did.Add("清"));
+            return string.Join(' ', Did);
+        }
+    }
+
+    [Fact]
+    public async Task PasteOnceClearsOnlyItsOwnClipboard()
+    {
+        Assert.Equal("贴 删 清", await new Desk().PasteOnce());
+        // 等的 1.2 秒里又粘贴了一条，或者收到了别的设备的内容
+        var d = new Desk();
+        d.DuringSettle = () => d.Sequence++;
+        Assert.Equal("贴 删", await d.PasteOnce());
+    }
+
+    [Fact]
+    public async Task PasteOnceNeverGoesToAnotherWindow()
+    {
+        var d = new Desk();
+        d.DuringKeys = () => d.AtTarget = false; // 等松手时弹出了别的窗口
+        Assert.Equal("", await d.PasteOnce());
+    }
+
+    [Fact]
+    public async Task PasteOnceKeepsWhatWasJustPinned() => Assert.Equal("贴", await new Desk { Pinned = true }.PasteOnce());
+
+    [Fact]
+    public void PinnedTextStaysInHistoryAndClipboard()
+    {
+        // 历史是全局的，用不会重复的内容；固定走同步来的文档，不写真的固定文件
+        string pinned = "固定 " + Guid.NewGuid(), plain = "普通 " + Guid.NewGuid();
+        static string Hash(string t) => ClipHistory.HashOf("text/plain", Encoding.UTF8.GetBytes(t));
+        static ClipEntry Of(string t) => ClipHistory.Snapshot().Single(e => e.Text == t);
+        foreach (var t in new[] { pinned, plain }) ClipHistory.Add(t, "text/plain", Encoding.UTF8.GetBytes(t), null, "", "电脑", T0);
+        var stale = Of(pinned);
+        var doc = new PinDoc().Pin(pinned, T0);
+        ClipHistory.ApplyPins(doc);
+        try
+        {
+            var gone = new[] { pinned, plain }.Select(t => new ClipGone.Entry(ClipGone.Key(Hash(t)), T0 + 1)).ToList();
+            ClipHistory.Erase(gone);
+            Assert.False(ClipboardSyncService.ClearsClipboard(Hash(pinned), gone));
+            Assert.True(ClipboardSyncService.ClearsClipboard(Hash(plain), gone));
+            Assert.False(ClipboardSyncService.ClearsClipboard(Hash("没删过的"), gone));
+
+            Assert.False(ClipHistory.RemoveUnpinned(stale));
+            Assert.True(Of(pinned).Pinned);
+        }
+        finally
+        {
+            ClipHistory.ApplyPins(doc.Unpin(pinned, deleted: true, T0 + 2));
+        }
+        Assert.False(ClipHistory.Contains(Hash(pinned)));
+    }
 }

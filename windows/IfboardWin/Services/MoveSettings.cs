@@ -217,12 +217,35 @@ internal static partial class MoveSettings
     /// <summary>换到一半失败：有的已经换了，要告诉用户可以换回去</summary>
     public sealed class HalfwayException(Exception inner) : Exception(inner.Message, inner);
 
+    /// <summary>是不是读得出来的电脑版备份：每个文件都读一遍，设置也要能看懂</summary>
+    internal static bool IsBackup(byte[] data)
+    {
+        try
+        {
+            using var zip = new ZipArchive(new MemoryStream(data), ZipArchiveMode.Read);
+            foreach (var e in zip.Entries)
+            {
+                using var s = e.Open();
+                s.CopyTo(Stream.Null);
+            }
+            if (zip.GetEntry("app/settings.json") is not { } entry) return false;
+            using var settings = entry.Open();
+            return JsonSerializer.Deserialize<AppSettings>(settings) != null;
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or JsonException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>用上收到的那份，之前先存一份现在的。返回没能用上的。开始换以后出错抛 <see cref="HalfwayException"/></summary>
     public static Task<List<string>> ApplyAsync(bool full, byte[] data, CancellationToken ct) => AloneAsync(async () =>
     {
+        // 收到的不能用就什么都不动，上一次存的那份也还在
+        if (full && !IsBackup(data)) throw new InvalidDataException("收到的内容不完整或不是电脑版的设置，什么都没有改");
         var got = full ? default : Unzip(data);
         SettingsSyncEngine.WriteAtomically(UndoFile, await BackupAsync(), 0L);
-        var before = PersonalFiles(Paths.RimeUserDir);
+        var before = PersonalFiles(Paths.RimeUserDir, Paths.IfboardDataDir);
         try
         {
             if (!full) return await ApplySharedAsync(got.Prefs, got.Files, ct);
@@ -235,7 +258,7 @@ internal static partial class MoveSettings
         }
         finally
         {
-            File.WriteAllLines(CreatedFile, PersonalFiles(Paths.RimeUserDir).Except(before, StringComparer.OrdinalIgnoreCase));
+            File.WriteAllLines(CreatedFile, PersonalFiles(Paths.RimeUserDir, Paths.IfboardDataDir).Except(before, StringComparer.OrdinalIgnoreCase));
         }
     });
 
@@ -261,19 +284,35 @@ internal static partial class MoveSettings
     /// <summary>搬过来以后才有的设置文件，每行一个名字：备份里没有它们，换回去时要拿掉</summary>
     private static string CreatedFile => Path.Combine(Paths.IfboardDataDir, "before_move.new.txt");
 
-    /// <summary>Rime 文件夹里的个人设置和短语（不进子文件夹）</summary>
-    internal static List<string> PersonalFiles(string dir) => !Directory.Exists(dir) ? [] :
-        Directory.GetFiles(dir).Select(f => Path.GetFileName(f)!)
-            .Where(n => n.EndsWith(".custom.yaml", StringComparison.OrdinalIgnoreCase) || n.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)).ToList();
+    private const string Icons = "icons/", Dicts = "dicts/";
 
-    /// <summary>把搬来的文件挪进备份文件夹，不直接删</summary>
-    internal static void SetAside(string dir, IEnumerable<string> names)
+    /// <summary>Rime 文件夹里的个人设置、短语和图标，还有自己导入的词库（在 Ifboard 的数据文件夹里）</summary>
+    internal static List<string> PersonalFiles(string rimeDir, string dataDir)
     {
-        var keep = Path.Combine(dir, "_backup_before_restore");
-        foreach (var n in names.Intersect(PersonalFiles(dir), StringComparer.OrdinalIgnoreCase).ToList())
+        static IEnumerable<string> In(string dir, string prefix, Func<string, bool> wanted) => !Directory.Exists(dir) ? [] :
+            Directory.GetFiles(dir).Select(f => Path.GetFileName(f)!).Where(wanted).Select(n => prefix + n);
+        return
+        [
+            .. In(rimeDir, "", n => n.EndsWith(".custom.yaml", StringComparison.OrdinalIgnoreCase) || n.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)),
+            .. In(Path.Combine(rimeDir, "icons"), Icons, n => n.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)),
+            .. In(Path.Combine(dataDir, "dicts"), Dicts, UserDictService.IsStored)
+        ];
+    }
+
+    /// <summary>把搬来的文件挪进备份文件夹，不直接删。挪了哪些记在 <paramref name="moved"/> 里</summary>
+    internal static void SetAside(string rimeDir, string dataDir, IEnumerable<string> names, List<(string From, string To)> moved)
+    {
+        var here = PersonalFiles(rimeDir, dataDir).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in names)
         {
-            Directory.CreateDirectory(keep);
-            File.Move(Path.Combine(dir, n), Path.Combine(keep, n), overwrite: true);
+            // 搬来以后开关过的词库，文件名会变
+            var n = !here.Contains(name) && name.StartsWith(Dicts, StringComparison.Ordinal) ? UserDictService.Opposite(name) : name;
+            if (!here.Remove(n)) continue;
+            var from = Path.Combine(n.StartsWith(Dicts, StringComparison.Ordinal) ? dataDir : rimeDir, n);
+            var to = Path.Combine(rimeDir, "_backup_before_restore", n);
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Move(from, to, overwrite: true);
+            moved.Add((from, to));
         }
     }
 
@@ -281,9 +320,32 @@ internal static partial class MoveSettings
     public static async Task UndoAsync(IProgress<string>? progress, CancellationToken ct = default)
     {
         var zip = await File.ReadAllBytesAsync(UndoFile, ct);
-        if (File.Exists(CreatedFile)) SetAside(Paths.RimeUserDir, await File.ReadAllLinesAsync(CreatedFile, ct));
-        await BackupService.ImportZipAsync(zip, progress, ct);
+        var created = File.Exists(CreatedFile) ? await File.ReadAllLinesAsync(CreatedFile, ct) : [];
+        await UndoAsync(zip, created, Paths.RimeUserDir, Paths.IfboardDataDir, () => BackupService.ImportZipAsync(zip, progress, ct));
         File.Delete(CreatedFile);
         File.Delete(UndoFile);
+    }
+
+    /// <summary>没换成就把挪走的放回来，之后还能再试一次</summary>
+    internal static async Task UndoAsync(byte[] zip, IEnumerable<string> created, string rimeDir, string dataDir, Func<Task> import)
+    {
+        if (!IsBackup(zip)) throw new InvalidDataException("之前自动存的那份坏了，读不出来，什么都没有改");
+        var moved = new List<(string From, string To)>();
+        try
+        {
+            SetAside(rimeDir, dataDir, created, moved);
+            await import();
+        }
+        catch
+        {
+            foreach (var (from, to) in moved)
+            {
+                // 备份里的已经放回来了，就不能再放：同一份词库会变成两份
+                if (File.Exists(from) || (UserDictService.IsStored(Path.GetFileName(from)) && File.Exists(UserDictService.Opposite(from)))) continue;
+                try { File.Move(to, from); }
+                catch (IOException) { } // 还在备份文件夹里，没有丢
+            }
+            throw;
+        }
     }
 }
