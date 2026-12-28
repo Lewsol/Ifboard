@@ -43,6 +43,8 @@
     <string name="ifb_route_storage_usage">空間佔用</string>
 
     <string name="ifb_clipboard_keep">剪貼簿記錄保留多久</string>
+    <string name="ifb_paste_once">貼上並刪除</string>
+    <string name="ifb_clipboard_paste_once">顯示「貼上並刪除」按鈕</string>
     <string name="ifb_keep_1h">1 小時</string>
     <string name="ifb_keep_1d">1 天</string>
     <string name="ifb_keep_3d">3 天</string>

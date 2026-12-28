@@ -557,6 +557,14 @@ public static class WebDavService
         return res with { Via = "OneDrive" };
     }
 
+    /// <summary>和放在内存里的「云端」同步一次：手机和电脑配对后搬词库、短语用（见 <see cref="MoveSettings"/>），不影响平时同步的进度</summary>
+    internal static async Task ExchangeAsync(SettingsSyncEngine.IRemoteStore store, CancellationToken ct)
+    {
+        var state = Path.Combine(Path.GetTempPath(), $"ifb-move-{Guid.NewGuid():N}.json");
+        try { await SyncWithStoreAsync(store, state, "", null, ct); }
+        finally { File.Delete(state); }
+    }
+
     /// <summary>词库快照与个人设置的完整同步，Cloudflare / WebDAV / OneDrive 共用（云端布局：&lt;设备号&gt;/*.userdb.txt、_settings/…）</summary>
     private static async Task<SyncResult> SyncWithStoreAsync(
         SettingsSyncEngine.IRemoteStore store,

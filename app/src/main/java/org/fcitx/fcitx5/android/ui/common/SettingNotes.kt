@@ -120,6 +120,7 @@ object SettingNotes {
         "clipboard_keep" to "过期的自动清理，固定的除外",
         "clipboard_suggestion" to "刚复制的内容显示在菜单栏，点一下粘贴",
         "clipboard_item_timeout" to "粘贴提示显示多久",
+        "clipboard_paste_once" to "放在粘贴提示旁边，适合验证码：粘贴后这条在所有连着的设备上都删掉",
         "clipboard_return_after_paste" to "从剪贴板粘贴后自动回到键盘",
         "clipboard_mask_sensitive" to "密码、验证码在列表里用圆点遮住",
         // ---- 表情

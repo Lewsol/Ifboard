@@ -1082,6 +1082,9 @@
                                     <theme:SettingRow Title="从本地文件导入" Hint="保留本机设备号与密钥，清空旧同步进度，导入后第一次同步前会先询问以哪边为准。" Keywords="本地恢复 导入 zip">
                                         <Button x:Name="ImportLocalBackupBtn" Style="{StaticResource GhostButtonStyle}" Content="从本地导入…" Click="ImportLocalBackup_Click" />
                                     </theme:SettingRow>
+                                    <theme:SettingRow x:Name="UndoMoveRow" Title="换回搬设置之前的样子" Hint="配对时从别的设备搬来了设置，不满意可以换回去。学过的词会留着。" Keywords="配对 搬设置 撤回 扫码" Visibility="Collapsed">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="换回去" Click="UndoMove_Click" />
+                                    </theme:SettingRow>
                                 </StackPanel>
                             </Border>
                             <StackPanel x:Name="CloudBackupSection">

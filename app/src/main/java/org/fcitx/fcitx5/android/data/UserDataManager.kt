@@ -143,17 +143,20 @@ object UserDataManager {
         }
     }
 
-    private fun importFrom(src: InputStream, keepUndo: Boolean, onReplace: () -> Unit) = runCatching {
-        if (keepUndo) {
-            // 先写到旁边，完整了再换上：中途失败不会把上一份也弄坏
-            val tmp = File(undoFile.parentFile, undoFile.name + ".tmp")
-            try {
-                tmp.outputStream().use { export(it).getOrThrow() }
-                if (!tmp.renameTo(undoFile)) error("无法保存恢复前的备份")
-            } finally {
-                tmp.delete()
-            }
+    /** 把现在的样子存成 [undoFile] */
+    fun saveUndo() = runCatching {
+        // 先写到旁边，完整了再换上：中途失败不会把上一份也弄坏
+        val tmp = File(undoFile.parentFile, undoFile.name + ".tmp")
+        try {
+            tmp.outputStream().use { export(it).getOrThrow() }
+            if (!tmp.renameTo(undoFile)) error("无法保存恢复前的备份")
+        } finally {
+            tmp.delete()
         }
+    }
+
+    private fun importFrom(src: InputStream, keepUndo: Boolean, onReplace: () -> Unit) = runCatching {
+        if (keepUndo) saveUndo().getOrThrow()
         ZipInputStream(src).use { zipStream ->
             withTempDir { tempDir ->
                 val extracted = zipStream.extract(tempDir)

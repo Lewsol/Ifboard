@@ -40,6 +40,7 @@ public partial class ClipPanelWindow : Window
             {
                 _entry = value;
                 OnPropertyChanged(nameof(PinLabel));
+                OnPropertyChanged(nameof(OnceVisibility));
             }
         }
 
@@ -79,6 +80,7 @@ public partial class ClipPanelWindow : Window
         }
 
         public string PinLabel => _entry.Pinned ? "取消固定" : "固定";
+        public Visibility OnceVisibility => CanPasteOnce(_entry) ? Visibility.Visible : Visibility.Collapsed;
 
         public Visibility TextVisibility => _thumb == null ? Visibility.Visible : Visibility.Collapsed;
         public Visibility ImageVisibility => _thumb != null ? Visibility.Visible : Visibility.Collapsed;
@@ -256,7 +258,7 @@ public partial class ClipPanelWindow : Window
         switch (vk)
         {
             case VkEscape: HidePanel(); break;
-            case VkReturn: Use(SelectedRow()); break;
+            case VkReturn: Use(SelectedRow(), once: shift); break;
             case VkUp: MoveSelection(-1); break;
             case VkDown: MoveSelection(1); break;
             case VkPageUp: MoveSelection(-5); break;
@@ -279,6 +281,7 @@ public partial class ClipPanelWindow : Window
         }
         foreach (var vk in new[] { VkEscape, VkReturn, VkUp, VkDown, VkPageUp, VkPageDown, VkTab, VkLeft, VkRight, VkDelete }) Reg(vk);
         Reg(VkTab, shift: true);
+        Reg(VkReturn, shift: true);
         for (var vk = (int)'A'; vk <= 'Z'; vk++) Reg(vk);
         for (var vk = (int)'0'; vk <= '9'; vk++) Reg(vk);
     }
@@ -604,9 +607,9 @@ public partial class ClipPanelWindow : Window
         var wide = hasPins && side;
         SearchColumn.Width = new GridLength(wide ? 260 : _size == ClipPanelLayout.Small ? 130 : 180);
         KeyHint.Text = wide
-            ? "Enter 粘贴 · ↑↓ 选择 · ←→ 在最近和固定之间切换 · Delete 删除 · 右键固定 · Esc 关闭"
-            : hasPins ? "Enter 粘贴 · ↑↓ 选择 · Tab 切换到固定 · Delete 删除 · 右键固定"
-            : "Enter 粘贴 · ↑↓ 选择 · Delete 删除 · 右键固定 · Esc 关闭";
+            ? "Enter 粘贴 · Shift+Enter 粘贴并删除 · ↑↓ 选择 · ←→ 在最近和固定之间切换 · Delete 删除 · 右键固定 · Esc 关闭"
+            : hasPins ? "Enter 粘贴 · Shift+Enter 粘贴并删除 · ↑↓ 选择 · Tab 切换到固定 · Delete 删除 · 右键固定"
+            : "Enter 粘贴 · Shift+Enter 粘贴并删除 · ↑↓ 选择 · Delete 删除 · 右键固定 · Esc 关闭";
         if (live) ResizeInPlace();
     }
 
@@ -931,15 +934,22 @@ public partial class ClipPanelWindow : Window
 
     // ---------------------------------------------------------------- actions
 
-    private async void Use(Row? r)
+    /// <summary>能「粘贴并删除」的：没固定的文字</summary>
+    internal static bool CanPasteOnce(ClipEntry e) => e.IsText && !e.Pinned;
+
+    /// <summary>粘贴选中的一条；once = 粘贴完就在所有设备上删掉（固定的、图片和文件照常粘贴，不删）</summary>
+    private async void Use(Row? r, bool once = false)
     {
         if (r == null || _pasting) return;
-        if (!ClipboardSyncService.PutOnClipboard(r.Entry))
+        var entry = r.Entry;
+        once = once && CanPasteOnce(entry);
+        // 只用一次的不进 Win+V 的历史，也不上传微软的云剪贴板
+        if (!(once ? ClipboardSyncService.CopySensitiveText(entry.Text) : ClipboardSyncService.PutOnClipboard(entry)))
         {
             StatusText.Text = r.Entry.IsFile ? "文件已不存在" : "写入剪贴板失败，请重试";
             return;
         }
-        ClipHistory.Touch(r.Entry);
+        if (!once) ClipHistory.Touch(entry);
         var (target, targetPid) = (_target, _targetPid);
         // 先藏起来；热键多占一小会儿，等 Enter 松开，免得按得久一点就往原窗口里打进回车
         _pasting = true;
@@ -953,7 +963,7 @@ public partial class ClipPanelWindow : Window
         if (target == IntPtr.Zero) return;
         if (Elevation.BlocksInput(targetPid))
         {
-            (System.Windows.Application.Current as App)?.ShowTrayNotification("已复制，请自己按 Ctrl+V", "这个窗口是用管理员身份打开的，Windows 不允许 Ifboard 替你粘贴。");
+            (System.Windows.Application.Current as App)?.ShowTrayNotification("已复制，请自己按 Ctrl+V", "这个窗口是用管理员身份打开的，Windows 不允许 Ifboard 替你粘贴。" + (once ? "这条还没有删除。" : ""));
             return;
         }
         if (GetForegroundWindow() != target)
@@ -963,8 +973,18 @@ public partial class ClipPanelWindow : Window
             for (var i = 0; i < 40 && GetForegroundWindow() != target; i++) await Task.Delay(10);
             await Task.Delay(60);
         }
+        // Shift 还按着就成了 Ctrl+Shift+V
+        if (once) await WaitModifiersReleasedAsync();
         SendCtrlV();
+        // 没回到原来的窗口就是没贴上，留着
+        if (!once || GetForegroundWindow() != target) return;
+        ClipboardSyncService.EraseEverywhere(entry);
+        await Task.Delay(PasteOnceClearDelayMs);
+        ClipboardSyncService.ClearOwnClipboard();
     }
+
+    /// <summary>对方收到 Ctrl+V 以后才来读剪贴板，等它读完再清</summary>
+    private const int PasteOnceClearDelayMs = 1200;
 
     /// <summary>
     /// 快捷键带 Alt 时，主键被热键吃掉了，原窗口只看到 Alt 按下又松开，会去激活菜单栏（Office 会冒出一堆字母）。
@@ -1002,6 +1022,8 @@ public partial class ClipPanelWindow : Window
     private void List_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => Use(RowOf(e.OriginalSource));
 
     private void List_MouseRightButtonUp(object sender, MouseButtonEventArgs e) => TogglePin(RowOf(e.OriginalSource));
+
+    private void RowOnce_Click(object sender, RoutedEventArgs e) => Use(RowOf(sender), once: true);
 
     private void RowPin_Click(object sender, RoutedEventArgs e) => TogglePin(RowOf(sender));
 

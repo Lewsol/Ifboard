@@ -23,6 +23,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.addCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
@@ -49,6 +50,7 @@ import org.fcitx.fcitx5.android.ifboard.WebDavSecret
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipRelay
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.ifboard.clipsync.CloudDrive
+import org.fcitx.fcitx5.android.ifboard.clipsync.JoinTicket
 import org.fcitx.fcitx5.android.ifboard.clipsync.RelayDeployer
 import org.fcitx.fcitx5.android.ifboard.clipsync.SyncInvite
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
@@ -74,6 +76,11 @@ class SyncSetupActivity : AppCompatActivity() {
     /** 粘贴来的配对码。选好同步方式、连通之后才换上，中途退出时原来的配对不变 */
     private var pendingCode: String? = null
     private var verifiedServer: String? = null
+
+    /** 扫码加入成功后，这个向导就做完了 */
+    private val join = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == RESULT_OK) finish()
+    }
 
     private val sp by lazy { PreferenceManager.getDefaultSharedPreferences(this) }
     private val http by lazy {
@@ -198,25 +205,31 @@ class SyncSetupActivity : AppCompatActivity() {
             "让手机、电脑和平板互通剪贴板、词库和文件。大约要 5 分钟。"
         )
         if (ClipSync.isPaired()) {
-            ui.card(column, "再加一台设备", "显示这台设备的配对信息，在新设备上粘贴就能加入") { go(Step.Done) }
+            ui.card(column, "再加一台设备", "新设备扫一下二维码就能加入，也可以复制配对信息") { go(Step.Done) }
             ui.card(column, "修改同步方式", "现在用的是 ${SyncPlan.method().label}。换方式不会删掉已经填好的内容，配对信息也不变") { go(Step.Method) }
             ui.card(column, "加入别的设备", "改用另一台设备的配对信息，本机原来的配对会失效") { go(Step.Join) }
         } else {
-            ui.card(column, "这是第一台设备", "从头设置。之后别的设备只要粘贴一串配对信息") { go(Step.Method) }
-            ui.card(column, "我已经在别的设备上设置过", "把那台设备的配对信息粘贴到这里") { go(Step.Join) }
+            ui.card(column, "这是第一台设备", "从头设置。之后别的设备扫一下二维码就能加入") { go(Step.Method) }
+            ui.card(column, "我已经在别的设备上设置过", "扫那台设备上的二维码，或者粘贴配对信息") { go(Step.Join) }
         }
     }
 
     private fun join() {
         ui.heading(
-            column, "粘贴配对信息",
-            "在已经设置好的设备上打开「同步与传输 → 同步设置向导 → 再加一台设备」，复制那里的配对信息。" +
-                "只有 24 位配对码也可以。"
+            column, "加入别的设备",
+            "在已经设置好的设备上打开「同步与传输 → 同步设置向导 → 再加一台设备」，然后选一种办法。"
         )
+        ui.card(column, "扫一扫", "扫那台设备上的二维码，不用打字。画面只在这台手机上认码，不保存") { join.launch(JoinActivity.scan(this)) }
+        ui.card(column, "让那台手机来扫这台", "在这里显示二维码，用那台手机扫") { join.launch(JoinActivity.show(this, gives = false)) }
+        ui.label(column, "也可以把那里的配对信息复制过来，粘贴到这里。只有 24 位配对码也行。")
         val edit = ui.edit(column, "配对信息", secret = true)
         pasteButton(edit)
         val status = ui.status(column)
         ui.button(column, "加入", primary = true) {
+            if (JoinTicket.looksLike(edit.text.toString())) {
+                join.launch(JoinActivity.ticket(this, edit.text.toString()))
+                return@button
+            }
             val info = SyncInvite.parse(edit.text.toString())
             if (info == null && SyncInvite.isDeviceId(edit.text.toString())) {
                 ui.show(status, "这是设备号，不是配对信息。请在那台设备上点「复制配对信息」，再粘贴到这里", error = true)
@@ -580,10 +593,13 @@ class SyncSetupActivity : AppCompatActivity() {
         )
         ClipSync.pairingCode()?.let { code ->
             val invite = SyncInvite.format(code, ClipSync.relayUrl()?.let { ClipRelay.web(it) })
-            ui.label(column, "在其他设备上打开 Ifboard 的同步设置向导，选「我已经在别的设备上设置过」，粘贴下面的配对信息。" +
+            ui.label(column, "再加一台设备")
+            ui.card(column, "显示二维码", "新手机扫一下就能加入，扫完还能把设置搬过去") { startActivity(JoinActivity.show(this, gives = true)) }
+            ui.card(column, "扫一扫", "新电脑、新手机上也能显示二维码，用这台来扫") { startActivity(JoinActivity.scan(this)) }
+            ui.label(column, "扫不了的，在新设备上打开 Ifboard 的同步设置向导，选「我已经在别的设备上设置过」，粘贴下面的配对信息。" +
                 if (main == SyncPlan.Method.WebDav || main == SyncPlan.Method.OneDrive) "然后在那台设备上也选 ${main.label}，登录同一个账号。" else "")
             ui.card(column, "配对信息", invite)
-            ui.button(column, "复制配对信息", primary = true) { copySecret(invite) }
+            ui.button(column, "复制配对信息", primary = true) { copySecret(this, invite) }
             ui.label(column, "拿到它的人能看到你同步的内容，只发给自己的设备。")
         }
         ui.label(column, "要同步什么")
@@ -660,18 +676,6 @@ class SyncSetupActivity : AppCompatActivity() {
         }
     }
 
-    private fun copySecret(text: String) {
-        val clip = ClipData.newPlainText("Ifboard", text)
-        clip.description.extras = PersistableBundle().apply {
-            putBoolean(
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ClipDescription.EXTRA_IS_SENSITIVE
-                else "android.content.extra.IS_SENSITIVE", true
-            )
-        }
-        clipboard.setPrimaryClip(clip)
-        toast("已复制")
-    }
-
     private fun open(url: String) {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             .onFailure { toast("没有找到浏览器") }
@@ -703,6 +707,19 @@ class SyncSetupActivity : AppCompatActivity() {
             }
 
             return steps
+        }
+
+        /** 复制配对信息：标成敏感内容，系统不显示预览，剪贴板历史和同步也不收 */
+        internal fun copySecret(ctx: android.content.Context, text: String) {
+            val clip = ClipData.newPlainText("Ifboard", text)
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ClipDescription.EXTRA_IS_SENSITIVE
+                    else "android.content.extra.IS_SENSITIVE", true
+                )
+            }
+            (ctx.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+            Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show()
         }
 
         fun intent(ctx: android.content.Context, open: String? = null): Intent =

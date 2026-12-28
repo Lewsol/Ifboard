@@ -424,6 +424,9 @@ public static class BackupService
         return await ImportToRealMachineAsync(zipBytes, progress, ct);
     }
 
+    internal static Task<RestoreSummary> ImportZipAsync(byte[] zipBytes, IProgress<string>? progress, CancellationToken ct) =>
+        ImportToRealMachineAsync(zipBytes, progress, ct);
+
     // ---------------------------------------------------------------- 云端备份 / 列表 / 恢复（规格 D）
 
     /// <summary>上传备份包到任意 IRemoteStore 的 _backups/ 并按每台设备最多 3 份执行清理（便于单元测试）</summary>

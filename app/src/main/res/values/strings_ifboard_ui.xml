@@ -59,6 +59,8 @@
     <string name="ifb_route_storage_usage">Storage usage</string>
 
     <string name="ifb_clipboard_keep">Keep clipboard history for</string>
+    <string name="ifb_paste_once">Paste and delete</string>
+    <string name="ifb_clipboard_paste_once">Show \"Paste and delete\"</string>
     <string name="ifb_keep_1h">1 hour</string>
     <string name="ifb_keep_1d">1 day</string>
     <string name="ifb_keep_3d">3 days</string>

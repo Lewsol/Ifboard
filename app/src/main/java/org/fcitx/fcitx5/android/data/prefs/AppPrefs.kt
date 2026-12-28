@@ -646,6 +646,9 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             Int.MAX_VALUE,
             "s"
         ) { clipboardListening.getValue() && clipboardSuggestion.getValue() }
+        val clipboardPasteOnce = switch(
+            R.string.ifb_clipboard_paste_once, "clipboard_paste_once", false
+        ) { clipboardListening.getValue() && clipboardSuggestion.getValue() }
         val clipboardReturnAfterPaste = switch(
             R.string.clipboard_return_after_paste, "clipboard_return_after_paste", false
         ) { clipboardListening.getValue() }

@@ -192,8 +192,8 @@ public sealed class SyncWizardWindow : Window
 
         _body.Children.Add(MakeChoiceCard(
             "加入已有设备",
-            "手机或其他电脑已经配好同步了，直接粘贴那台设备上的配对信息就能连上。",
-            "粘贴配对信息",
+            "手机或其他电脑已经配好同步了，用手机扫一下二维码，或者粘贴配对信息就能连上。",
+            "加入",
             primary: false,
             onClick: () => ShowStep(Step.JoinInvite)));
 
@@ -203,8 +203,15 @@ public sealed class SyncWizardWindow : Window
     private void BuildJoinInviteStep()
     {
         _stepBadge.Text = "第 1 步 · 加入已有设备";
-        _titleText.Text = "粘贴已有设备的配对信息";
+        _titleText.Text = "加入已有的设备";
         _subtitleText.Text = "在手机或另一台电脑的「Ifboard → 同步 → 查看配对信息」里复制内容粘贴进来。带地址时会自动选择对应的中继。只有配对码也认。";
+
+        _body.Children.Add(MakeChoiceCard(
+            "让手机来扫",
+            "在这里显示二维码，用已经设置好的手机扫一下，再在手机上点「允许」。",
+            "显示二维码",
+            primary: true,
+            onClick: () => { if (JoinWindow.ShowCode(this, gives: false)) FinishJoined(); }));
 
         var box = MakeTextBox("", mono: true);
         InputMethod.SetIsInputMethodEnabled(box, false);
@@ -222,6 +229,11 @@ public sealed class SyncWizardWindow : Window
         AddFooterButton("上一步", primary: false, isCancel: false, onClick: () => ShowStep(Step.Role));
         AddFooterButton("保存并继续", primary: true, isCancel: false, onClick: async () =>
         {
+            if (JoinTicket.LooksLike(box.Text))
+            {
+                if (JoinWindow.UseTicket(this, box.Text)) FinishJoined();
+                return;
+            }
             var parsed = SyncInvite.Parse(box.Text);
             if (parsed == null)
             {
@@ -260,6 +272,13 @@ public sealed class SyncWizardWindow : Window
         });
 
         Dispatcher.BeginInvoke(() => box.Focus());
+    }
+
+    /// <summary>扫码加入时已经全部设好，向导不用再往下走</summary>
+    private void FinishJoined()
+    {
+        _changed = true;
+        Close();
     }
 
     // ---------------------------------------------------------------- 第 2 步：主同步方式
@@ -997,13 +1016,17 @@ public sealed class SyncWizardWindow : Window
                 (_, e) => { e.CanExecute = true; e.Handled = true; }));
 
             var copyBtn = MakeButton(hasRelay ? "复制配对信息" : "复制配对码", primary: false);
-            copyBtn.HorizontalAlignment = HorizontalAlignment.Left;
-            copyBtn.Margin = new Thickness(0, 6, 0, 0);
+            copyBtn.Margin = new Thickness(10, 0, 0, 0);
+            var qrBtn = MakeButton("显示二维码", primary: false);
+            qrBtn.Click += (_, _) => JoinWindow.ShowCode(this, gives: true);
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+            btns.Children.Add(qrBtn);
+            btns.Children.Add(copyBtn);
             copyBtn.Click += (_, _) => DoCopy();
 
             col.Children.Add(box);
             col.Children.Add(copyHint);
-            col.Children.Add(copyBtn);
+            col.Children.Add(btns);
             card.Child = col;
             _body.Children.Add(card);
         }

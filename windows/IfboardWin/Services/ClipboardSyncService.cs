@@ -621,7 +621,7 @@ public sealed partial class ClipboardSyncService : IDisposable
 
             Interlocked.Increment(ref _copySeq);
             var self = EnsureDeviceId();
-            var item = new ClipItem(NewId(), mime, bytes, NowMs(), self);
+            var item = new ClipItem(NewId(), mime, bytes, Gone.TsForCopy(hash, NowMs()), self);
             ClipHistory.Add(item.Id, mime, bytes, null, self, SelfName, item.Ts);
             if (Current is not { } svc || !Features.ClipSyncActive()) return Task.CompletedTask;
 
@@ -865,6 +865,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         if (string.IsNullOrEmpty(id) || body.Length == 0 || body.Length > MaxLanItem) return;
         if (!_seenIds.TryAdd(id, NowMs())) return;
         TrimSeen();
+        if (Gone.Covers(HashOf(m.Str("file") != null ? "file" : mime, body), m.Long("ts"))) return; // 用户在别处删掉了
         var hist = m.Op == "hist";
         if (!hist) NoteClipTs(m.Long("ts"));
         _lastRemoteChangeUtc = DateTime.UtcNow;
@@ -1083,7 +1084,8 @@ public sealed partial class ClipboardSyncService : IDisposable
             }
             await SendAsync(ss, ClipMessage.Of("hello",
                 [new("s", ss.SNonce), new("from", _deviceId), new("name", DeviceName), new("plat", "windows"), new("ver", 2),
-                 new("hist", 1), new("pins", PinSync.On ? PinSync.Doc.Digest : null)]), ct);
+                 new("hist", 1), new("pins", PinSync.On ? PinSync.Doc.Digest : null),
+                 new("gone", GoneHeader())]), ct);
 
             // 必须回显本次会话随机数，解密失败直接断开
             var first = await ReadMsgAsync(ss, hs.Token);
@@ -1120,6 +1122,8 @@ public sealed partial class ClipboardSyncService : IDisposable
             UpdateIdleStatus();
             OnDevicesChanged();
 
+            NoteGone(first, ss);
+
             // 补发这台设备错过的内容，规则见 ClipBatch.Missed
             var last = first.Str("last");
             var peerFrom = first.Str("from");
@@ -1154,6 +1158,9 @@ public sealed partial class ClipboardSyncService : IDisposable
                         break;
                     case "ack":
                         if (m.Str("id") is { } aid && ss.PendingAcks.TryGetValue(aid, out var tcs)) tcs.TrySetResult();
+                        break;
+                    case "gone":
+                        NoteGone(m, ss);
                         break;
                     case "pins":
                         if (PinSync.On && PinDoc.Decode(m.Body) is { } pins)
@@ -1485,12 +1492,13 @@ public sealed partial class ClipboardSyncService : IDisposable
         }
     }
 
-    private void ScheduleDavPut(ClipItem item)
+    /// <summary>把最近几条放到网盘上；item 是刚复制的那条，删除内容以后重写时为 null</summary>
+    private void ScheduleDavPut(ClipItem? item)
     {
         if (_http == null) return;
-        if (item.Data.Length > MaxDavItem && item.File == null && item.Mime.StartsWith("image/", StringComparison.Ordinal))
+        if (item != null && item.Data.Length > MaxDavItem && item.File == null && item.Mime.StartsWith("image/", StringComparison.Ordinal))
             item = ShrinkImageForDav(item) ?? item;
-        if (item.Data.Length > MaxDavItem)
+        if (item != null && item.Data.Length > MaxDavItem)
         {
             Log($"dav put skipped: {item.Mime} {item.Data.Length}B over limit");
             SetStatus("手机不在局域网，内容超过 20 MB，未经 WebDAV 同步");
@@ -1503,23 +1511,24 @@ public sealed partial class ClipboardSyncService : IDisposable
         {
             try
             {
-                await Task.Delay(1500, cts.Token); // 连续复制只上传最后一次
+                if (item != null) await Task.Delay(1500, cts.Token); // 连续复制只上传最后一次
                 // 网盘里放最近几条（从旧到新），在外面的设备能补收错过的内容
                 List<ClipItem> recent;
-                lock (_historyLock) recent = _history.Where(h => h.Id != item.Id).ToList();
-                recent.Add(item);
+                lock (_historyLock) recent = _history.Where(h => h.Id != item?.Id).ToList();
+                if (item != null && !IsGone(item)) recent.Add(item); // 等着上传的这会儿里可能被用户删掉了
                 var cutoff = NowMs() - (long)CatchUpWindow.TotalMilliseconds;
-                recent = recent.Where(h => h.Ts >= cutoff || h.Id == item.Id).ToList();
+                recent = recent.Where(h => h.Ts >= cutoff || h.Id == item?.Id).ToList();
                 while (recent.Count > 1 && recent.Sum(h => h.Data.Length) > MaxDavItem) recent.RemoveAt(0);
-                var msg = ClipMessage.Of("batch", [new("ts", NowMs()), new("from", _deviceId), new("n", recent.Count)],
+                var msg = ClipMessage.Of("batch", [new("ts", NowMs()), new("from", _deviceId), new("n", recent.Count), new("gone", GoneHeader())],
                     ClipMessage.EncodeBatch(recent.Select(h => ClipMessage.Of(h.Op,
                         ItemHead(h),
                         h.Data))));
                 await _davLock.WaitAsync(cts.Token);
                 try { await WebDavService.ClipPutWithLockFallbackAsync(_http, _dav, ClipFileName, ClipSyncCrypto.Seal(_keys.Enc, msg.Encode()), cts.Token); }
                 finally { _davLock.Release(); }
-                SetStatus("已通过 WebDAV 同步（手机不在局域网）");
-                Log($"dav put {item.Mime} {item.Data.Length}B");
+                _davHashes = recent.Select(HashOf).ToArray();
+                if (item != null) SetStatus("已通过 WebDAV 同步（手机不在局域网）");
+                Log($"dav put {recent.Count} item(s)");
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -1566,6 +1575,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                     var plain = bytes == null ? null : ClipSyncCrypto.Open(_keys.Enc, bytes);
                     var m = plain == null ? null : ClipMessage.Decode(plain);
                     if (m == null) continue;
+                    NoteGone(m);
                     // 兼容旧格式（单条 clip）与新格式（batch：最近几条，从旧到新）
                     var items = m.Op == "batch" ? ClipMessage.DecodeBatch(m.Body) : m.Op is "clip" or "hist" ? [m] : [];
                     foreach (var it in items.Where(x => x.Op is "clip" or "hist"))

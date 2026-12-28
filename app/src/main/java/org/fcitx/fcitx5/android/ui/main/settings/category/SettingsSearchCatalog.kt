@@ -2047,6 +2047,15 @@ object SettingsSearchCatalog {
             keywords = "剪贴板 超时 保留时间 自动隐藏 timeout"
         ),
         SearchableSettingItem(
+            id = "clip_paste_once",
+            category = SettingsCategory.Clipboard,
+            sectionTitle = "历史记录",
+            title = "显示「粘贴并删除」按钮",
+            subtitle = "放在粘贴提示旁边，粘贴后这条在所有连着的设备上都删掉",
+            targetKey = "clipboard_paste_once",
+            keywords = "粘贴并删除 一次性 验证码 阅后即焚 自动删除 paste once delete ztbsc yzm"
+        ),
+        SearchableSettingItem(
             id = "sync_local_clip_return",
             category = SettingsCategory.Clipboard,
             sectionTitle = "历史记录",
@@ -2493,7 +2502,7 @@ object SettingsSearchCatalog {
     )
 
     private val clipboardKeys = setOf(
-        "clipboard_limit", "clipboard_suggestion", "clipboard_item_timeout", "clipboard_return_after_paste",
+        "clipboard_limit", "clipboard_suggestion", "clipboard_item_timeout", "clipboard_paste_once", "clipboard_return_after_paste",
         "clipboard_mask_sensitive", "ifb_sync_clear_clipboard"
     )
 

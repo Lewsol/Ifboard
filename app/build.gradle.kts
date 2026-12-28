@@ -120,6 +120,8 @@ dependencies {
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     // Ifboard: WebDAV sync and GitHub update check
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Ifboard: 扫码配对的二维码生成和识别（Apache-2.0，约 600 KB，没有别的依赖）
+    implementation("com.google.zxing:core:3.5.3")
     implementation(libs.arrow.core)
     implementation(libs.arrow.functions)
     implementation(libs.imagecropper)

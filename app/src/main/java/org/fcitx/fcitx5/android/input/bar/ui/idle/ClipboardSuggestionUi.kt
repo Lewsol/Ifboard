@@ -15,7 +15,6 @@ import splitties.dimensions.dp
 import splitties.resources.drawable
 import splitties.views.dsl.constraintlayout.after
 import splitties.views.dsl.constraintlayout.before
-import splitties.views.dsl.constraintlayout.centerInParent
 import splitties.views.dsl.constraintlayout.centerVertically
 import splitties.views.dsl.constraintlayout.constraintLayout
 import splitties.views.dsl.constraintlayout.endOfParent
@@ -30,6 +29,7 @@ import splitties.views.dsl.core.matchParent
 import splitties.views.dsl.core.textView
 import splitties.views.dsl.core.verticalMargin
 import splitties.views.dsl.core.wrapContent
+import splitties.views.horizontalPadding
 import splitties.views.imageDrawable
 
 class ClipboardSuggestionUi(override val ctx: Context, private val theme: Theme) : Ui {
@@ -90,13 +90,52 @@ class ClipboardSuggestionUi(override val ctx: Context, private val theme: Theme)
         setOnClickListener { onDismiss?.invoke() }
     }
 
+    /** 粘贴，然后把这条删掉。设置里打开才有 */
+    var onPasteOnce: (() -> Unit)? = null
+
+    private val onceButton = CustomGestureView(ctx).apply {
+        val label = ctx.getString(R.string.ifb_paste_once)
+        contentDescription = label
+        add(textView {
+            text = label
+            textSize = 13f
+            isSingleLine = true
+            setTextColor(theme.genericActiveForegroundColor)
+            horizontalPadding = dp(12)
+            gravity = android.view.Gravity.CENTER
+        }, lParams(wrapContent, matchParent))
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dp(24).toFloat()
+            setColor(theme.genericActiveBackgroundColor)
+        }
+        foreground = pressRipple(theme.keyPressHighlightColor)
+        clipToOutline = true
+        visibility = android.view.View.GONE
+        setOnClickListener { onPasteOnce?.invoke() }
+    }
+
+    /** 按钮出现时文字让出一点位置，窄屏上才排得下 */
+    fun showPasteOnce(on: Boolean) {
+        onceButton.visibility = if (on) android.view.View.VISIBLE else android.view.View.GONE
+        text.maxWidth = ctx.dp(if (on) 96 else 168)
+    }
+
     override val root = constraintLayout {
         add(suggestionView, lParams(wrapContent, matchConstraints) {
-            centerInParent()
+            startOfParent()
+            before(onceButton)
+            horizontalChainStyle = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.CHAIN_PACKED
+            centerVertically()
             verticalMargin = dp(4)
         })
-        add(closeButton, lParams(dp(36), dp(36)) {
+        add(onceButton, lParams(wrapContent, dp(30)) {
             after(suggestionView)
+            endOfParent()
+            centerVertically()
+            marginStart = dp(4)
+        })
+        add(closeButton, lParams(dp(36), dp(36)) {
+            after(onceButton)
             centerVertically()
         })
     }

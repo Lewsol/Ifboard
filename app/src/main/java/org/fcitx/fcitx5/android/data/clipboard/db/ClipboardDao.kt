@@ -90,6 +90,9 @@ interface ClipboardDao {
     @Query("UPDATE ${ClipboardEntry.TABLE_NAME} SET deleted=0 WHERE id in (:ids) AND deleted=1")
     suspend fun undoDelete(vararg ids: Int)
 
+    @Query("DELETE FROM ${ClipboardEntry.TABLE_NAME} WHERE id in (:ids)")
+    suspend fun erase(vararg ids: Int)
+
     @Query("DELETE FROM ${ClipboardEntry.TABLE_NAME} WHERE deleted=1")
     suspend fun realDelete()
 }
