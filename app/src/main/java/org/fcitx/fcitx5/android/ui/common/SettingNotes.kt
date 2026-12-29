@@ -37,6 +37,7 @@ object SettingNotes {
         "ifb_landscape_floating" to "手机横过来，键盘就变成悬浮的小窗口，玩游戏、发弹幕时少挡画面",
         "ifb_landscape_floating_remember" to "上次横屏时停靠了，下次就还是停靠；关着就每次横过来都悬浮",
         "ifb_lang_key_words" to "现在打的那种字大一些，看一眼就知道是中文还是英文",
+        "ifb_symbol_page_picker" to "在空格左边，点它打开分类符号面板",
         "ifb_split_symbol_key" to "「?123」变成「符」和「123」，各去各的键盘",
         "ifb_number_key_first" to "分成两个键后，左下角放「123」，右边放「符」",
         "ifb_split_key_shape" to "分成两个键后，「符」和「123」是圆的还是方的。九键不受影响",

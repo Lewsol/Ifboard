@@ -330,6 +330,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         prefs.keyboard.candidateFontSize,
         prefs.keyboard.candidateWeight,
         prefs.keyboard.candidateShowPinyin,
+        // ?123 页只建一次、一直留着，不重建就还是旧的排法
+        prefs.keyboard.symbolPagePicker,
     )
 
     /** 设置页里「试打」弹着键盘时，改了这些马上重建键盘；没弹着的话下次弹出自己会按新的来 */

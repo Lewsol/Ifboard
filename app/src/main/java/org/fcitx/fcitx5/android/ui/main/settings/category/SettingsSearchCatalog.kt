@@ -1018,6 +1018,15 @@ object SettingsSearchCatalog {
             keywords = "符号 数字 九宫格 分开 拆开 ?123 fh sz fk"
         ),
         SearchableSettingItem(
+            id = "symbol_page_picker",
+            category = SettingsCategory.Keys,
+            sectionTitle = "最下面一排",
+            title = "?123 页显示「符」键",
+            subtitle = "在空格左边，点它打开分类符号面板",
+            targetKey = "ifb_symbol_page_picker",
+            keywords = "符号 符键 符号面板 数字页 ?123 隐藏 关闭 空格 fh fhmb"
+        ),
+        SearchableSettingItem(
             id = "number_key_first",
             category = SettingsCategory.Keys,
             sectionTitle = "最下面一排",

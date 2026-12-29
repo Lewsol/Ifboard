@@ -174,5 +174,6 @@
     <string name="ifb_email_suffix">打出 @ 后提示邮箱后缀</string>
     <string name="ifb_route_email_suffix">邮箱后缀</string>
     <string name="ifb_symbol_page_chinese">打中文时 ?123 页出中文标点</string>
+    <string name="ifb_symbol_page_picker">\?123 页显示「符」键</string>
     <string name="ifb_restoring">正在恢复，可能要等半分钟</string>
 </resources>

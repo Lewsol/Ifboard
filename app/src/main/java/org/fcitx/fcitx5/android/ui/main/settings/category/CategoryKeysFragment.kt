@@ -59,7 +59,7 @@ class CategoryKeysFragment : CategoryPreferenceFragment(AppPrefs.getInstance().k
                 key = "ifb_keys_bottom_row", titleRes = R.string.ifb_route_bottom_row,
                 summary = "拖动换顺序，也能调每个键的宽度"
             ) { navigateWithAnim(SettingsRoute.BottomRow) }
-            addManaged(kb, "ifb_split_symbol_key", SHAPE, "ifb_return_long_press")
+            addManaged(kb, "ifb_split_symbol_key", SHAPE, "ifb_symbol_page_picker", "ifb_return_long_press")
             findPreference<Preference>(SHAPE)?.isVisible = split.getValue()
         }
     }

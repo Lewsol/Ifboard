@@ -434,6 +434,9 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             if (!sharedPreferences.contains(symbolPageChinese.key)) symbolPageChinese.setValue(!usedBefore)
         }
 
+        /** 「?123」页空格左边的「符」，去分类符号面板 */
+        val symbolPagePicker = switch(R.string.ifb_symbol_page_picker, "ifb_symbol_page_picker", false)
+
         /** 打出 @ 后提示常用的邮箱后缀 */
         val emailSuffix = switch(R.string.ifb_email_suffix, "ifb_email_suffix", false)
         val showLangSwitchKey =

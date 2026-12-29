@@ -31,7 +31,10 @@ class GboardSymbolKeyboard(
     context: Context,
     theme: Theme,
     page: Int
-) : BaseKeyboard(context, theme, if (page == 1) Page1 else Page2) {
+) : BaseKeyboard(
+    context, theme,
+    layoutFor(page, org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance().keyboard.symbolPagePicker.getValue())
+) {
 
     override val splittable get() = true
 
@@ -41,32 +44,35 @@ class GboardSymbolKeyboard(
 
         private fun row(vararg s: String) = s.map { GbSymKey(it) }
 
-        private fun bottomRow(left: String, right: String) = listOf(
+        private fun bottomRow(left: String, right: String, picker: Boolean) = listOfNotNull(
             LayoutSwitchKey("返回", TextKeyboard.Name, 0.15f, Variant.Alternative),
             GbSymKey(left, 0.1f, Variant.Alternative, 26f),
             LayoutSwitchKey("12\n34", NumberKeyboard.Name, 0.1f, Variant.Normal),
-            LayoutSwitchKey("符", PickerWindow.Key.Symbol.name, 0.1f, Variant.Normal),
+            if (picker) LayoutSwitchKey("符", PickerWindow.Key.Symbol.name, 0.1f, Variant.Normal) else null,
             SpaceKey(),
             GbSymKey(right, 0.1f, Variant.Alternative, 26f),
             ReturnKey()
         )
 
-        val Page1: List<List<KeyDef>> = listOf(
+        /** @param picker 空格左边放不放「符」；不放时空格占回它的位置 */
+        fun layoutFor(page: Int, picker: Boolean) = if (page == 1) page1(picker) else page2(picker)
+
+        private fun page1(picker: Boolean): List<List<KeyDef>> = listOf(
             row("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
             row("@", "#", "$", "_", "&", "-", "+", "(", ")", "/"),
             listOf<KeyDef>(LayoutSwitchKey("=\\<", Page2Name, 0.15f, Variant.Alternative)) +
                     row("、", "“", "”", ":", ";", "!", "?") +
                     BackspaceKey(),
-            bottomRow(",", ".")
+            bottomRow(",", ".", picker)
         )
 
-        val Page2: List<List<KeyDef>> = listOf(
+        private fun page2(picker: Boolean): List<List<KeyDef>> = listOf(
             row("~", "`", "|", "•", "√", "π", "÷", "×", "*", "§"),
             row("£", "¢", "€", "¥", "^", "°", "=", "「", "」", "\\"),
             listOf<KeyDef>(LayoutSwitchKey("?123", Page1Name, 0.15f, Variant.Alternative)) +
                     row("%", "‘", "’", "™", "✓", "[", "]") +
                     BackspaceKey(),
-            bottomRow("<", ">")
+            bottomRow("<", ">", picker)
         )
     }
 

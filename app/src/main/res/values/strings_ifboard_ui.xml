@@ -174,5 +174,6 @@
     <string name="ifb_email_suffix">Suggest email domains after @</string>
     <string name="ifb_route_email_suffix">Email domains</string>
     <string name="ifb_symbol_page_chinese">Chinese punctuation on the ?123 page</string>
+    <string name="ifb_symbol_page_picker">Symbol panel key on the ?123 page</string>
     <string name="ifb_restoring">Restoring…</string>
 </resources>
