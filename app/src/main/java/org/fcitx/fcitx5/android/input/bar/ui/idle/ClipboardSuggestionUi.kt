@@ -29,6 +29,7 @@ import splitties.views.dsl.core.matchParent
 import splitties.views.dsl.core.textView
 import splitties.views.dsl.core.verticalMargin
 import splitties.views.dsl.core.wrapContent
+import androidx.core.view.updateLayoutParams
 import splitties.views.horizontalPadding
 import splitties.views.imageDrawable
 
@@ -74,6 +75,7 @@ class ClipboardSuggestionUi(override val ctx: Context, private val theme: Theme)
             after(thumb, spacing)
             endOfParent(spacing)
             centerVertically()
+            constrainedWidth = true
         })
     }
 
@@ -86,6 +88,7 @@ class ClipboardSuggestionUi(override val ctx: Context, private val theme: Theme)
     var onDismiss: (() -> Unit)? = null
 
     val closeButton = ToolButton(ctx, R.drawable.ic_gb_close, theme).apply {
+        id = android.view.View.generateViewId()
         contentDescription = "不用这条"
         setOnClickListener { onDismiss?.invoke() }
     }
@@ -118,6 +121,12 @@ class ClipboardSuggestionUi(override val ctx: Context, private val theme: Theme)
     fun showPasteOnce(on: Boolean) {
         onceButton.visibility = if (on) android.view.View.VISIBLE else android.view.View.GONE
         text.maxWidth = ctx.dp(if (on) 96 else 168)
+        // 三样排成一串，悬浮、单手这种窄的时候 × 才不会被挤出去；没有按钮时照旧
+        onceButton.updateLayoutParams<androidx.constraintlayout.widget.ConstraintLayout.LayoutParams> {
+            endToEnd = if (on) -1 else 0
+            endToStart = if (on) closeButton.id else -1
+        }
+        closeButton.updateLayoutParams<androidx.constraintlayout.widget.ConstraintLayout.LayoutParams> { endToEnd = if (on) 0 else -1 }
     }
 
     override val root = constraintLayout {
@@ -127,6 +136,7 @@ class ClipboardSuggestionUi(override val ctx: Context, private val theme: Theme)
             horizontalChainStyle = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.CHAIN_PACKED
             centerVertically()
             verticalMargin = dp(4)
+            constrainedWidth = true
         })
         add(onceButton, lParams(wrapContent, dp(30)) {
             after(suggestionView)

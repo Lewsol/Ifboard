@@ -640,7 +640,8 @@ class TextKeyboard(
     private fun updatePunct(ime: InputMethodEntry) {
         val on = !tempEnglish && PunctCaps.chinese(ime)
         val english = tempEnglish || LangGlyph.stateOf(ime) == false
-        if (on == chinesePunct && english == hintEnglish) return
+        // KeySwipeActions.english 是几个键盘共用的，去九键转一圈回来可能已经变了
+        if (on == chinesePunct && english == hintEnglish && english == KeySwipeActions.english) return
         chinesePunct = on
         hintEnglish = english
         KeySwipeActions.english = english

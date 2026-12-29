@@ -487,6 +487,7 @@ object RimeIceDict {
         if (busy) return
         val app = ctx.applicationContext
         _state.value = State.Checking
+        val mine = ++runs
         job = FcitxApplication.getInstance().coroutineScope.launch {
             try {
                 val target = remote ?: checkForUpdate(app)
@@ -507,10 +508,11 @@ object RimeIceDict {
                     Toast.makeText(app, "雾凇词库已更新至 ${target.date} 版，正在重新部署", Toast.LENGTH_LONG).show()
                 }
             } catch (e: CancellationException) {
-                _state.value = State.Idle
+                if (mine == runs) _state.value = State.Idle
                 throw e
             } catch (e: Throwable) {
                 Timber.w(e, "rime-ice update failed")
+                if (mine != runs) return@launch
                 _state.value = State.Failed(e.message ?: e.javaClass.simpleName)
                 withContext(Dispatchers.Main) {
                     Toast.makeText(app, "雾凇词库更新失败：${e.message}", Toast.LENGTH_LONG).show()
@@ -523,6 +525,9 @@ object RimeIceDict {
         job?.cancel()
         _state.value = State.Idle
     }
+
+    /** 第几次更新：取消后马上重来时，上一次收尾不能把这一次的进度盖掉 */
+    private var runs = 0
 
     /** 设置页和「检查更新」共用同一个临时目录，一次只做一件 */
     private val work = kotlinx.coroutines.sync.Mutex()
@@ -543,10 +548,12 @@ object RimeIceDict {
 
         try {
             var latestHeaderDate = remote.date
+            // 查更新时 GitHub 就连不上的，下载先走镜像，不用每个文件都等它超时
+            var mirrorFirst = remote.source != "GitHub"
             for (rf in remote.files) {
                 ensureActive()
                 val file = File(staging, rf.name)
-                downloadOneFile(remote.ref, rf, file) { fileDone ->
+                mirrorFirst = downloadOneFile(remote.ref, rf, file, mirrorFirst) { fileDone ->
                     onProgress((accumulated + fileDone).coerceAtMost(total), total, rf.name)
                 }
                 // 1. 有摘要就严格比对
@@ -644,16 +651,17 @@ object RimeIceDict {
         }
     }
 
+    /** @return 是从镜像下到的，后面的文件也先走镜像 */
     private suspend fun downloadOneFile(
         ref: String,
         rf: RemoteFile,
         dest: File,
+        mirrorFirst: Boolean,
         onProgress: (Long) -> Unit
-    ) {
-        val urls = listOf(
-            "https://raw.githubusercontent.com/$REPO/$ref/cn_dicts/${rf.name}",
-            "https://cdn.jsdelivr.net/gh/$REPO@$ref/cn_dicts/${rf.name}"
-        )
+    ): Boolean {
+        val mirror = "https://cdn.jsdelivr.net/gh/$REPO@$ref/cn_dicts/${rf.name}"
+        val urls = listOf("https://raw.githubusercontent.com/$REPO/$ref/cn_dicts/${rf.name}", mirror)
+            .let { if (mirrorFirst) it.reversed() else it }
         var lastError: Throwable? = null
         for (url in urls) {
             try {
@@ -686,7 +694,7 @@ object RimeIceDict {
                         }
                     }
                 }
-                return
+                return url == mirror
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

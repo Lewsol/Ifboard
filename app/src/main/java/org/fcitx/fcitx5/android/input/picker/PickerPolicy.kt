@@ -7,6 +7,8 @@ package org.fcitx.fcitx5.android.input.picker
 
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef
+import org.fcitx.fcitx5.android.input.popup.GboardSymbolGrid
+import org.fcitx.fcitx5.android.input.popup.PopupPreset
 import org.fcitx.fcitx5.android.input.popup.EmojiModifier
 
 interface PickerPolicy {
@@ -38,7 +40,7 @@ class DefaultPickerPolicy : PickerPolicy {
     override fun filter(raw: String) = true
     override fun transform(raw: String) = raw
     override fun popup(raw: String) =
-        KeyDef.Popup.Keyboard.Preset(label = raw, transformPunctuation = false)
+        if (raw in GboardSymbolGrid || raw in PopupPreset) KeyDef.Popup.Keyboard.Preset(label = raw, transformPunctuation = false) else null
 
     override fun invalidateKey() = Unit
 }

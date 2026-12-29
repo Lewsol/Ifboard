@@ -101,15 +101,27 @@ object FcitxChineseData {
     /** 停用这几种输入法并删掉数据，自己加的词都留着 */
     fun delete(ctx: Context) {
         val app = ctx.applicationContext
-        job?.cancel()
+        val old = job
+        old?.cancel()
         _state.value = State.Deleting
         job = FcitxApplication.getInstance().coroutineScope.launch {
-            var on = false
-            imes.keys.forEach { on = setEnabled(it, false) || on }
-            withContext(Dispatchers.IO) { parts.forEach { File(dir(app), it.path).delete() } }
-            // 引擎可能还开着刚删掉的文件，重来一次才真正腾出空间
-            if (on) FcitxDaemon.restartFcitx()
-            _state.value = State.Idle
+            try {
+                // 正在下载的那次停手了再删，不然删完它又写回来
+                old?.join()
+                _state.value = State.Deleting
+                var on = false
+                imes.keys.forEach { on = setEnabled(it, false) || on }
+                withContext(Dispatchers.IO) { parts.forEach { File(dir(app), it.path).delete() } }
+                // 引擎可能还开着刚删掉的文件，重来一次才真正腾出空间
+                if (on) FcitxDaemon.restartFcitx()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Timber.w(e, "Fcitx Chinese data delete failed")
+                toast(app, "没有删干净，请再试一次")
+            } finally {
+                _state.value = State.Idle
+            }
         }
     }
 

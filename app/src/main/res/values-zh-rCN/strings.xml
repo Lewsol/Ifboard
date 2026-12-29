@@ -398,7 +398,7 @@
     <string name="ifb_exact_color_service">Ifboard 精确取色</string>
     <string name="ifb_exact_color_service_desc">键盘弹出时截一张屏，只读键盘上沿和屏幕底部那几行像素的颜色，让键盘和应用更协调。截图读完立刻丢掉，不保存、不上传。</string>
     <string name="ifb_glass_effect">液态玻璃效果</string>
-    <string name="ifb_glass_effect_summary">背景半透明带模糊，系统不支持时保持不透明。关掉更省电</string>
+    <string name="ifb_glass_effect_summary">背景半透明带模糊，系统不支持或皮肤自带背景图时没有。关掉更省电</string>
     <string name="ifb_glass_auto">自动调透明度</string>
     <string name="ifb_glass_auto_summary">后面是图片时透一点，颜色合不来时浓一点。关掉就可以自己调</string>
     <string name="ifb_glass_clear">玻璃透明度</string>

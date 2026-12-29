@@ -158,6 +158,7 @@ object GrammarModel {
     private fun githubApi(url: String): String {
         val req = Request.Builder()
             .url(url)
+            .tag(TAG)
             .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
             .header("Accept", "application/vnd.github+json")
             .build()
@@ -188,6 +189,7 @@ object GrammarModel {
     private fun fetchGithub(): Remote {
         val req = Request.Builder()
             .url(API)
+            .tag(TAG)
             .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
             .header("Accept", "application/vnd.github+json")
             .build()
@@ -214,6 +216,7 @@ object GrammarModel {
     private fun fetchCnb(): Remote {
         val req = Request.Builder()
             .url(CNB_API)
+            .tag(TAG)
             .header("User-Agent", "Ifboard-Android/${BuildConfig.VERSION_NAME}")
             .header("Accept", "application/vnd.cnb.web+json")
             .build()

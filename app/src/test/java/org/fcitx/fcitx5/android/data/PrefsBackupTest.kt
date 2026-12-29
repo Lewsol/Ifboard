@@ -89,4 +89,17 @@ class PrefsBackupTest {
         assertFalse(s.contains(">2<"))
         assertTrue(PrefsBackup.withStrings(null, emptyMap()).decodeToString().contains("map"))
     }
+
+    @Test
+    fun undo_drops_the_sync_method_that_came_with_the_backup() {
+        // 恢复以后本机的设置里有了备份带来的同步方式；换回去的那份里没有
+        val before = xml("<string name=\"ifb_device_type\">phone</string>")
+        val now = PrefsBackup.merge(backup, xml("<string name=\"ifb_clip_pair_v3\">MY-PAIR</string>"))
+        assertFalse(PrefsBackup.hasSync(before))
+        assertTrue(PrefsBackup.hasSync(now))
+        assertTrue(PrefsBackup.merge(before, now).decodeToString().contains("webdav"))
+        val undone = PrefsBackup.merge(before, now, dropSync = true).decodeToString()
+        assertFalse(undone.contains("webdav"))
+        assertTrue(undone.contains("MY-PAIR"))
+    }
 }

@@ -8,7 +8,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.util.TypedValue
 import android.view.Gravity
-import android.widget.TextView
+import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.widget.TextViewCompat
 import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.data.theme.Theme
@@ -17,8 +17,8 @@ import org.fcitx.fcitx5.android.data.theme.Theme
  * 声音和振动跟其他按键走同一套。这一列能上下滑，系统会等一小会儿、确定不是在滑动才算按下，
  * 所以放在 [setPressed] 里：点一下、按住都有，翻列表时没有。
  */
-@SuppressLint("AppCompatCustomView", "ViewConstructor")
-class StripCell(context: Context, theme: Theme, onTap: () -> Unit) : TextView(context) {
+@SuppressLint("ViewConstructor")
+class StripCell(context: Context, theme: Theme, onTap: () -> Unit) : AppCompatTextView(context) {
     init {
         gravity = Gravity.CENTER
         setTextColor(theme.altKeyTextColor)

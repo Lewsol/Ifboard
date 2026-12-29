@@ -157,10 +157,11 @@ class SymbolGridAdapter(
             setOnClickListener {
                 keyActionListener.onKeyAction(CommitAction(transformed), Source.Keyboard)
             }
-            setOnLongClickListener longClick@{ view ->
-                if (view !is KeyView) return@longClick false
-                val popup = policy.popup(item) ?: return@longClick false
-                onItemLongClick(view, popup)
+            // 没有相关符号可选的就不认长按：不白震一下，按住也还能滑动列表
+            val popup = policy.popup(item)
+            if (popup == null) setOnLongClickListener(null)
+            else setOnLongClickListener { view ->
+                if (view is KeyView) onItemLongClick(view, popup)
                 false
             }
             swipeEnabled = true
@@ -208,8 +209,12 @@ class SymbolGridAdapter(
     private fun onPopupTrigger(viewId: Int): Boolean {
         val trigger = PopupAction.TriggerAction(viewId)
         popupActionListener.onPopupAction(trigger)
-        val action = trigger.outAction as? FcitxKeyAction ?: return false
-        keyActionListener.onKeyAction(CommitAction(action.act), Source.Keyboard)
+        val text = when (val action = trigger.outAction) {
+            is FcitxKeyAction -> action.act
+            is CommitAction -> action.text // 「……」和颜文字这种好几个字的
+            else -> return false
+        }
+        keyActionListener.onKeyAction(CommitAction(text), Source.Keyboard)
         return true
     }
 

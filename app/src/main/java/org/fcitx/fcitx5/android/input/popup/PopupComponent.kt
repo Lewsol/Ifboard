@@ -365,9 +365,9 @@ class PopupComponent :
         showScrim()
         val left = ui.triggerBounds.left + ui.offsetX - rootBounds.left
         if (ui is PopupKeyboardUi) {
-            // 右边超出屏幕的话，系统会把它压窄，最边上那格就被切掉一截
+            // 左边、右边都不能超出屏幕：不然最边上那几格看不到，也选不到
             ui.root.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-            ui.shiftX = (rootBounds.width() - left - ui.root.measuredWidth).coerceIn(-left.coerceAtLeast(0), 0)
+            ui.shiftX = left.coerceIn(0, (rootBounds.width() - ui.root.measuredWidth).coerceAtLeast(0)) - left
         }
         root.apply {
             add(ui.root, lParams {

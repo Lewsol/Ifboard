@@ -95,6 +95,9 @@ object UserDataManager {
     /** 恢复时换掉了配对和登录，就把原来的留在这里，「换回恢复之前的样子」时用。不进任何备份 */
     private val undoPrivateDir get() = File(appContext.filesDir, "before_import_private")
 
+    /** 有这个文件：恢复之前没设过同步，现在的同步方式是备份带来的，换回去时要一起拿掉 */
+    private val undoNoSync get() = File(appContext.filesDir, "before_import_nosync")
+
     /** 导入之前自动存的一份，后悔了可以换回去 */
     val undoFile: File get() = File(appContext.filesDir, "before_import.zip")
 
@@ -120,7 +123,8 @@ object UserDataManager {
     ) = runCatching {
         ZipOutputStream(dest.buffered()).use { zipStream ->
             // shared_prefs
-            writeFileTree(sharedPrefsDir, "shared_prefs", zipStream) { it == mainPrefs.name || it == SECRETS }
+            // .bak 是正在写设置时系统临时留的旧样子，里面的密码没有去掉
+            writeFileTree(sharedPrefsDir, "shared_prefs", zipStream) { it == mainPrefs.name || it == SECRETS || it.endsWith(".bak") }
             if (mainPrefs.isFile) {
                 zipStream.putNextEntry(ZipEntry("shared_prefs/${mainPrefs.name}"))
                 zipStream.write(PrefsBackup.withoutPrivate(mainPrefs.readBytes()))
@@ -184,7 +188,8 @@ object UserDataManager {
         else importFrom(src, false, secrets) { replacing = true; newFiles.setAside() }
         val e = result.exceptionOrNull() ?: return result
         // 换到一半失败（多半是空间不够）：原来的词库已经清掉了，马上用恢复前那份还原
-        val back = replacing && keepUndo && importFrom(undoFile.inputStream(), false, null) { newFiles.setAside() }
+        val back = replacing && keepUndo && runCatching { undoFile.inputStream() }
+            .mapCatching { importFrom(it, false, null) { newFiles.setAside() }.getOrThrow() }
             .onFailure { Timber.w(it, "roll back failed import") }.isSuccess
         // 设置还没换过，不能等下次启动时才突然变
         PendingRestore.clear(appContext.filesDir)
@@ -209,6 +214,7 @@ object UserDataManager {
             check(tmp)
             if (!tmp.renameTo(undoFile)) error("无法保存恢复前的备份")
             undoPrivateDir.deleteRecursively()
+            undoNoSync.delete()
             newFiles.start()
         } finally {
             tmp.delete()
@@ -270,7 +276,7 @@ object UserDataManager {
                 File(external, "data/rime/installation.yaml").delete()
                 File(external, "data/rime/build").deleteRecursively()
                 File(tempDir, "shared_prefs/${mainPrefs.name}").takeIf { it.isFile }?.let { f ->
-                    f.writeBytes(PrefsBackup.merge(f.readBytes(), local, fresh?.sync))
+                    f.writeBytes(PrefsBackup.merge(f.readBytes(), local, fresh?.sync, dropSync = !keepUndo && undoNoSync.isFile))
                 }
                 // 放不下就一个字节都不动，比换到一半再退回来安全
                 val size = tempDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
@@ -286,6 +292,7 @@ object UserDataManager {
                         if (mainPrefs.isFile) mainPrefs.copyTo(File(undoPrivateDir, mainPrefs.name), overwrite = true)
                         if (secretsFile.isFile) secretsFile.copyTo(File(undoPrivateDir, SECRETS), overwrite = true)
                     }
+                    if (!again && fresh == null && (local == null || !PrefsBackup.hasSync(local))) undoNoSync.createNewFile()
                 }
                 halfwayMark.createNewFile()
                 onReplace()
@@ -313,7 +320,10 @@ object UserDataManager {
                     putLearned(File(tempDir, "files"), dir, drop, offerDownloads = keepUndo)
                 }
                 // 换回去了就用完了。留着的话，以后重新配对过、再点一次「换回」会把配对也冲掉
-                if (!keepUndo) undoPrivateDir.deleteRecursively()
+                if (!keepUndo) {
+                    undoPrivateDir.deleteRecursively()
+                    undoNoSync.delete()
+                }
                 halfwayMark.delete()
                 metadata
             }

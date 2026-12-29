@@ -129,4 +129,13 @@ class BorderBeamTest {
         assertTrue(BorderBeam.clockwise(x, y))
         assertTrue(!BorderBeam.clockwise(x.reversedArray(), y.reversedArray()))
     }
+
+    @Test
+    fun calmsDownOnlyWhenLeftAlone() {
+        assertEquals(0f, BorderBeam.calm(0L), 0f)
+        assertEquals(0f, BorderBeam.calm(30_000L), 0f)
+        assertTrue(BorderBeam.calm(31_500L) in 0.4f..0.6f)
+        assertEquals(1f, BorderBeam.calm(33_000L), 0f)
+        assertEquals(1f, BorderBeam.calm(3_600_000L), 0f)
+    }
 }

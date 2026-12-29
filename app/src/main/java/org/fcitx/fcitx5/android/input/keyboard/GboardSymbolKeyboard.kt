@@ -138,13 +138,30 @@ class GboardSymbolKeyboard(
         }
     )
 
+    private var shownIme: org.fcitx.fcitx5.android.core.InputMethodEntry? = null
+
+    /** 停在这一页时点了「中 / 英标点」，马上跟着变 */
+    @androidx.annotation.Keep
+    private val punctListener = org.fcitx.fcitx5.android.data.prefs.ManagedPreference.OnChangeListener<Boolean> { _, _ ->
+        shownIme?.let(::updateSymbols)
+    }
+
+    init {
+        org.fcitx.fcitx5.android.data.prefs.AppPrefs.getInstance().internal.punctEnglish.registerOnChangeListener(punctListener)
+    }
+
     override fun onInputMethodUpdate(ime: org.fcitx.fcitx5.android.core.InputMethodEntry) {
+        shownIme = ime
+        updateSymbols(ime)
+        space.mainText.text = TextKeyboard.spaceLabel(ime)
+        space.setSignatureDot(0xB3D97757.toInt(), 3f)
+    }
+
+    private fun updateSymbols(ime: org.fcitx.fcitx5.android.core.InputMethodEntry) {
         chinese = chinesePref.getValue() && PunctCaps.chinese(ime)
         symbolKeys.forEach { key ->
             val own = (key.def as? KeyDef.Appearance.Text)?.displayText ?: return@forEach
             if (own.length == 1) PunctCaps.show(key, PunctCaps.ofSymbolPage(own, chinese))
         }
-        space.mainText.text = TextKeyboard.spaceLabel(ime)
-        space.setSignatureDot(0xB3D97757.toInt(), 3f)
     }
 }

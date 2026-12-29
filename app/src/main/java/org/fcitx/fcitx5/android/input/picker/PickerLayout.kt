@@ -114,7 +114,8 @@ class PickerLayout(
 
     val embeddedKeyboard = Keyboard(context, theme, switchKey, current)
 
-    val pager = view(::ViewPager2) { }
+    /** 现在没有哪一页用它：真用到才建 */
+    val pager by lazy { view(::ViewPager2) { } }
 
     val listLayoutManager = ListLayoutManager(context)
 

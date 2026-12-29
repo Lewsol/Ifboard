@@ -254,9 +254,7 @@ class HostColorService : AccessibilityService() {
             override fun onSuccess(screenshot: ScreenshotResult) {
                 val result = runCatching {
                     screenshot.hardwareBuffer.use { buffer ->
-                        val hw = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace) ?: return@use Result.NotReady
-                        val bmp = hw.copy(Bitmap.Config.ARGB_8888, false)
-                        hw.recycle()
+                        val bmp = ScreenPixels.read(buffer, screenshot.colorSpace) ?: return@use Result.NotReady
                         try {
                             read(bmp)
                         } finally {

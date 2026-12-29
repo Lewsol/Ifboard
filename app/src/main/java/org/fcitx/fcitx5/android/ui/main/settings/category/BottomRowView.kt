@@ -174,6 +174,7 @@ class BottomRowView(
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
                 fingerX = event.x
+                lastStep = 0
                 dragging = false
                 pressed = targets().entries.firstOrNull { event.x >= it.value[0] && event.x < it.value[0] + it.value[1] }?.key
                 grabX = event.x - (pressed?.let { targets().getValue(it)[0] } ?: 0f)
@@ -216,6 +217,10 @@ class BottomRowView(
 
     override fun performClick(): Boolean = super.performClick()
 
+    /** 上一次换位置：往左 -1、往右 1，和当时手指的位置 */
+    private var lastStep = 0
+    private var stepX = 0f
+
     /** 拖着的键盖过旁边那个键的一半，就和它换位置 */
     private fun moveTo(item: Item) {
         val at = targets()
@@ -227,6 +232,10 @@ class BottomRowView(
             from < slots.lastIndex && at.getValue(slots[from + 1].item).let { right > it[0] + it[1] / 2 } -> from + 1
             else -> return
         }
+        // 九键的宽度跟着位置走，换完以后可能又够得着换回去：手指真往回走了一段才换，不然来回换个没完
+        if (to - from == -lastStep && abs(fingerX - stepX) < dp(8f)) return
+        lastStep = to - from
+        stepX = fingerX
         slots = slots.toMutableList().apply { add(to, removeAt(from)) }
         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         moveTo(item)

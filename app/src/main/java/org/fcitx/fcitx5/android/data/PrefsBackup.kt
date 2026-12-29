@@ -70,15 +70,21 @@ object PrefsBackup {
         })
     }
 
+    private fun marksSync(e: Element) = e.getAttribute("name") in syncMarks && e.textContent.isNotBlank()
+
+    /** 这份设置里选过同步方式没有 */
+    fun hasSync(xml: ByteArray): Boolean = parse(xml).items().any(::marksSync)
+
     /** 往设置文件里放几项文字，原来的其他内容不动 */
     fun withStrings(xml: ByteArray?, values: Map<String, String>): ByteArray =
         parse(xml ?: "<map />".toByteArray()).apply { values.forEach { (k, v) -> put(k, v) } }.bytes()
 
     /**
      * 备份里的设置 + 本机自己的私有项。
-     * [sync] 不为空时，配对、登录和同步方式整组换成备份里的（[sync] 是其中加密过的那几项），本机只留设备号这些
+     * [sync] 不为空时，配对、登录和同步方式整组换成备份里的（[sync] 是其中加密过的那几项），本机只留设备号这些。
+     * [dropSync]：本机现在的同步方式是上次恢复带来的，换回去时不留
      */
-    fun merge(backup: ByteArray, local: ByteArray?, sync: Map<String, String>? = null): ByteArray {
+    fun merge(backup: ByteArray, local: ByteArray?, sync: Map<String, String>? = null, dropSync: Boolean = false): ByteArray {
         val doc = parse(backup)
         doc.dropPrivate()
         if (sync != null) {
@@ -90,7 +96,7 @@ object PrefsBackup {
         if (local != null) {
             val mine = parse(local).items()
             // 本机设置过同步就整组留本机的，否则地址会丢，或者账号和密码对不上；没设置过才用备份里的
-            val keepSync = mine.any { it.getAttribute("name") in syncMarks && it.textContent.isNotBlank() }
+            val keepSync = !dropSync && mine.any(::marksSync)
             if (keepSync) doc.items().filter { it.getAttribute("name") in syncKeys }
                 .forEach { doc.documentElement.removeChild(it) }
             mine.filter { e -> e.getAttribute("name").let { isPrivate(it) || (keepSync && it in syncKeys) } }

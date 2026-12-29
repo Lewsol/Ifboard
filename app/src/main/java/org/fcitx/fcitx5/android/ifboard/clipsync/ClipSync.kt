@@ -334,6 +334,7 @@ object ClipSync {
             davPutJob?.cancel()
             davPutJob = null
             outbox.clear()
+            forgetRelayed()
             unregisterNetworkCallback()
             closeSession()
             relay.close()
@@ -363,6 +364,13 @@ object ClipSync {
         return keys()?.fingerprint
     }
 
+    /** 忘掉中转上替本机留着的那条 */
+    private fun forgetRelayed() {
+        gonePending = false
+        lastRelayHash = null
+        lastRelayText = null
+    }
+
     private fun applyPairing(secret: ByteArray) {
         PairingStore.save(sp, secret)
         synchronized(this) { cachedKeys = null }
@@ -370,6 +378,12 @@ object ClipSync {
         session?.let { dropSession(it, byUser = true) }
         davEtags.clear()
         outbox.clear()
+        // 给上一组设备的内容，不能补发给新的这一组
+        forgetRelayed()
+        synchronized(history) {
+            history.clear()
+            historyBytes = 0L
+        }
         lastLanFailMs = 0L
         bgLanFails = 0
         sp.edit().remove(PREF_PC_ADDRS).apply()
@@ -451,7 +465,8 @@ object ClipSync {
         if (text.isEmpty()) return
         val bytes = text.toByteArray(Charsets.UTF_8)
         if (!isEnabled() || PrivateMode.active || bytes.size > MAX_LAN_ITEM) {
-            if (isPaired()) stamps.forget(textHashes("text/plain", bytes))
+            // 点面板里的「复制」时在主线程上：读钥匙、算摘要、写文件都放到后台
+            scope.launch { if (isPaired()) stamps.forget(textHashes("text/plain", bytes)) }
             return
         }
         publish("text/plain", bytes, force = force)
@@ -1039,7 +1054,10 @@ object ClipSync {
         scope.launch {
             clips.eraseWhere { text, ts -> stamps.erased(hashesOf(text), ts, fresh) }
             // 中转或网盘上本机留的那份也要盖掉
-            if (lastRelayHash?.let { ClipGone.key(it) in keys } == true) relaySendGone()
+            if (lastRelayHash?.let { ClipGone.key(it) in keys } == true) {
+                relaySendGone()
+                if (!relayWanted()) scheduleRelayClose()
+            }
             if (SyncPlan.oneDriveOn()) cloudErase(fresh)
             else if (davHashes.any { ClipGone.key(it) in keys }) putDavBatch(null)
         }

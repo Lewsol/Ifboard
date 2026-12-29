@@ -20,6 +20,8 @@ enum class StripSymbols(val builtIn: List<String>) {
     fun save(text: String) = pref.setValue(parse(text).takeIf { it != builtIn }.orEmpty().joinToString(" "))
 
     companion object {
+        private val blank = Regex("\\s+")
+
         /** 一格最多放几个字，再长就看不清了 */
         const val MAX_LENGTH = 8
 
@@ -27,7 +29,7 @@ enum class StripSymbols(val builtIn: List<String>) {
         const val MAX_COUNT = 60
 
         /** 用空格或换行隔开；重复的只留一个，太长的截断 */
-        fun parse(text: String): List<String> = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        fun parse(text: String): List<String> = text.split(blank).filter { it.isNotEmpty() }
             .map { s -> if (s.length <= MAX_LENGTH) s else s.take(MAX_LENGTH).trimEnd(Char::isHighSurrogate) }
             .distinct().take(MAX_COUNT)
 

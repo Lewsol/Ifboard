@@ -108,13 +108,13 @@ class PickerWindow(
                 }
                 is PopupAction.ShowKeyboardAction -> {
                     // prevent ViewPager from consuming swipe gesture when popup keyboard shown
-                    pickerLayout.pager.isUserInputEnabled = false
+                    if (!sidebar && !vertical) pickerLayout.pager.isUserInputEnabled = false
                     pickerLayout.listLayoutManager.scrollEnabled = false
                     if (sidebar) pickerLayout.symbolGridLayoutManager.scrollEnabled = false
                 }
                 is PopupAction.DismissAction -> {
                     // restore ViewPager scrolling
-                    pickerLayout.pager.isUserInputEnabled = true
+                    if (!sidebar && !vertical) pickerLayout.pager.isUserInputEnabled = true
                     pickerLayout.listLayoutManager.scrollEnabled = true
                     if (sidebar) pickerLayout.symbolGridLayoutManager.scrollEnabled = true
                 }

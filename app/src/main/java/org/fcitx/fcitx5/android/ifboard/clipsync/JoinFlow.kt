@@ -57,8 +57,14 @@ internal object JoinFlow {
         return m.op == "joined" && m.long("ok") == 1L
     }
 
-    /** 对方要设置就给，直到它说 bye 或断开。返回搬了没有 */
-    suspend fun serve(s: JoinSession, build: suspend (kind: String, limit: Long) -> File, onProgress: (Int) -> Unit): Boolean {
+    /** 对方要设置就给，直到它说 bye 或断开。返回搬了没有。[build] 和 [onProgress] 都在后台线程上叫 */
+    suspend fun serve(
+        s: JoinSession, build: suspend (kind: String, limit: Long) -> File, onProgress: (Int) -> Unit
+    ): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { serveBlocking(s, build, onProgress) }
+
+    private suspend fun serveBlocking(
+        s: JoinSession, build: suspend (kind: String, limit: Long) -> File, onProgress: (Int) -> Unit
+    ): Boolean {
         var file: File? = null
         var done = false
         try {

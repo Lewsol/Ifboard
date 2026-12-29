@@ -61,9 +61,9 @@ target_link_libraries(native-lib
         pinyin-customphrase
         )
 
-# Ifboard: 手写识别（运行时借用离线语音的 libonnxruntime.so）
-add_library(ifbhw SHARED handwriting/handwriting.cpp)
-target_link_libraries(ifbhw dl)
+# Ifboard: 手写识别（运行时借用离线语音的 libonnxruntime.so），还有后台读截屏
+add_library(ifbhw SHARED handwriting/handwriting.cpp screen/pixels.cpp)
+target_link_libraries(ifbhw dl jnigraphics)
 
 # copy module libraries from dependency lib
 add_custom_target(copy-fcitx5-modules

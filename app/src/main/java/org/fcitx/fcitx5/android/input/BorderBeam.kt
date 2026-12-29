@@ -39,6 +39,7 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceEnum
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.ui.common.AppAccent
 import org.fcitx.fcitx5.android.ui.common.Motion
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
@@ -67,11 +68,20 @@ class BorderBeam(private val view: View, private val content: View, private val 
     private val cruise = object : Runnable {
         override fun run() {
             val shown = view.isShown
-            if (shown) light.time = elapsed().toFloat()
+            val now = SystemClock.uptimeMillis()
+            val calm = if (mode == Mode.Always) calm(now - touchedAt) else 0f
+            if (shown) {
+                // 转得慢，就是起点跟着往后挪一点
+                startedAt += ((now - ranAt).coerceIn(0L, IDLE_MS) * calm * (1 - Mode.Always.lapMs / Mode.Faint.lapMs)).toLong()
+                light.time = elapsed().toFloat()
+            }
+            ranAt = now
             // 对齐屏幕刷新，间隔才均匀
-            view.postOnAnimationDelayed(this, if (shown) mode.frameMs else IDLE_MS)
+            view.postOnAnimationDelayed(this, if (shown) mode.frameMs + ((Mode.Faint.frameMs - mode.frameMs) * calm).toLong() else IDLE_MS)
         }
     }
+
+    private var ranAt = 0L
 
     /** 正挂在键盘上，边缘的颜色是掺了光的 */
     val showing get() = light.callback != null
@@ -178,6 +188,7 @@ class BorderBeam(private val view: View, private val content: View, private val 
     /** 从头播一次 */
     fun play() {
         startedAt = SystemClock.uptimeMillis()
+        touched()
         resume()
     }
 
@@ -199,6 +210,7 @@ class BorderBeam(private val view: View, private val content: View, private val 
         ledgeView?.overlay?.add(ledgeLight)
         reshapeLedge()
         content.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        ranAt = SystemClock.uptimeMillis()
         if (from >= DURATION_MS || mode == Mode.Dim) return cruise.run()
         animator = ValueAnimator.ofFloat(0f, DURATION_MS.toFloat()).apply {
             duration = DURATION_MS
@@ -215,6 +227,7 @@ class BorderBeam(private val view: View, private val content: View, private val 
                 override fun onAnimationEnd(animation: Animator) {
                     if (animator !== animation) return // 是被 stop() 停掉的
                     animator = null
+                    ranAt = SystemClock.uptimeMillis()
                     if (mode == Mode.Once) stop() else cruise.run()
                 }
             })
@@ -533,8 +546,38 @@ class BorderBeam(private val view: View, private val content: View, private val 
             return true
         }
 
-        /** 细线和晕开的光只算一次，存成一张透明度图；每帧只是给它换个颜色 */
-        private fun mask(): Bitmap = mask ?: Bitmap.createBitmap(bounds.width(), bounds.height(), Bitmap.Config.ALPHA_8).also {
+        /**
+         * 细线和晕开的光只算一次，存成一张透明度图；每帧只是给它换个颜色。
+         * 算一张要几十毫秒，正好卡在键盘弹出来的时候：同样大小的留着下次用；第一次在后台算，光本来就是慢慢亮起来的
+         * @return 还在算，为 null
+         */
+        private fun mask(): Bitmap? {
+            mask?.let { return it }
+            val shape = Shape(bounds.width(), bounds.height(), topRadius, bottomRadius, dark)
+            kept?.let { (s, image) -> if (s == shape) return image.also { mask = it } }
+            if (time > FADE_IN_MS) return buildMask(edge, bounds).also {
+                mask = it
+                kept = shape to it
+            }
+            if (waiting != shape) {
+                waiting = shape
+                val outline = Path(edge)
+                val size = Rect(bounds)
+                painter.execute {
+                    val image = runCatching { buildMask(outline, size) }.getOrNull()
+                    view.post {
+                        if (waiting == shape) waiting = null
+                        if (image != null) kept = shape to image
+                        invalidateSelf()
+                    }
+                }
+            }
+            return null
+        }
+
+        private var waiting: Shape? = null
+
+        private fun buildMask(edge: Path, bounds: Rect) = Bitmap.createBitmap(bounds.width(), bounds.height(), Bitmap.Config.ALPHA_8).also {
             // 晕开的部分本来就是糊的，用四分之一大小算，快得多
             val haze = Bitmap.createBitmap(
                 (bounds.width() / SHRINK).coerceAtLeast(1), (bounds.height() / SHRINK).coerceAtLeast(1), Bitmap.Config.ALPHA_8
@@ -548,7 +591,6 @@ class BorderBeam(private val view: View, private val content: View, private val 
                 drawPath(edge, line)
             }
             haze.recycle()
-            mask = it
         }
 
         private val HAZE_ALPHA = if (dark) 153 else 128
@@ -563,7 +605,7 @@ class BorderBeam(private val view: View, private val content: View, private val 
             spin.postTranslate(bounds.exactCenterX(), bounds.exactCenterY())
             shader.setLocalMatrix(spin)
             glow.alpha = (255 * strength).toInt()
-            val image = mask()
+            val image = mask() ?: return
             val w = bounds.width()
             val h = bounds.height()
             // 中间一大片没有光，只画四条边
@@ -612,6 +654,30 @@ class BorderBeam(private val view: View, private val content: View, private val 
         private const val IDLE_MS = 500L
 
         private var startedAt = 0L
+
+        private var touchedAt = 0L
+
+        /** 手碰到键盘了 */
+        fun touched() {
+            touchedAt = SystemClock.uptimeMillis()
+        }
+
+        private const val CALM_AFTER_MS = 30_000L
+        private const val CALM_EASE_MS = 3000f
+
+        /** 键盘开着却 [idle] 毫秒没碰过，多半只是在看：慢慢转缓，画得也少一半。0 是照常，1 是最缓 */
+        fun calm(idle: Long): Float = smooth((idle - CALM_AFTER_MS) / CALM_EASE_MS)
+
+        private data class Shape(val width: Int, val height: Int, val top: Float, val bottom: Float, val dark: Boolean)
+
+        /** 上一次算好的底图。键盘大小几乎不变，每次弹出都能接着用 */
+        private var kept: Pair<Shape, Bitmap>? = null
+        private val painter by lazy { Executors.newSingleThreadExecutor() }
+
+        /** 系统内存紧张时扔掉，下次再算 */
+        fun trim() {
+            kept = null
+        }
 
         private fun smooth(x: Float) = x.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 

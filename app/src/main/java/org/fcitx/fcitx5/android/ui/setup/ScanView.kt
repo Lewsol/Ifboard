@@ -43,6 +43,10 @@ class ScanView(
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
     private var camera: CameraDevice? = null
+    private var surface: Surface? = null
+
+    /** 不用 View.post：页面关掉以后它不会再执行，刚打开的相机就没人关了 */
+    private val main = Handler(android.os.Looper.getMainLooper())
     private var reader: ImageReader? = null
     private var size = Size(1280, 720)
     private var sensor = 90
@@ -81,8 +85,11 @@ class ScanView(
         round++
         runCatching { camera?.close() }
         camera = null
-        runCatching { reader?.close() }
+        // 关掉就收回画面的内存，扫码线程可能正在读：交给它读完自己关，不然整个应用会闪退
+        reader?.let { r -> if (handler?.post { runCatching { r.close() } } != true) runCatching { r.close() } }
         reader = null
+        surface?.release()
+        surface = null
         thread?.quitSafely()
         thread = null
         handler = null
@@ -114,7 +121,7 @@ class ScanView(
             handler = h
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(device: CameraDevice) {
-                    post {
+                    main.post {
                         if (mine != round) return@post device.close()
                         camera = device
                         runCatching { preview(device, info, h, mine) }.onFailure { failed(it, mine) }
@@ -122,11 +129,13 @@ class ScanView(
                 }
 
                 override fun onDisconnected(device: CameraDevice) {
-                    post { if (mine == round) { stop(); onError("相机被别的应用占用了。关掉它再试一次") } }
+                    device.close()
+                    main.post { if (mine == round) { stop(); onError("相机被别的应用占用了。关掉它再试一次") } }
                 }
 
                 override fun onError(device: CameraDevice, error: Int) {
-                    post { failed(IllegalStateException("camera error $error"), mine) }
+                    device.close()
+                    main.post { failed(IllegalStateException("camera error $error"), mine) }
                 }
             }, h)
         } catch (e: Exception) {
@@ -146,7 +155,7 @@ class ScanView(
         val st = texture.surfaceTexture ?: return
         st.setDefaultBufferSize(size.width, size.height)
         fit()
-        val surface = Surface(st)
+        val surface = Surface(st).also { this.surface = it }
         val images = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
         reader = images
         var buffer = ByteArray(0)

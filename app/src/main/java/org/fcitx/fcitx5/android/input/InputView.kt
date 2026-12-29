@@ -190,11 +190,13 @@ class InputView(
     }
 
     private fun applyGlass() {
+        glass = null
+        // 皮肤自带背景图时，玻璃会把图整个盖掉，底板就用图
+        if (customBackground.drawable is android.graphics.drawable.BitmapDrawable) return paintBump()
         // Ifboard liquid glass: blur the app behind the keyboard, keep keys opaque
         val cornerDp = if (isFloating) FLOATING_CORNER_DP else 0f
         val topCornerDp = if (!isFloating && rounded) PanelCorners.RADIUS_DP else null
         val alpha = HostAppearance.glassAlpha(theme.backgroundColor)
-        glass = null
         if (Glass.applyBackgroundBlur(keyboardView, theme.backgroundColor, alpha, cornerRadiusDp = cornerDp, topCornerRadiusDp = topCornerDp, host = this)) {
             glass = alpha
             customBackground.imageDrawable = Glass.sheen(theme.isDark, theme.backgroundColor)
@@ -271,7 +273,10 @@ class InputView(
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> HostAppearance.onTouch(true)
+            MotionEvent.ACTION_DOWN -> {
+                HostAppearance.onTouch(true)
+                BorderBeam.touched()
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> HostAppearance.onTouch(false)
         }
         return super.dispatchTouchEvent(ev)

@@ -105,8 +105,11 @@ object BackupDialogs {
                     return@setOnClickListener
                 }
                 ok.isEnabled = false
+                dialog.setCanceledOnTouchOutside(false)
                 scope.launch {
                     val sealed = withContext(Dispatchers.Default) { BackupSecrets.seal(mine, pw) }
+                    // 加密的这一两秒里点了取消
+                    if (!dialog.isShowing) return@launch
                     dialog.dismiss()
                     onReady(sealed)
                 }

@@ -1291,6 +1291,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND) {
             org.fcitx.fcitx5.android.ifboard.voice.OfflineAsr.onLowMemory()
             HandwritingEngine.onLowMemory()
+            BorderBeam.trim()
             org.fcitx.fcitx5.android.ifboard.predict.NextWords.release()
             org.fcitx.fcitx5.android.ifboard.translate.OfflineTranslate.release()
         }

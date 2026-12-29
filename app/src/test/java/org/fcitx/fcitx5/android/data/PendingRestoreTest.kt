@@ -63,4 +63,19 @@ class PendingRestoreTest {
         PendingRestore.apply(files, prefs)
         assertTrue(prefs.list()!!.isEmpty())
     }
+
+    /** 旧版本的备份里可能混进系统临时留的 .bak，还有目录：都不能放进去，也不能卡住 */
+    @Test
+    fun stray_files_in_the_backup_are_left_out() {
+        PendingRestore.prepare(files) {
+            fill(it)
+            File(it, "${PendingRestore.PREFS}/main.xml.bak").writeText("stale")
+            File(it, "${PendingRestore.PREFS}/a_dir/inner").mkdirs()
+            File(it, "${PendingRestore.FILES}/b_dir").mkdirs()
+        }
+        PendingRestore.apply(files, prefs)
+        assertEquals(setOf("main.xml"), prefs.list()!!.toSet())
+        assertEquals("restored", File(prefs, "main.xml").readText())
+        assertEquals(setOf("learned.txt"), files.list()!!.toSet())
+    }
 }

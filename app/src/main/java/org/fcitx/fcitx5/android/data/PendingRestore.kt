@@ -51,12 +51,13 @@ object PendingRestore {
         val from = dir(filesDir)
         if (!from.isDirectory) return
         File(from, DROP).takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.forEach { File(filesDir, it).delete() }
-        File(from, PREFS).listFiles()?.forEach { f ->
+        // 只要设置文件本身：备份里混进来的 .bak 会让系统读回旧的，目录换不上去、会卡在这一步
+        File(from, PREFS).listFiles { f -> f.isFile && f.name.endsWith(".xml") }?.forEach { f ->
             // 有 .bak 时系统只认它，会把旧的读回来
             File(prefsDir, f.name + ".bak").delete()
             put(f, File(prefsDir, f.name))
         }
-        File(from, FILES).listFiles()?.forEach { put(it, File(filesDir, it.name)) }
+        File(from, FILES).listFiles { f -> f.isFile }?.forEach { put(it, File(filesDir, it.name)) }
         // 先改名再删：删到一半被打断，也不会下次启动又换一遍，把之后改的设置冲掉
         val done = File(filesDir, "$DIR.done")
         done.deleteRecursively()

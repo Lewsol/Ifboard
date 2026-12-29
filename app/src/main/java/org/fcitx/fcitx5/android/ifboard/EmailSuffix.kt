@@ -5,14 +5,14 @@
 package org.fcitx.fcitx5.android.ifboard
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import timber.log.Timber
 import java.io.File
+import java.util.concurrent.Executors
 
 /** 都在主线程上用 */
 object EmailSuffix {
@@ -23,26 +23,44 @@ object EmailSuffix {
 
     private var book: EmailSuffixBook? = null
     private val watcher = EmailSuffixBook.Watcher()
-    private val writeLock = Any()
+
+    /** 只用一个线程，先改的先写：连着改两次，旧的不会盖掉新的 */
+    private val writer by lazy { Executors.newSingleThreadExecutor() }
 
     private fun file(ctx: Context) = File(ctx.filesDir, FILE)
 
-    fun book(ctx: Context): EmailSuffixBook = book ?: run {
+    /** 键盘弹出时先在后台读好，打出第一个 @ 时就不用等 */
+    fun prepare(ctx: Context) {
+        if (book != null || preparing || !enabled) return
+        preparing = true
+        val app = ctx.applicationContext
+        writer.execute {
+            val read = runCatching { read(app) }.getOrNull()
+            Handler(Looper.getMainLooper()).post {
+                preparing = false
+                if (book == null) book = read
+            }
+        }
+    }
+
+    private var preparing = false
+
+    fun book(ctx: Context): EmailSuffixBook = book ?: read(ctx).also { book = it }
+
+    private fun read(ctx: Context): EmailSuffixBook {
         val saved = runCatching { file(ctx).takeIf(File::isFile)?.readText() }.getOrNull()
-        if (saved != null) EmailSuffixBook.parse(saved) else EmailSuffixBook().also { fresh ->
+        return if (saved != null) EmailSuffixBook.parse(saved) else EmailSuffixBook().also { fresh ->
             runCatching { CompletionsStore.parse(WordLearner.readManual(ctx)).entries.map { it.value } }
                 .onSuccess { fresh.seed(EmailSuffixBook.domainsIn(it), System.currentTimeMillis()) }
         }
-    }.also { book = it }
+    }
 
     fun save(ctx: Context) {
         val app = ctx.applicationContext
         val text = book(ctx).serialize()
-        FcitxApplication.getInstance().coroutineScope.launch(Dispatchers.IO) {
-            synchronized(writeLock) {
-                runCatching { SettingsSync.writeAtomically(file(app), text.toByteArray(), 0L) }
-                    .onFailure { Timber.w(it, "save email suffixes failed") }
-            }
+        writer.execute {
+            runCatching { SettingsSync.writeAtomically(file(app), text.toByteArray(), 0L) }
+                .onFailure { Timber.w(it, "save email suffixes failed") }
         }
     }
 

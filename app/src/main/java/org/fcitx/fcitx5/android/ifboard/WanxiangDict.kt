@@ -102,6 +102,9 @@ object WanxiangDict {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
     private var job: Job? = null
+
+    /** 第几次：取消后马上重来时，上一次收尾不能把这一次的进度盖掉 */
+    private var runs = 0
     val busy get() = job?.isActive == true
 
     private fun dir(ctx: Context) = File(RimeSchemas.userDir(ctx), DIR)
@@ -339,6 +342,7 @@ object WanxiangDict {
         if (busy) return
         val app = ctx.applicationContext
         _state.value = if (downloaded(app)) State.Converting else State.Downloading(0, SIZE)
+        val mine = ++runs
         job = FcitxApplication.getInstance().coroutineScope.launch {
             try {
                 withContext(Dispatchers.IO) { work.withLock {
@@ -364,7 +368,7 @@ object WanxiangDict {
                 toast(app, "已换成万象词库")
                 _state.value = State.Idle
             } catch (e: CancellationException) {
-                _state.value = State.Idle
+                if (mine == runs) _state.value = State.Idle
                 throw e
             } catch (e: Throwable) {
                 Timber.w(e, "wanxiang dictionary failed")
@@ -379,6 +383,7 @@ object WanxiangDict {
         if (busy) return
         val app = ctx.applicationContext
         _state.value = State.Downloading(0, remote.size)
+        val mine = ++runs
         job = FcitxApplication.getInstance().coroutineScope.launch {
             try {
                 downloadAndUpdate(
@@ -390,7 +395,7 @@ object WanxiangDict {
                 toast(app, "万象词库已更新至 ${remote.version} 版")
                 _state.value = State.Idle
             } catch (e: CancellationException) {
-                _state.value = State.Idle
+                if (mine == runs) _state.value = State.Idle
                 throw e
             } catch (e: Throwable) {
                 Timber.w(e, "wanxiang dictionary update failed")
@@ -451,6 +456,7 @@ object WanxiangDict {
         val app = ctx.applicationContext
         // 必须先离开 Idle：StateFlow 前后值相同就不通知，词库页会一直显示旧状态
         _state.value = State.Restoring
+        val mine = ++runs
         job = FcitxApplication.getInstance().coroutineScope.launch {
             try { withContext(Dispatchers.IO) { work.withLock {
                 val wasActive = active(app)
@@ -463,8 +469,13 @@ object WanxiangDict {
                     toast(app, "已换回雾凇词库，正在编译，约一两分钟后生效")
                     IfboardSync.rimeDeploy()
                 }
-            } } } finally {
-                _state.value = State.Idle
+            } } } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Timber.w(e, "restore rime-ice failed")
+                toast(app, "没能换回雾凇词库：${e.message}")
+            } finally {
+                if (mine == runs) _state.value = State.Idle
             }
         }
     }

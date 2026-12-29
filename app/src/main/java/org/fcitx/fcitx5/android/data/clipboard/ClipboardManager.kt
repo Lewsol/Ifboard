@@ -238,19 +238,19 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
     }
 
     suspend fun pinnedForSync(): List<ClipboardEntry> =
-        if (::clbDao.isInitialized) clbDao.allPinned().filter { !it.sensitive } else emptyList()
+        if (::clbDao.isInitialized && !closed) clbDao.allPinned().filter { !it.sensitive } else emptyList()
 
     /** 历史里存的样子（开了去跟踪参数时和复制的原文不一样） */
     fun cleaned(text: String): String = transformer?.invoke(text) ?: text
 
     /** [since] 以后复制的几条文字，从新到旧；应用标为敏感的不算 */
     suspend fun recentTexts(since: Long, limit: Int): List<ClipboardEntry> =
-        if (::clbDao.isInitialized) clbDao.recentTexts(since, limit) else emptyList()
+        if (::clbDao.isInitialized && !closed) clbDao.recentTexts(since, limit) else emptyList()
 
     /** 别的设备更早复制的文字：只进历史，不动剪贴板 */
     suspend fun addText(text: String, timestamp: Long) = mutex.withLock {
         val t = cleaned(text)
-        if (t.isBlank() || !::clbDao.isInitialized || clbDao.find(t, false) != null) return@withLock
+        if (t.isBlank() || closed || !::clbDao.isInitialized || clbDao.find(t, false) != null) return@withLock
         clbDb.withTransaction {
             clbDao.insert(ClipboardEntry(text = t, timestamp = timestamp))
             removeOutdated()
@@ -260,6 +260,7 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
 
     /** 按同步来的文档更新本机：别处固定的加进来，别处取消或删掉的跟着变 */
     suspend fun applyPins(doc: PinDoc) = mutex.withLock {
+        if (closed) return@withLock
         val have = HashSet<String>()
         for (e in pinnedForSync()) {
             val key = PinDoc.key(e.text)
@@ -313,6 +314,7 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
      */
     fun eraseEverywhere(text: String) {
         launch {
+            if (closed) return@launch
             if (mutex.withLock { pinnedTexts() }.any { it == text || it == cleaned(text) }) return@launch
             org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync.onErased(text)
             eraseWhere { t, _ -> t == text || t == cleaned(text) }
@@ -320,10 +322,11 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
     }
 
     private suspend fun pinnedTexts(): Set<String> =
-        if (::clbDao.isInitialized) clbDao.allPinned().map { it.text }.toSet() else emptySet()
+        if (::clbDao.isInitialized && !closed) clbDao.allPinned().map { it.text }.toSet() else emptySet()
 
     /** 彻底删掉没固定的、[match]（内容，复制的时间）说要删的记录，不能撤销 */
     internal suspend fun eraseWhere(match: (String, Long) -> Boolean) = mutex.withLock {
+        if (closed) return@withLock
         val shown = lastEntry
         if (::clbDao.isInitialized) {
             val ids = clbDao.getAllUnpinned().filter { match(it.text, it.timestamp) }.map { it.id }.toIntArray()
@@ -386,8 +389,13 @@ object ClipboardManager : ClipboardManager.OnPrimaryClipChangedListener,
         clbDao.realDelete()
     }
 
+    /** 恢复备份时已经关掉，等着重启应用；这时别的设备可能还在发消息来 */
+    @Volatile
+    private var closed = false
+
     /** 恢复备份前关掉数据库，免得旧的日志文件写进换上来的那份。之后要重启应用 */
     fun closeForRestore() {
+        closed = true
         clipboardManager.removePrimaryClipChangedListener(this)
         runCatching { clbDb.close() }.onFailure { Timber.w(it, "close clipboard db") }
     }

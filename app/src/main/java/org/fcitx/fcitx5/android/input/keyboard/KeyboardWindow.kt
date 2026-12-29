@@ -187,7 +187,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         when {
             it is KeyAction.LayoutSwitchAction -> switchLayout(it.act)
             it is KeyAction.CommitAction && symbols?.chinese == true -> {
-                val before = service.currentInputConnection?.getTextBeforeCursor(1, 0)?.lastOrNull()
+                // 问应用要一次光标前的字要等它回话，用得着才问
+                val before = if (PunctCaps.looksBack(it.text)) service.currentInputConnection?.getTextBeforeCursor(1, 0)?.lastOrNull() else null
                 commonKeyActionListener.listener.onKeyAction(
                     it.copy(text = PunctCaps.typedOnSymbolPage(it.text, before, chinese = true)), source
                 )
@@ -350,7 +351,11 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         }
 
         override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-            val top = measureRows(r - l, b - t)
+            var top = row?.layoutParams?.height ?: 0
+            // 大小对得上就不重量：整个键盘三十多个键，量一遍要几毫秒
+            val fits = keys.measuredWidth == r - l && keys.measuredHeight == (b - t - top).coerceAtLeast(0) &&
+                row?.let { it.measuredWidth == r - l && it.measuredHeight == top } != false
+            if (!fits) top = measureRows(r - l, b - t)
             row?.layout(0, 0, r - l, top)
             keys.layout(0, top, r - l, b - t)
         }
@@ -592,6 +597,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
     override fun onImeUpdate(ime: InputMethodEntry) {
         WordLearner.prepare(context)
+        EmailSuffix.prepare(context)
         rememberIme(ime)
         englishAssist.onImeUpdate(ime)
         if (windowManager.isAttached(this)) syncTextLayout(ime)

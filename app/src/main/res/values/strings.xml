@@ -403,7 +403,7 @@
     <string name="ifb_exact_color_service">Ifboard exact color</string>
     <string name="ifb_exact_color_service_desc">When the keyboard opens, Ifboard takes a screenshot and reads only the average colors of a few pixel rows near the keyboard and the bottom of the screen, so the keyboard blends with the app. The screenshot is discarded immediately and never saved or uploaded.</string>
     <string name="ifb_glass_effect">Liquid glass</string>
-    <string name="ifb_glass_effect_summary">Translucent Gaussian blur background requires Android 12+ with system cross-window blur enabled; unsupported ROMs keep an opaque backdrop with frosted popups</string>
+    <string name="ifb_glass_effect_summary">Translucent Gaussian blur background requires Android 12+ with system cross-window blur enabled; unsupported ROMs and themes with a background image keep their own backdrop with frosted popups</string>
     <string name="ifb_glass_auto">Automatic transparency</string>
     <string name="ifb_glass_auto_summary">Clearer over pictures, denser when colors clash. Turn off to set it yourself</string>
     <string name="ifb_glass_clear">Glass transparency</string>
