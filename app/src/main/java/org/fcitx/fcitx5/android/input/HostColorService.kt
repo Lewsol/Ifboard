@@ -33,8 +33,11 @@ class HostColorService : AccessibilityService() {
          * @param own 玻璃面板在画面上的颜色；底板不透明、或按键挡住了量不到时为 null
          * @param picture 玻璃后面透着壁纸、图片这种真实画面
          * @param edges 两个角正上方的颜色；整条上沿一个颜色时用不着，为 null
+         * @param gap 凸块右边露出来的颜色；没有凸块、或者那里是应用的画面时为 null
          */
-        class Sampled(val plate: Plate?, val own: Int? = null, val picture: Boolean = false, val edges: Edges? = null) : Result
+        class Sampled(
+            val plate: Plate?, val own: Int? = null, val picture: Boolean = false, val edges: Edges? = null, val gap: Int? = null
+        ) : Result
 
         /** 键盘还没停稳，或者截得太频繁：过一会儿再试 */
         data object NotReady : Result
@@ -68,24 +71,39 @@ class HostColorService : AccessibilityService() {
      * @param glass 面板是玻璃时盖了多浓；不透明时为 null
      * @param sheen 玻璃最上沿的高光有多浓
      * @param seams 边缘有流光时，改在这些高度量玻璃；没有流光为 null
+     * @param ledge 键盘左上角的凸块把应用顶高了多少；没有凸块为 null
      * @param onResult 在后台线程回调
      */
     @RequiresApi(Build.VERSION_CODES.R)
-    fun sampleAbove(keyboard: Rect, panel: Int?, glass: Float?, sheen: Float, seams: List<Int>?, onResult: (Result) -> Unit) = capture(onResult) { bmp ->
+    fun sampleAbove(
+        keyboard: Rect, panel: Int?, glass: Float?, sheen: Float, seams: List<Int>?, ledge: Ledge?, onResult: (Result) -> Unit
+    ) = capture(onResult) { bmp ->
         val top = keyboard.top
         if (top < 120 || top + SLACK_BELOW + 4 >= bmp.height) return@capture Result.Sampled(null)
         val left = keyboard.left.coerceIn(0, bmp.width - 1)
         val right = keyboard.right.coerceIn(left + 1, bmp.width)
+        // 凸块上面几乎没有页面了
+        if (ledge != null && top - ledge.height < 120) return@capture Result.Sampled(null)
         // 图片皮肤：认不出哪里是键盘，动画走完以后照算出来的位置读
         if (panel == null) return@capture if (bmp.isBlank(top)) Result.Sampled(null) else {
-            val plate = bmp.plateAbove(top, left, right)
-            Result.Sampled(plate, edges = bmp.edges(plate, top, left, right))
+            val edge = ledge?.let { top - it.height - LEDGE_SLACK } ?: top
+            val plate = bmp.plateAbove(edge, left, right)
+            Result.Sampled(plate, edges = bmp.edges(plate, edge, left, right, ledge != null), gap = ledge?.let { bmp.gap(top, it, right) })
         }
         // 键盘最上面这一条应该就是底板的颜色，不是就说明还没滑到位或正在换色
         val row = bmp.row(top + SLACK_BELOW, left, right)
         val own = PlateColor.dominant(row) ?: if (glass != null) PlateColor.median(row) else return@capture Result.NotReady
         if (!PlateColor.isPanel(own, panel, glass ?: 1f, if (glass != null) sheen else 0f)) return@capture Result.NotReady
         if (bmp.isBlank(top)) return@capture Result.Sampled(null)
+        if (ledge != null) {
+            // 应用让到了凸块上沿以外，凸块旁边露出来的不是页面
+            val edge = top - ledge.height - LEDGE_SLACK
+            val plate = bmp.plateAbove(edge, left, right)
+            return@capture Result.Sampled(
+                plate, glass?.let { bmp.glassColor(keyboard, panel, it, seams) }, glass != null && bmp.picture(keyboard, panel, glass, seams),
+                bmp.edges(plate, edge, left, right, whole = true), bmp.gap(top, ledge, right)
+            )
+        }
         // 弹出动画会冲过头几像素再落回来，按算出来的位置读会读到键盘自己：在画面里找真正的上沿
         val jump = if (glass == null) {
             (top + SLACK_BELOW downTo top - SLACK_ABOVE).firstOrNull {
@@ -108,18 +126,41 @@ class HostColorService : AccessibilityService() {
      * 两个角正上方那一行的颜色，从左到右每个像素一个
      * 页面是图片、渐变时，一整块纯色补在圆角外面看得出来，照着这一行往下延就接得上
      */
-    private fun Bitmap.edges(plate: Plate, edge: Int, left: Int, right: Int): Edges? {
+    private fun Bitmap.edges(plate: Plate, edge: Int, left: Int, right: Int, whole: Boolean = false): Edges? {
         val w = (PanelCorners.RADIUS_DP * resources.displayMetrics.density).toInt()
         if (plate.solid || edge < EDGE_ROWS.last() || right - left < w * 2) return null
-        fun strip(x: Int): IntArray {
+        fun strip(x: Int, w: Int): IntArray {
             val rows = EDGE_ROWS.map { dy -> IntArray(w).also { getPixels(it, 0, w, x, edge - dy, w, 1) } }
             return IntArray(w) { i -> PlateColor.median(IntArray(rows.size) { rows[it][i] }) }
         }
-        return Edges(strip(left), strip(right - w))
+        return Edges(strip(left, w), strip(right - w, w), if (whole) strip(left, right - left) else null)
     }
 
-    /** @param left 左上角 @param right 右上角，都是从左到右 */
-    class Edges(left: IntArray, right: IntArray) {
+    /**
+     * 凸块右边露出来的那一条是什么颜色。要干干净净一整块，而且和上面的页面接不上，才是应用的窗口底色；
+     * 有一点字、按钮，或者页面一直铺下来，都是应用真的画面，为 null
+     */
+    private fun Bitmap.gap(top: Int, ledge: Ledge, right: Int): Int? {
+        val from = ledge.right.coerceAtLeast(0)
+        val until = minOf(right - cornerSide() * ROW_STEP * 2, width)
+        if (until - from < ROW_STEP * 8) return null
+        val rows = (1..8).map { row(top - ledge.height * it / 9, from, until) }
+        val color = PlateColor.dominant(rows[0]) ?: return null
+        if (rows.any { r -> r.count { PlateColor.near(it, color, 2) } < r.size }) return null
+        val above = PlateColor.dominant(row(top - ledge.height - LEDGE_SLACK, from, until))
+        return color.takeIf { above == null || !PlateColor.near(above, color, 3) }
+    }
+
+    /**
+     * 键盘左上角的凸块
+     * @param height 比键盘上沿高出多少，应用也让开了这么多
+     * @param right 它的右边在屏幕上的位置
+     */
+    data class Ledge(val height: Int, val right: Int)
+
+    /** @param left 左上角 @param right 右上角，都是从左到右 @param whole 一整行，有凸块时才有 */
+    class Edges(left: IntArray, right: IntArray, whole: IntArray? = null) {
+        val whole: Bitmap? by lazy { whole?.let { Bitmap.createBitmap(it, it.size, 1, Bitmap.Config.ARGB_8888) } }
         val left: Bitmap by lazy { Bitmap.createBitmap(left, left.size, 1, Bitmap.Config.ARGB_8888) }
         val right: Bitmap by lazy { Bitmap.createBitmap(right, right.size, 1, Bitmap.Config.ARGB_8888) }
     }
@@ -260,6 +301,9 @@ class HostColorService : AccessibilityService() {
         /** 两个角的颜色取键盘上面这几行的中间值，躲开应用自己画的分隔线 */
         private val EDGE_ROWS = listOf(2, 5, 8)
         private const val SLACK_ABOVE = 40
+
+        /** 凸块上沿再往上让几像素：弹出动画会冲过头一点，还有它自己的细亮边 */
+        private const val LEDGE_SLACK = 6
 
         @Volatile
         var instance: HostColorService? = null

@@ -71,6 +71,17 @@ class IdleUi(
             updateMenuButtonIcon()
         }
 
+    /** 凸块上的那个菜单键要和菜单栏里的一起变，接着往下落才像同一个 */
+    var onMenuIcon: ((Int) -> Unit)? = null
+        set(value) {
+            field = value
+            value?.invoke(menuIcon)
+        }
+    private val menuIcon
+        get() = if (menuOpen) R.drawable.ic_gb_close
+        else if (inPrivate) R.drawable.ic_view_private
+        else R.drawable.ic_gb_grid_view
+
     private val translateDirection by lazy {
         if (ctx.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_LTR) 1f else -1f
     }
@@ -96,27 +107,28 @@ class IdleUi(
         visibility = View.GONE
     }
 
-    /** 密码框里菜单栏换成了数字行：图标排在数字后面，不然没有地方点 */
-    val autofillNumberKey = ToolButton(ctx, R.drawable.ic_gb_key, theme).apply {
-        contentDescription = "显示自动填充"
-        visibility = View.GONE
+    /** 数字占着菜单栏时，最左边换来换去的小箭头 */
+    val arrow = SideArrow(ctx, theme).apply { visibility = View.GONE }
+
+    /** 只有「左边小箭头」那种样式才有；菜单栏和数字都从它右边开始，换来换去时不挪位置 */
+    /** @param room 开着磁贴时箭头先藏起来，位置还留着，菜单键才不会左右挪 */
+    fun setArrowVisible(visible: Boolean, room: Boolean) {
+        val to = if (visible) View.VISIBLE else if (room) View.INVISIBLE else View.GONE
+        if (arrow.visibility == to) return
+        arrow.visibility = to
+        for (v in listOf(idleBody, numberRow)) v.layoutParams = (v.layoutParams as FrameLayout.LayoutParams).apply {
+            marginStart = if (visible || room) ctx.dp(SideArrow.WIDTH_DP) else 0
+        }
     }
 
     fun setAutofillApp(app: AutofillApp) {
-        for (b in listOf(autofillSlot, autofillKey, autofillNumberKey)) {
+        for (b in listOf(autofillSlot, autofillKey)) {
             b.setAppIcon(app.newIcon(), R.drawable.ic_gb_key, theme)
             b.contentDescription = app.label?.let { "显示 $it 的建议" } ?: "显示自动填充"
         }
     }
 
     fun setAutofillKeyVisible(visible: Boolean, state: State = currentState) {
-        val onNumbers = visible && state == State.NumberRow
-        if (onNumbers != (autofillNumberKey.visibility == View.VISIBLE)) {
-            autofillNumberKey.visibility = if (onNumbers) View.VISIBLE else View.GONE
-            numberRow.layoutParams = (numberRow.layoutParams as FrameLayout.LayoutParams).apply {
-                marginEnd = if (onNumbers) ctx.dp(KawaiiBarComponent.HEIGHT) else 0
-            }
-        }
         val onVoice = visible && autofillPlace == AutofillPlace.VoiceKey
         val key = if (visible && !onVoice && state == State.Toolbar) buttonsUi.lastKey() else null
         val beside = !buttonsUi.setStandIn(key, autofillSlot) && visible
@@ -226,8 +238,36 @@ class IdleUi(
     override val root = frameLayout {
         add(idleBody, lParams(matchParent, matchParent))
         add(numberRow, lParams(matchParent, matchParent))
-        val size = dp(KawaiiBarComponent.HEIGHT)
-        add(autofillNumberKey, lParams(size, size, Gravity.END or Gravity.CENTER_VERTICAL))
+        add(arrow, lParams(dp(SideArrow.WIDTH_DP), matchParent, Gravity.START))
+    }
+
+    /** 凸块升起、下沉时，数字和菜单栏跟着淡入淡出，菜单键从上面落回来。[numbers] 是 0 就是平常的样子 */
+    fun blendNumbers(numbers: Float, drop: Float) {
+        if (currentState == State.NumberRow) {
+            // 已经换成左边小箭头那种了，数字归它管，这里只把动过的放回原样
+            for (v in listOf(root, idleBody)) v.clipChildren = true
+            for (v in listOf(animator, hideKeyboardButton, autofillKey, numberRow)) v.alpha = 1f
+            menuButton.translationY = 0f
+            return
+        }
+        // 菜单键往上飞的那段在菜单栏外面，不能被裁掉
+        val flying = numbers > 0f && numbers < 1f
+        for (v in listOf(root, idleBody)) v.clipChildren = !flying
+        val on = numbers > 0f
+        if (on != (numberRow.visibility == View.VISIBLE)) {
+            numberRow.visibility = if (on) View.VISIBLE else View.GONE
+            listenNumbers(on)
+        }
+        numberRow.alpha = if (on) numbers else 1f
+        idleBody.visibility = if (numbers < 1f) View.VISIBLE else View.INVISIBLE
+        for (v in listOf(animator, hideKeyboardButton, autofillKey)) v.alpha = 1f - numbers
+        menuButton.translationY = -drop * numbers
+    }
+
+    private fun listenNumbers(on: Boolean) {
+        numberRow.keyActionListener = if (on) commonKeyActionListener.listener else null
+        numberRow.popupActionListener = if (on) popup.listener else null
+        if (!on) popup.dismissAll()
     }
 
     fun privateMode(activate: Boolean = true) {
@@ -239,11 +279,8 @@ class IdleUi(
     }
 
     private fun updateMenuButtonIcon() {
-        menuButton.setIcon(
-            if (menuOpen) R.drawable.ic_gb_close
-            else if (inPrivate) R.drawable.ic_view_private
-            else R.drawable.ic_gb_grid_view
-        )
+        menuButton.setIcon(menuIcon)
+        onMenuIcon?.invoke(menuIcon)
     }
 
     private fun updateMenuButtonContentDescription() {
@@ -327,8 +364,7 @@ class IdleUi(
         }
         syncSuggestionsLayer(state)
         if (state == State.NumberRow) {
-            numberRow.keyActionListener = commonKeyActionListener.listener
-            numberRow.popupActionListener = popup.listener
+            listenNumbers(true)
             if (fromUser && !disableAnimation) {
                 enableSlideTransition(numberRow, idleBody, Gravity.END, Gravity.START)
             }
@@ -340,11 +376,10 @@ class IdleUi(
             }
             idleBody.visibility = View.VISIBLE
             numberRow.visibility = View.GONE
-            numberRow.keyActionListener = null
-            numberRow.popupActionListener = null
-            popup.dismissAll()
+            listenNumbers(false)
         }
         currentState = state
+        arrow.toNumbers = state != State.NumberRow
         updateMenuButtonContentDescription()
         updateMenuButtonRotation(instant = !fromUser)
     }

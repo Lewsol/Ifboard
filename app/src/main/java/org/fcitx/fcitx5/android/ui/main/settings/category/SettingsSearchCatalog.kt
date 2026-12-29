@@ -112,7 +112,7 @@ enum class SettingsCategory(
         R.string.ifb_cat_autofill,
         "密码与自动填充",
         R.drawable.ic_ifb_cat_autofill,
-        "密码管理器建议、密码框数字行",
+        "密码管理器建议、输入密码时的数字",
         "键盘功能"
     ),
     Physical(
@@ -868,10 +868,10 @@ object SettingsSearchCatalog {
             id = "keys_num_row_password",
             category = SettingsCategory.Autofill,
             sectionTitle = "密码框",
-            title = "密码框工具栏显示数字行",
-            subtitle = "输入密码时在工具栏位置展示一排数字键",
-            targetKey = "toolbar_num_row_on_password",
-            keywords = "密码 数字行 工具栏 password number row mm szh"
+            title = "输入密码时的数字",
+            subtitle = "单独一排、左边小箭头、左上角凸块，或不显示",
+            targetKey = "ifb_password_row",
+            keywords = "密码 数字行 工具栏 凸块 箭头 单独一排 password number row mm szh"
         ),
         SearchableSettingItem(
             id = "keys_inline_suggestions",

@@ -11,6 +11,7 @@ import android.os.Build
 import android.util.Size
 import android.view.Gravity
 import android.view.KeyEvent
+import android.text.InputType
 import android.view.View
 import android.widget.Toast
 import android.view.ViewGroup
@@ -126,7 +127,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private val clipboardPasteOnce by prefs.clipboard.clipboardPasteOnce
     private val expandedCandidateStyle by prefs.keyboard.expandedCandidateStyle
     private val expandToolbarByDefault by prefs.keyboard.expandToolbarByDefault
-    private val toolbarNumRowOnPassword by prefs.keyboard.toolbarNumRowOnPassword
+    private val passwordRowPref by prefs.keyboard.passwordRow
     private val toolbarEndButton by prefs.keyboard.toolbarEndButton
     private val preferredVoiceInput by prefs.keyboard.preferredVoiceInput
 
@@ -146,8 +147,132 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private var inlineChoice: Boolean? = null
     private var inlineField: String? = null
 
-    private fun inlineShown(): Boolean = isInlineSuggestionPresent &&
-        (inlineChoice ?: !inlineCompact)
+    private val autofillFace get() = AutofillFace.of(isInlineSuggestionPresent, inlineCompact, inlineChoice)
+
+    /** 建议画在菜单栏里，还是画在键盘左上角的凸块里 */
+    private val suggestionsUi get() = bump?.accounts?.takeIf { bumpMode && !isKeyboardLayoutNumber } ?: idleUi.inlineSuggestionsBar
+
+    /**
+     * 有的应用每打一个字就重启一次输入，密码管理器也跟着先撤掉再送一遍。
+     * 图标马上跟着消失又冒出来，旁边的按钮就会在手指底下换来换去，所以等一等再收
+     */
+    private val dropLater = Runnable {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) dropSuggestions()
+        evalIdleUiState()
+    }
+    private var dropPending = false
+
+    /** 送来的建议要在后台画好才放上去；这期间换了输入框、又送来新的，旧的就作废 */
+    private var inlineTicket = 0
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun dropSuggestions() {
+        keepSuggestions()
+        isInlineSuggestionPresent = false
+        suggestionsUi.clear()
+    }
+
+    /** 内容先留着，过一会儿还没有新的送来再收 */
+    private fun dropSuggestionsLater(ms: Long) {
+        keepSuggestions()
+        if (!isInlineSuggestionPresent) return
+        dropPending = true
+        view.postDelayed(dropLater, ms)
+    }
+
+    private fun keepSuggestions() {
+        dropPending = false
+        view.removeCallbacks(dropLater)
+    }
+
+    /** 图标一闪，旁边的按钮就换了位置，要多等一会儿；长条和凸块收得快一点 */
+    private val stayMs get() = if (suggestionsUi !== bump?.accounts && autofillFace == AutofillFace.Icon) ICON_STAY_MS else STRIP_STAY_MS
+
+    /** 键盘收起，或者去了别的输入框：划走、点开过的都不算了，下次重新来 */
+    fun onLeaveField() {
+        inlineField = null
+        inlineTicket++
+        if (dropPending) view.removeCallbacks(dropLater).also { dropLater.run() }
+    }
+
+    // ---------------------------------------------------------------- 输入密码时的那排数字
+
+    private var isPasswordField = false
+
+    /** 这个输入框里数字放在哪；不是密码框时是 [PasswordRow.Off] */
+    var passwordRow = PasswordRow.Off
+        private set
+
+    /** 数字单独占一排，键盘要高出这一排 */
+    val wantsOwnRow get() = passwordRow == PasswordRow.OwnRow
+
+    private val bumpMode get() = passwordRow == PasswordRow.Bump
+
+    /** 第一次用到才有 */
+    private val bump get() = inputView.bump
+
+    /** 换了输入框、横竖屏或悬浮时重新定一次。@return 变了没有 */
+    fun settlePasswordRow(): Boolean {
+        fun low() = context.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
+            !inputView.isFloating && !org.fcitx.fcitx5.android.input.keyboard.DeviceType.isTablet
+        val row = if (isPasswordField) passwordRowPref.fitting(low()) else PasswordRow.Off
+        if (row == passwordRow) return false
+        passwordRow = row
+        numbersChoice = NumbersChoice.Auto
+        if (row == PasswordRow.Bump) connectBump(inputView.requireBump())
+        evalIdleUiState()
+        return true
+    }
+
+    private var bumpConnected = false
+
+    private fun connectBump(b: org.fcitx.fcitx5.android.input.bar.ui.BumpUi) {
+        if (bumpConnected) return
+        bumpConnected = true
+        b.menuButton.setOnClickListener {
+            // 长按打开磁贴后它已经变成叉，还没沉到底就又点了：是要关掉磁贴
+            if (!b.risen) windowManager.attachWindow(KeyboardWindow)
+            else {
+                b.folded = !b.folded
+                // 手滑把账号划走了：收回再展开就能找回来
+                if (!b.folded && inlineChoice == false) {
+                    inlineChoice = null
+                    evalIdleUiState()
+                }
+                describeBump(b)
+            }
+        }
+        b.menuButton.setOnLongClickListener {
+            windowManager.attachWindow(StatusAreaWindow())
+            true
+        }
+        b.clipboardButton.setOnClickListener { if (b.risen) windowManager.attachWindow(ClipboardWindow()) }
+        b.accounts.onSwipedAway = { setInlineShown(false) }
+        b.onRise = { rise, drop ->
+            val flying = rise > 0f && rise < 1f
+            view.clipChildren = !flying
+            animator.clipChildren = !flying
+            idleUi.blendNumbers(rise, drop)
+        }
+        idleUi.onMenuIcon = b.menuButton::setIcon
+        describeBump(b)
+    }
+
+    private fun describeBump(b: org.fcitx.fcitx5.android.input.bar.ui.BumpUi) {
+        b.menuButton.contentDescription = if (b.folded) "展开，长按打开菜单" else "收起，长按打开菜单"
+    }
+
+    /** 凸块只跟着字母键盘：打开磁贴、剪贴板这些面板时沉下去，回来再升起来 */
+    private fun syncBump(look: BarLook = currentLook()) {
+        val b = bump ?: return
+        b.hasAccounts = look.bumpAccounts
+        val up = bumpMode && !isKeyboardLayoutNumber && windowManager.attachedWindow === inputView.keyboardWindow &&
+            barStateMachine.currentState == KawaiiBarStateMachine.State.Idle && !inputView.resizing
+        b.setRisen(up, animate = inputView.isShown)
+    }
+
+    /** 开始、结束拖动调大小 */
+    fun onResizingChanged() = syncBump()
 
     /** 图标要问系统要，放后台；第一次还没拿到时先显示小钥匙 */
     private fun loadAutofillApp() {
@@ -169,13 +294,10 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         evalIdleUiState()
     }
 
-    private var isCapabilityFlagsPassword: Boolean = false
     private var isKeyboardLayoutNumber: Boolean = false
     private var isToolbarManuallyToggled: Boolean = false
 
-    private enum class NumberRowState { Auto, ForceShow, ForceHide }
-
-    private var numberRowState = NumberRowState.Auto
+    private var numbersChoice = NumbersChoice.Auto
 
     @Keep
     private val onClipboardUpdateListener =
@@ -307,25 +429,40 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     }
 
     private fun evalIdleUiState(fromUser: Boolean = false) {
-        val newState = when {
-            numberRowState == NumberRowState.ForceShow -> IdleUi.State.NumberRow
-            isClipboardFresh -> IdleUi.State.Clipboard
-            inlineShown() -> IdleUi.State.InlineSuggestion
-            isCapabilityFlagsPassword && !isKeyboardLayoutNumber && numberRowState != NumberRowState.ForceHide -> IdleUi.State.NumberRow
-            /**
-             * state matrix:
-             *                               expandToolbarByDefault
-             *                          |   \   |    true |   false
-             * isToolbarManuallyToggled |  true |   Empty | Toolbar
-             *                          | false | Toolbar |   Empty
-             */
-            expandToolbarByDefault == isToolbarManuallyToggled -> IdleUi.State.Empty
-            else -> IdleUi.State.Toolbar
-        }
-        idleUi.setAutofillKeyVisible(isInlineSuggestionPresent && newState != IdleUi.State.InlineSuggestion, newState)
-        if (newState == idleUi.currentState) return
-        idleUi.updateState(newState, fromUser)
+        val look = currentLook()
+        idleUi.setAutofillKeyVisible(look.icon, look.state)
+        idleUi.setArrowVisible(look.arrow, room = passwordRow == PasswordRow.Arrow && !isKeyboardLayoutNumber)
+        idleUi.arrow.dot = look.dot
+        // 右滑收起数字只有左边小箭头那种才有，别的样式里会把按下的数字吞掉
+        idleUi.numberRow.onCollapseListener = if (look.arrow) collapseNumbers else null
+        if (look.state != idleUi.currentState) idleUi.updateState(look.state, fromUser)
+        // 要排在后面：凸块升起、沉下去时，数字和菜单栏怎么摆看的是换好以后的样子
+        syncBump(look)
     }
+
+    private val collapseNumbers = {
+        numbersChoice = NumbersChoice.Hide
+        evalIdleUiState(fromUser = true)
+    }
+
+    private fun currentLook() = BarLook.of(
+        row = passwordRow,
+        numberPad = isKeyboardLayoutNumber,
+        choice = numbersChoice,
+        copied = isClipboardFresh,
+        present = isInlineSuggestionPresent,
+        compact = inlineCompact,
+        picked = inlineChoice,
+        /**
+         * state matrix:
+         *                               expandToolbarByDefault
+         *                          |   \   |    true |   false
+         * isToolbarManuallyToggled |  true |   Empty | Toolbar
+         *                          | false | Toolbar |   Empty
+         */
+        empty = expandToolbarByDefault == isToolbarManuallyToggled,
+        menuOpen = statusPanelShown
+    )
 
     private val hideKeyboardCallback = View.OnClickListener {
         service.requestHideSelf(0)
@@ -361,7 +498,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     // - If vertical is dominant and down, hide keyboard.
     private val swipeHideKeyboardCallback = CustomGestureView.OnGestureListener { v, e ->
         require(v is ToolButton)
-        val numberRowAvailable = isCapabilityFlagsPassword && !isKeyboardLayoutNumber
+        val numberRowAvailable = currentLook().arrow
         if (numberRowAvailable) {
             val dir = if (context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_LTR) 1 else -1
             // `e.x` and `e.y` are relative to the view's top-left corner
@@ -387,7 +524,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                         }
                         !in -45f..45f if distance > v.swipeThresholdY -> {
                             v.iconRotation = 90f * dir
-                            numberRowState = NumberRowState.ForceShow
+                            numbersChoice = NumbersChoice.Show
                             evalIdleUiState(fromUser = true)
                             true
                         }
@@ -475,7 +612,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             }
         }
         // 菜单栏最右边的按钮可能变了，图标要换地方
-        idleUi.setAutofillKeyVisible(isInlineSuggestionPresent && idleUi.currentState != IdleUi.State.InlineSuggestion)
+        currentLook().let { idleUi.setAutofillKeyVisible(it.icon, it.state) }
     }
 
     private val onQuickLayoutChanged: () -> Unit = { refreshToolbar() }
@@ -608,8 +745,11 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 bindHoldToTalk(this)
             }
             inlineSuggestionsBar.onSwipedAway = { setInlineShown(false) }
-            for (b in listOf(autofillKey, autofillSlot, autofillNumberKey)) b.setOnClickListener {
-                numberRowState = NumberRowState.Auto
+            arrow.setOnClickListener {
+                numbersChoice = if (currentState == IdleUi.State.NumberRow) NumbersChoice.Hide else NumbersChoice.Show
+                evalIdleUiState(fromUser = true)
+            }
+            for (b in listOf(autofillKey, autofillSlot)) b.setOnClickListener {
                 // 刚复制的内容提示排在前面，点了就让位
                 isClipboardFresh = false
                 setInlineShown(true)
@@ -680,12 +820,6 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                         }
                     }
                     true
-                }
-            }
-            numberRow.apply {
-                onCollapseListener = {
-                    numberRowState = NumberRowState.ForceHide
-                    evalIdleUiState(fromUser = true)
                 }
             }
         }
@@ -864,6 +998,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             titleUi.removeExtension()
         }
         animator.displayedChild = index
+        syncBump()
     }
 
     override val view by lazy {
@@ -948,17 +1083,25 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             }
         }
         refreshPrivate()
-        isCapabilityFlagsPassword = toolbarNumRowOnPassword && capFlags.has(CapabilityFlag.Password)
-        isInlineSuggestionPresent = false
-        // 同一个输入框被应用重启输入时，划走的不再弹回来
-        val field = "${info.packageName}/${info.fieldId}/${info.inputType}"
-        if (field != inlineField) inlineChoice = null
-        inlineField = field
-        idleUi.setAutofillKeyVisible(false)
-        numberRowState = NumberRowState.Auto
+        // 同一个输入框被应用重启输入时，划走的不再弹回来。网页里的框编号都一样，再看看别的
+        val visible = info.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+            info.inputType and InputType.TYPE_MASK_VARIATION == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        // 点小眼睛看密码还是同一个框，数字不能跟着没了
+        val type = if (visible || capFlags.has(CapabilityFlag.Password)) "password" else "${info.inputType}"
+        val field = "${info.packageName}/${info.fieldId}/$type/${info.imeOptions}/${info.hintText}"
+        val same = field == inlineField
+        isPasswordField = capFlags.has(CapabilityFlag.Password) || visible && same && isPasswordField
+        inlineTicket++
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            idleUi.inlineSuggestionsBar.clear()
+            if (same) dropSuggestionsLater(stayMs) else dropSuggestions()
         }
+        if (!same) {
+            inlineChoice = null
+            numbersChoice = NumbersChoice.Auto
+            bump?.folded = false
+        }
+        inlineField = field
+        if (settlePasswordRow()) inputView.onPasswordRowChanged()
         lastCapFlags = capFlags
         // Ifboard: these lookups are several binder calls; doing them on every keyboard show delayed the
         // first frame. Use cached results and refresh them in background.
@@ -1042,7 +1185,8 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private var statusPanelShown = false
 
     override fun onWindowAttached(window: InputWindow) {
-        if (window is StatusAreaWindow) {
+        if (window !is StatusAreaWindow) syncBump()
+        else {
             // keep the toolbar like Gboard; grid icon becomes a close icon
             statusPanelShown = true
             idleUi.menuOpen = true
@@ -1051,8 +1195,8 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 isClipboardFresh = false
                 clipboardTimeoutJob?.cancel()
                 clipboardTimeoutJob = null
-                evalIdleUiState(fromUser = true)
             }
+            evalIdleUiState(fromUser = true)
             return
         }
         when (window) {
@@ -1074,6 +1218,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         if (window is StatusAreaWindow) {
             statusPanelShown = false
             idleUi.menuOpen = false
+            evalIdleUiState()
             return
         }
         barStateMachine.push(WindowDetached)
@@ -1090,12 +1235,13 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     @RequiresApi(Build.VERSION_CODES.R)
     fun handleInlineSuggestions(response: InlineSuggestionsResponse): Boolean {
         val suggestions = response.inlineSuggestions
+        val ticket = ++inlineTicket
         if (suggestions.isEmpty()) {
-            isInlineSuggestionPresent = false
-            evalIdleUiState()
-            idleUi.inlineSuggestionsBar.clear()
+            dropSuggestionsLater(stayMs)
             return true
         }
+        // 新的画好之前旧的先留着；万一一直画不出来，也不能永远留着
+        if (dropPending) dropSuggestionsLater(INFLATE_WAIT_MS)
         var pinned: InlineSuggestion? = null
         val scrollable = mutableListOf<InlineSuggestion>()
         var extraPinnedCount = 0
@@ -1110,22 +1256,29 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 scrollable.add(it)
             }
         }
-        service.lifecycleScope.launch {
-            val view = pinned?.let { inflateInlineContentView(it) }
-            current().idleUi.inlineSuggestionsBar.setPinnedView(view)
-        }
-        service.lifecycleScope.launch {
-            val views = scrollable.map { s ->
-                service.lifecycleScope.async {
-                    inflateInlineContentView(s)
-                }
-            }.awaitAll()
-            current().idleUi.inlineSuggestionsBar.setScrollableViews(views)
-        }
-        isInlineSuggestionPresent = true
         loadAutofillApp()
-        evalIdleUiState()
+        service.lifecycleScope.launch {
+            val views = (listOfNotNull(pinned) + scrollable).map { s ->
+                service.lifecycleScope.async { inflateInlineContentView(s) }
+            }.awaitAll()
+            val bar = current()
+            if (bar.inlineTicket == ticket) bar.showSuggestions(if (pinned != null) views[0] else null, if (pinned != null) views.drop(1) else views)
+        }
         return true
+    }
+
+    /** 全部画好了才算有建议，不然菜单栏会先空着一条 */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun showSuggestions(pinned: InlineContentView?, views: List<InlineContentView?>) {
+        if (pinned == null && views.all { it == null }) {
+            dropSuggestions()
+        } else {
+            keepSuggestions()
+            suggestionsUi.setPinnedView(pinned)
+            suggestionsUi.setScrollableViews(views)
+            isInlineSuggestionPresent = true
+        }
+        evalIdleUiState()
     }
 
     /** 键盘重建后接替这一个的菜单栏；建议还在路上时重建了，要送到新的那边 */
@@ -1138,12 +1291,21 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     @RequiresApi(Build.VERSION_CODES.R)
     fun adoptInlineSuggestions(old: KawaiiBarComponent) {
-        if (!old.isInlineSuggestionPresent) return
         old.successor = this
-        idleUi.inlineSuggestionsBar.adopt(old.idleUi.inlineSuggestionsBar)
-        isInlineSuggestionPresent = true
+        old.bump?.let { bump?.folded = it.folded }
+        // 还是那个输入框：点开、划走、换到菜单栏，都照旧
+        inlineTicket = old.inlineTicket
+        inlineField = old.inlineField
         inlineChoice = old.inlineChoice
-        loadAutofillApp()
+        if (passwordRow == old.passwordRow) numbersChoice = old.numbersChoice
+        val leaving = old.dropPending
+        old.keepSuggestions()
+        if (old.isInlineSuggestionPresent) {
+            suggestionsUi.adopt(old.suggestionsUi)
+            isInlineSuggestionPresent = true
+            loadAutofillApp()
+            if (leaving) dropSuggestionsLater(stayMs)
+        }
         evalIdleUiState()
     }
 
@@ -1159,6 +1321,11 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     companion object {
         private const val VoiceRecheckMillis = 15_000L
+
+        /** 建议撤掉后图标再留多久；真撤了和「撤掉马上又送来」要分得开 */
+        private const val ICON_STAY_MS = 600L
+        private const val STRIP_STAY_MS = 350L
+        private const val INFLATE_WAIT_MS = 1500L
         const val HEIGHT = KeyboardLayoutMetrics.BAR_HEIGHT_LANDSCAPE_DP
         const val HEIGHT_PORTRAIT = KeyboardLayoutMetrics.BAR_HEIGHT_PORTRAIT_DP
         const val HEIGHT_LANDSCAPE = KeyboardLayoutMetrics.BAR_HEIGHT_LANDSCAPE_DP
@@ -1167,7 +1334,11 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     }
 
     fun onKeyboardLayoutSwitched(isNumber: Boolean) {
+        val from = suggestionsUi
         isKeyboardLayoutNumber = isNumber
+        val to = suggestionsUi
+        if (to !== from && isInlineSuggestionPresent && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) to.adopt(from)
+        inputView.keyboardWindow.syncOwnRow()
         evalIdleUiState()
     }
 

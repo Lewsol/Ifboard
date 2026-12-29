@@ -191,7 +191,6 @@
     <string name="exception_table_import_both_files">インポートする前に上記の両方のファイルを選択してください</string>
     <string name="notification_permission_message">通知の許可がない場合、時間のかかる操作が行われたときに通知することができません。</string>
     <string name="notification_permission_title">通知の権限がありません</string>
-    <string name="toolbar_num_row_on_password">パスワード入力時に数字をツールバーに横並びで表示する</string>
     <string name="space_long_press_behavior">スペースキー長押し時の動作</string>
     <string name="space_behavior_none">なし</string>
     <string name="space_behavior_enumerate">インプットメゾッド一覧を表示する</string>

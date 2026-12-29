@@ -9,6 +9,7 @@ import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
@@ -318,7 +319,82 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         // 键盘马上按现在的设置排，要现在就记下：等到第一次弹出才记，中间改过的就比不出来了
         rowSettings = currentRowSettings()
         attachLayout(TextKeyboard.Name)
-        return keyboardView
+        return Rows(context).apply { addView(keyboardView, ViewGroup.LayoutParams(-1, -1)) }
+    }
+
+    /**
+     * 上面是单独的一排数字（没有就不占地方），剩下的都给键盘。
+     * 单手模式恢复全宽时，键盘会停在原来的宽度，所以摆放时总按眼前的大小再量一次
+     */
+    private class Rows(context: android.content.Context) : ViewGroup(context) {
+        init {
+            isMotionEventSplittingEnabled = true
+        }
+
+        private val keys get() = getChildAt(childCount - 1)
+        private val row get() = getChildAt(0).takeIf { childCount > 1 && it.visibility != GONE }
+
+        private fun measureRows(w: Int, h: Int): Int {
+            fun exactly(v: Int) = MeasureSpec.makeMeasureSpec(v.coerceAtLeast(0), MeasureSpec.EXACTLY)
+            val top = row?.layoutParams?.height ?: 0
+            row?.measure(exactly(w), exactly(top))
+            keys.measure(exactly(w), exactly(h - top))
+            return top
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val h = MeasureSpec.getSize(heightMeasureSpec)
+            measureRows(w, h)
+            setMeasuredDimension(w, h)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            val top = measureRows(r - l, b - t)
+            row?.layout(0, 0, r - l, top)
+            keys.layout(0, top, r - l, b - t)
+        }
+    }
+
+    /** 输入密码时字母上面单独的一排数字；没用到就不建 */
+    private var ownRow: org.fcitx.fcitx5.android.input.bar.ui.idle.NumberRow? = null
+
+    /** 「?123」和九宫格自己就有数字，那时收起这一排，按键高一点，键盘总高不变 */
+    fun syncOwnRow() {
+        val on = bar.wantsOwnRow && currentKeyboardName == TextKeyboard.Name && !hasSidePad
+        if (!on) {
+            ownRow?.visibility = View.GONE
+            return
+        }
+        val row = ownRow ?: org.fcitx.fcitx5.android.input.bar.ui.idle.NumberRow(context, theme, keys = true).also {
+            ownRow = it
+            it.keyActionListener = commonKeyActionListener.listener
+            it.popupActionListener = popupActionListener
+            (keyboardView.parent as ViewGroup).addView(it, 0, ViewGroup.LayoutParams(-1, inputView.ownRowPx))
+        }
+        val height = inputView.ownRowPx
+        if (row.layoutParams.height != height) row.layoutParams = ViewGroup.LayoutParams(-1, height)
+        row.visibility = View.VISIBLE
+    }
+
+    /** 字母旁边已经有一块数字区，就不用再加一排 */
+    val hasSidePad: Boolean
+        get() {
+            // 切到「?123」时照旧算，键盘的高度才不会跟着变
+            val frame = keyboardView as SlideFrame
+            if (currentKeyboard is TextKeyboard) sidePadBeside =
+                frame.wantsSidePad(frame.width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels)
+            return sidePadBeside
+        }
+
+    private var sidePadBeside = false
+
+    /** 字母分开、合上时，上面那排数字跟着一起 */
+    private fun relayoutOwnRow() {
+        ownRow?.let {
+            it.invalidateKeyMetrics()
+            it.requestLayout()
+        }
     }
 
     private fun detachCurrentLayout() {
@@ -582,6 +658,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         if (now == layoutSettings) return
         layoutSettings = now
         currentKeyboard?.requestLayout()
+        relayoutOwnRow()
     }
 
     override fun onAttached() {
@@ -650,6 +727,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         private var lineAlpha = 0f
         private var lineFade: android.animation.ValueAnimator? = null
         private val loc = IntArray(2)
+        // 记屏幕上的位置：按下「?123」后上面那排数字收起，这块地方会变高
         private var lineX0 = 0f
         private var lineY0 = 0f
         private var lineX1 = 0f
@@ -663,7 +741,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
         private var sidePad: SideNumberPad? = null
 
-        private fun wantsSidePad(widthPx: Int): Boolean {
+        fun wantsSidePad(widthPx: Int): Boolean {
             val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
             return (landscape || DeviceType.isTablet) && !keyboardPrefs.floatingNow &&
                 keyboardPrefs.sidePad.getValue() != SidePadPosition.Off &&
@@ -730,7 +808,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             super.dispatchDraw(canvas)
             if (lineAlpha <= 0f) return
             linePaint.alpha = (235 * lineAlpha).toInt()
-            canvas.drawLine(lineX0, lineY0, lineX1, lineY1, linePaint)
+            canvas.drawLine(lineX0 - loc[0], lineY0 - loc[1], lineX1, lineY1, linePaint)
         }
 
         private fun setPreview(kb: BaseKeyboard?, v: KeyView?) {
@@ -841,6 +919,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
             }
             kb.invalidateKeyMetrics()
             kb.requestLayout()
+            relayoutOwnRow()
         }
 
         private fun handleTwoFinger(ev: android.view.MotionEvent): Boolean {
@@ -897,9 +976,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
                         slideDownTime = ev.eventTime
                         downX = ev.rawX
                         downY = ev.rawY
-                        getLocationOnScreen(loc)
-                        lineX0 = ev.rawX - loc[0]
-                        lineY0 = ev.rawY - loc[1]
+                        lineX0 = ev.rawX
+                        lineY0 = ev.rawY
                         org.fcitx.fcitx5.android.data.InputFeedbacks.hapticFeedback(hit.first)
                         switchLayout(act.act)
                         return true

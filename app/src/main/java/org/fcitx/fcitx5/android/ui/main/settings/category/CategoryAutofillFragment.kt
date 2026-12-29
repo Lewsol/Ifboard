@@ -12,6 +12,7 @@ import org.fcitx.fcitx5.android.utils.lazyRoute
 class CategoryAutofillFragment : CategoryPreferenceFragment(AppPrefs.getInstance().keyboard) {
 
     private val args by lazyRoute<SettingsRoute.CategoryAutofill>()
+    private var passwordRowPref: PasswordRowPreference? = null
 
     override fun highlightTargetKey(): String? = args.highlightKey
 
@@ -21,7 +22,13 @@ class CategoryAutofillFragment : CategoryPreferenceFragment(AppPrefs.getInstance
             addManaged(kb, "inline_suggestions", "ifb_inline_suggestions_compact", "ifb_inline_suggestions_place")
         }
         screen.addSection("密码框") {
-            addManaged(kb, "toolbar_num_row_on_password")
+            passwordRowPref = PasswordRowPreference(context).also { addPreference(it) }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 从外观页改过主题或圆角回来，让四张预览图跟着更新
+        passwordRowPref?.refresh()
     }
 }

@@ -200,7 +200,6 @@
     <string name="exception_table_import_both_files">请先选择以上两个文件导入</string>
     <string name="notification_permission_message">没有发送通知的权限，我们无法在一些耗时操作完成时通知您。</string>
     <string name="notification_permission_title">没有通知权限</string>
-    <string name="toolbar_num_row_on_password">输入密码时显示数字行</string>
     <string name="space_long_press_behavior">空格键长按行为</string>
     <string name="space_behavior_move_cursor">上下左右移动光标</string>
     <string name="space_behavior_none">无</string>
@@ -230,6 +229,12 @@
     <string name="ifb_inline_suggestions_place">自动填充图标顶替哪个按钮</string>
     <string name="ifb_autofill_place_next_to_voice">语音键左边第一个</string>
     <string name="ifb_autofill_place_voice_key">语音键</string>
+    <string name="ifb_password_row">输入密码时的数字</string>
+    <string name="ifb_password_row_summary">密码框里那排数字放在哪</string>
+    <string name="ifb_password_row_off">不显示</string>
+    <string name="ifb_password_row_own">单独一排</string>
+    <string name="ifb_password_row_arrow">左边小箭头</string>
+    <string name="ifb_password_row_bump">左上角凸块</string>
     <string name="delete_all_except_pinned">要删除所有未置顶条目吗？</string>
     <string name="num_items_deleted">已删除 %1$d 项</string>
     <string name="delete_theme">删除主题</string>

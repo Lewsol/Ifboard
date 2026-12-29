@@ -32,6 +32,7 @@ import androidx.core.view.children
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.data.theme.Plate
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import timber.log.Timber
 
@@ -116,17 +117,32 @@ object PanelCorners {
         }
     }
 
-    /** [view] 在父视图里的外形（圆角 [r]），往里收 [inset]，写进 [out] */
-    fun shape(out: Path, view: View, r: Float, inset: Float) {
+    /**
+     * 两块浓淡都是 [alpha] 的玻璃在圆弧上相接，圆角要大多少像素，交界那一个像素看起来才和旁边一样浓。
+     * 不透明的要整个盖住；越透越不能叠，叠多了反而浓出一条线
+     */
+    fun seamOverlap(alpha: Float): Float {
+        val a = alpha.coerceIn(0.01f, 1f)
+        val cover = (1f - kotlin.math.sqrt(1f - a)) / a
+        // 圆角大 1 像素，弧的中间往里收 √2 - 1 像素
+        return (cover * 2f - 1f) / 0.4142f
+    }
+
+    /** [view] 在父视图里的外形（圆角 [r]），往里收 [inset]，写进 [out]。[loose] 只让圆弧再往里收一点，直边不动 */
+    fun shape(out: Path, view: View, r: Float, inset: Float, loose: Float = 0f) {
+        val round = (r - inset).coerceAtLeast(0f).let { if (it > 0f) it + loose else 0f }
         out.rewind()
+        // 悬浮时位置是靠平移摆的，不能用 left / top
         out.addRoundRect(
-            view.left + inset, view.top + inset, view.right - inset, view.bottom + r,
-            (r - inset).coerceAtLeast(0f), (r - inset).coerceAtLeast(0f), Path.Direction.CW
+            view.x + inset, view.y + inset, view.x + view.width - inset, view.y + view.height + r + loose,
+            round, round, Path.Direction.CW
         )
     }
 
     /** 上沿有一段不画的亮边。[gap] 是那一段的左右，null 是整条都画 */
-    class GapRim(private val rim: Drawable, private val gap: () -> ClosedFloatingPointRange<Float>?) : Drawable() {
+    class GapRim(
+        private val rim: Drawable, private val depth: () -> Float, private val gap: () -> ClosedFloatingPointRange<Float>?
+    ) : Drawable() {
         override fun onBoundsChange(bounds: Rect) {
             rim.bounds = bounds
         }
@@ -134,9 +150,10 @@ object PanelCorners {
         override fun draw(canvas: Canvas) {
             val skip = gap() ?: return rim.draw(canvas)
             val saved = canvas.save()
-            // 圆角很小的一截也在这一段下面，一起让开
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) canvas.clipOutRect(skip.start, 0f, skip.endInclusive, bounds.height() / 4f)
-            else @Suppress("DEPRECATION") canvas.clipRect(skip.start, 0f, skip.endInclusive, bounds.height() / 4f, android.graphics.Region.Op.DIFFERENCE)
+            // 圆角很小的一截也在这一段下面，一起让开；再往下是竖着的边，要留着
+            val bottom = depth()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) canvas.clipOutRect(skip.start, 0f, skip.endInclusive, bottom)
+            else @Suppress("DEPRECATION") canvas.clipRect(skip.start, 0f, skip.endInclusive, bottom, android.graphics.Region.Op.DIFFERENCE)
             rim.draw(canvas)
             canvas.restoreToCount(saved)
         }
@@ -185,6 +202,20 @@ object PanelCorners {
             paint.color = Color.BLACK
             side(edges.left, 0f, outside(r, 0f, r))
             side(edges.right, (keyboard.width - edges.right.width).toFloat(), outside(r, keyboard.width.toFloat(), keyboard.width - r))
+            paint.shader = null
+        }
+    }
+
+    /** 凸块旁边露出来的那一条，高 [height]，也照页面的颜色补上 */
+    fun drawBeside(canvas: Canvas, keyboard: View, height: Int, row: Bitmap?, plate: Plate?, paint: Paint) {
+        canvas.withTranslation(keyboard.left.toFloat(), (keyboard.top - height).toFloat()) {
+            val w = keyboard.width.toFloat()
+            paint.color = Color.BLACK
+            if (row != null) paint.shader = BitmapShader(row, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            else if (plate == null) return
+            else if (plate.left == plate.right) paint.color = plate.left
+            else paint.shader = LinearGradient(0f, 0f, w, 0f, plate.left, plate.right, Shader.TileMode.CLAMP)
+            drawRect(0f, 0f, w, height.toFloat(), paint)
             paint.shader = null
         }
     }

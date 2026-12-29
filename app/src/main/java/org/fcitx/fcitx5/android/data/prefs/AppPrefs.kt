@@ -229,8 +229,11 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             "ifb_inline_suggestions_place",
             org.fcitx.fcitx5.android.input.bar.AutofillPlace.NextToVoice
         ) { inlineSuggestions.getValue() }
-        val toolbarNumRowOnPassword =
-            switch(R.string.toolbar_num_row_on_password, "toolbar_num_row_on_password", true)
+        /** 输入密码时那排数字放在哪；在 PasswordRowPreference 里用图选。以前是一个开关 */
+        val passwordRow = enumList(
+            R.string.ifb_password_row, "ifb_password_row",
+            org.fcitx.fcitx5.android.input.bar.PasswordRow.initial(sharedPreferences.getBoolean("toolbar_num_row_on_password", true))
+        )
         val popupOnKeyPress = switch(R.string.popup_on_key_press, "popup_on_key_press", true)
         val capsSeparator = switch(R.string.ifb_caps_separator, "ifb_caps_separator", true)
         val capsTempEnglish = switch(R.string.ifb_caps_temp_english, "ifb_caps_temp_english", false)

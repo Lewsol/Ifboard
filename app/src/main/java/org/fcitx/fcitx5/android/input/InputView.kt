@@ -10,6 +10,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Rect
@@ -53,6 +54,7 @@ import org.fcitx.fcitx5.android.data.theme.Plate
 import org.fcitx.fcitx5.android.data.theme.PlateColor
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
+import org.fcitx.fcitx5.android.input.bar.ui.BumpUi
 import org.fcitx.fcitx5.android.input.broadcast.InputBroadcaster
 import org.fcitx.fcitx5.android.input.broadcast.PreeditEmptyStateComponent
 import org.fcitx.fcitx5.android.input.broadcast.PunctuationComponent
@@ -121,6 +123,9 @@ class InputView(
 
         /** 拼音是小胶囊时离键盘多高 */
         private const val PREEDIT_LIFT_DP = 6
+
+        /** 单独一排数字的高度，占原来按键区的多少；比字母矮一点，和 Gboard 一样 */
+        private const val OWN_ROW_SHARE = 0.2f
         private const val FLOATING_SWITCH_ANIM_MS = 280L
         private const val ONE_HANDED_ANIM_MS = 260L
         private const val FLOATING_HANDLE_HEIGHT_DP = 28
@@ -206,6 +211,7 @@ class InputView(
                 )
             }
         }
+        paintBump()
     }
 
     /** 模糊会把导航条的颜色往上晕开，所以垫得比导航条高出一截 */
@@ -248,6 +254,11 @@ class InputView(
         fun tint(a: Float) {
             Glass.retint(keyboardView, theme.backgroundColor, a)
             if (keyBorder) preeditTint(a).let { (c, t) -> Glass.retint(preedit.ui.root, c, t) }
+            bump?.takeIf { keyBorder }?.let {
+                val (c, t) = Glass.withSheen(preedit.bkgColor, a, theme.isDark)
+                it.setTint(Glass.tint(c, t), solid = false)
+                Glass.retint(it.body, c, t)
+            }
         }
         glassAnimator?.cancel()
         if (AppPrefs.getInstance().advanced.disableAnimation.getValue()) return tint(alpha)
@@ -287,6 +298,10 @@ class InputView(
             popupListener = popup.listener
         }
     }
+
+    /** 输入密码时键盘左上角的凸块；选了那种样式、又进了密码框才建 */
+    var bump: BumpUi? = null
+        private set
 
     private val inlinePanelsContainer = android.widget.LinearLayout(themedContext).apply {
         id = View.generateViewId()
@@ -556,7 +571,7 @@ class InputView(
         if (voiceBarLazy.isInitialized()) voiceBar.stop()
     }
     private val horizontalCandidate = HorizontalCandidateComponent()
-    private val keyboardWindow = KeyboardWindow()
+    val keyboardWindow = KeyboardWindow()
     private val symbolPicker = symbolPicker()
     private val emojiPicker = emojiPicker()
     private val emoticonPicker = emoticonPicker()
@@ -594,7 +609,10 @@ class InputView(
         get() = if (!isFloating) 1f else
             (if (isLandscape) keyboardPrefs.floatingOpacityLandscape else keyboardPrefs.floatingOpacity).getValue() / 100f
 
-    private val onOpacityChangedListener = ManagedPreference.OnChangeListener<Int> { _, _ -> keyboardView.alpha = restAlpha }
+    private val onOpacityChangedListener = ManagedPreference.OnChangeListener<Int> { _, _ ->
+        keyboardView.alpha = restAlpha
+        bump?.alpha = restAlpha
+    }
 
     val isFloating: Boolean
         get() = keyboardPrefs.floatingNow
@@ -629,7 +647,21 @@ class InputView(
     private val availableHeightPx: Int
         get() = if (height > 0) height else resources.displayMetrics.heightPixels
 
-    private val keyboardHeightPx: Int
+    /** 输入密码时字母上面单独那一排数字有多高；没有这一排时是 0 */
+    val ownRowPx: Int
+        get() = if (!kawaiiBar.wantsOwnRow || keyboardWindow.hasSidePad) 0
+        else ((if (isFloating) floatingKeysHeightPx else keysHeightPx) * OWN_ROW_SHARE).toInt()
+
+    /** 数字换了放法：键盘的高度、凸块都要重新摆 */
+    fun onPasswordRowChanged() {
+        keyboardWindow.syncOwnRow()
+        updateKeyboardSize()
+    }
+
+    private val keyboardHeightPx get() = keysHeightPx + ownRowPx
+    private val floatingKeyboardHeightPx get() = floatingKeysHeightPx + ownRowPx
+
+    private val keysHeightPx: Int
         get() {
             val baseType = keyboardHeightPercentBase.getValue()
             val landscape = isLandscape
@@ -650,7 +682,7 @@ class InputView(
             )
         }
 
-    private val floatingKeyboardHeightPx: Int
+    private val floatingKeysHeightPx: Int
         get() {
             val portraitHeightPx = keyboardHeightPercentBase.getValue()
                 .computeKeyboardHeightPx(context, keyboardHeightPercent.getValue(), landscape = false, fullWidth = false)
@@ -698,6 +730,7 @@ class InputView(
             onDone = ::stopResize
         )
         resizeOverlay = overlay
+        kawaiiBar.onResizingChanged()
         keyboardView.addView(overlay, LayoutParams(0, 0).apply {
             startOfParent()
             endOfParent()
@@ -708,9 +741,16 @@ class InputView(
     }
 
     private fun stopResize() {
-        resizeOverlay?.let { keyboardView.removeView(it) }
+        val overlay = resizeOverlay ?: return
+        keyboardView.removeView(overlay)
         resizeOverlay = null
+        kawaiiBar.onResizingChanged()
     }
+
+    val resizing get() = resizeOverlay != null
+
+    /** 离开输入框或收起键盘 */
+    fun onLeaveField() = kawaiiBar.onLeaveField()
 
     @Keep
     private val onKeyboardSizeChangeListener = ManagedPreferenceProvider.OnChangeListener { key ->
@@ -815,6 +855,7 @@ class InputView(
         val barFrom = horizontalSpan(kawaiiBar.view, kawaiiBar.view.paddingLeft, kawaiiBar.view.paddingRight)
         oneHandedAnimator?.cancel()
         oneHandedAnimator = null
+        val bumpFrom = bump?.takeIf { it.isShown }?.let { it.left + it.body.left + it.translationX }
         relayout()
         if (disableAnimation || !keyboardView.isShown || keysFrom == null || barFrom == null) return
         androidx.core.view.OneShotPreDrawListener.add(keyboardView) {
@@ -823,10 +864,15 @@ class InputView(
             val keysTo = horizontalSpan(keys, 0, 0) ?: return@add
             val barTo = horizontalSpan(bar, bar.paddingLeft, bar.paddingRight) ?: return@add
             val panel = oneHandedPanel
+            val block = bump?.takeIf { bumpFrom != null && it.isShown }
+            val blockShift = if (block != null && bumpFrom != null) bumpFrom - block.left - block.body.left else 0f
             fun frame(t: Float) {
+                block?.translationX = blockShift * (1f - t)
+                block?.invalidate()
                 placeSpan(keys, keysFrom, keysTo, 0, t)
                 placeSpan(bar, barFrom, barTo, bar.paddingLeft, t)
                 panel.alpha = t
+                if (block != null) beam?.reshapeLedge()
             }
             frame(0f)
             oneHandedAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
@@ -842,6 +888,7 @@ class InputView(
                             v.pivotX = v.width / 2f
                         }
                         panel.alpha = 1f
+                        block?.translationX = 0f
                         // 动画途中按下的键会缓存缩放中的位置
                         invalidateKeyBounds(keyboardView)
                     }
@@ -904,6 +951,12 @@ class InputView(
         keyboardView.animate().cancel()
         // 新尺寸布局完成前先隐藏，避免键盘在终点先闪出一帧空白
         keyboardView.alpha = 0f
+        // 凸块没法跟着缩放，等键盘飞到了再出来
+        bump?.alpha = 0f
+        beam?.reshapeLedge()
+        fun showBump() {
+            bump?.animate()?.alpha(restAlpha)?.setDuration(120L)?.withEndAction { beam?.reshapeLedge() }?.start()
+        }
         var done = false
         val listener = object : View.OnLayoutChangeListener {
             override fun onLayoutChange(
@@ -915,7 +968,7 @@ class InputView(
                 // 输入法窗口本身也会随之改变大小：再等两帧，让位置稳定后再量终点
                 v.post { v.postOnAnimation {
                     val to = captureKeyboardRect()
-                    if (to == null) { v.alpha = restAlpha; return@postOnAnimation }
+                    if (to == null) { v.alpha = restAlpha; showBump(); return@postOnAnimation }
                     v.pivotX = 0f
                     v.pivotY = 0f
                     v.scaleX = from.width().toFloat() / to.width()
@@ -926,7 +979,7 @@ class InputView(
                     v.animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f)
                         .setDuration(FLOATING_SWITCH_ANIM_MS)
                         .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f))
-                        .withEndAction { v.pivotX = v.width / 2f; v.pivotY = v.height / 2f }
+                        .withEndAction { v.pivotX = v.width / 2f; v.pivotY = v.height / 2f; showBump() }
                         .start()
                     if (isFloating) {
                         floatingHandleBar.alpha = 0f
@@ -943,6 +996,7 @@ class InputView(
                 done = true
                 keyboardView.removeOnLayoutChangeListener(listener)
                 keyboardView.alpha = restAlpha
+                showBump()
             }
         }, 600)
     }
@@ -999,7 +1053,21 @@ class InputView(
         return old == null || !PlateColor.near(old.left, plate.left, 1) || !PlateColor.near(old.right, plate.right, 1)
     }
 
-    private val beam by lazy { if (BorderBeam.enabled) BorderBeam(keyboardView, windowManager.view, theme.isDark) else null }
+    private val beam by lazy { if (BorderBeam.enabled) BorderBeam(keyboardView, windowManager.view, theme.isDark).also { b -> bump?.let { b.setLedge(it, ::beamLedge) } } else null }
+
+    /** 流光要绕过去的凸块；没有露出来时为 null */
+    private fun beamLedge(): BorderBeam.Ledge? {
+        // 悬浮、停靠互相切换时凸块先藏起来，键盘自己在缩放移动，光只绕键盘走
+        val b = bump?.takeIf { it.isVisible && it.rise > 0f && it.alpha > 0f } ?: return null
+        if (keyboardView.scaleX != 1f || keyboardView.scaleY != 1f) return null
+        val r = b.visibleBounds(wings = false)
+        val x = b.x - keyboardView.x
+        val y = b.y - keyboardView.y
+        // 只剩一条线那么高，或者还没排好、没和键盘连着
+        if (y > -dp(2f) || y + r.bottom < -dp(2f) || r.width() < dp(16)) return null
+        val corner = dp(cornerDp(isFloating))
+        return BorderBeam.Ledge(x + r.left, y, x + r.right, y + r.bottom, corner, if (corner > 0f) dp(BumpUi.FLARE_DP).toFloat() else 0f, b.flushLeft)
+    }
 
     /** 键盘弹出时边缘走一圈光 */
     fun playBeam() {
@@ -1018,18 +1086,37 @@ class InputView(
     private var preeditSpot = org.fcitx.fcitx5.android.input.preedit.PreeditSpot(0, null, 0, 0)
 
     /** 拼音条贴着圆角时和键盘连成一片，中间不画那条亮边 */
-    private fun rimWithGap(rim: android.graphics.drawable.Drawable) = PanelCorners.GapRim(rim) {
+    private fun rimWithGap(rim: android.graphics.drawable.Drawable) = PanelCorners.GapRim(rim, { dp(cornerDp(isFloating)) }) {
         val root = preedit.ui.root
-        if (preeditSpot.shift <= 0 || !root.isVisible) null
+        val b = bump
+        if (b != null && b.isVisible && b.rise > 0.15f) {
+            // 凸块和键盘连成一片，它下面那一段也不画
+            val s = b.visibleBounds(wings = false)
+            val x = b.x - keyboardView.x
+            // 小弧快贴平时已经到了键盘后面，后半截由键盘自己的亮边接上
+            val f = if (cornerDp(isFloating) > 0f) dp(BumpUi.FLARE_DP) * 0.6f else 0f
+            (x + s.left - if (b.flushLeft) 0f else f)..(x + s.right + f)
+        } else if (preeditSpot.shift <= 0 || !root.isVisible) null
         else (root.left - keyboardView.left).toFloat()..(root.right - keyboardView.left).toFloat()
     }
 
     private val preeditClip = android.graphics.Path()
 
+    /** 不透明时往里压 1dp，免得接缝露底；玻璃叠在一起会多出一条亮线，要正好接上 */
+    private fun keyboardShape(out: android.graphics.Path) {
+        // 玻璃叠在一起会有一道线，直边要严丝合缝；圆弧的边是半透明的，要多盖一点点，不然后面的页面会漏出一条细线
+        val alpha = glass?.takeIf { keyBorder }
+        PanelCorners.shape(
+            out, keyboardView, dp(cornerDp(isFloating)), if (alpha != null) 0f else dp(1f),
+            if (alpha != null) PanelCorners.seamOverlap(alpha) else 0f
+        )
+    }
+
     /** 拼音条伸到圆角后面的那一截只补圆角外面的缺口，不能叠到键盘上：玻璃和半透明的键盘会透出来 */
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
-        if (preeditSpot.shift <= 0 || child !== preedit.ui.root) return super.drawChild(canvas, child, drawingTime)
-        PanelCorners.shape(preeditClip, keyboardView, dp(cornerDp(isFloating)), dp(1f))
+        val behind = preeditSpot.shift > 0 && child === preedit.ui.root
+        if (!behind) return super.drawChild(canvas, child, drawingTime)
+        keyboardShape(preeditClip)
         val saved = canvas.save()
         @Suppress("DEPRECATION")
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) canvas.clipOutPath(preeditClip)
@@ -1040,8 +1127,21 @@ class InputView(
     private val outsidePaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun dispatchDraw(canvas: Canvas) {
-        if (rounded && !isFloating && keyboardView.isVisible) {
-            HostAppearance.edges?.let { PanelCorners.drawOutside(canvas, keyboardView, it, outsidePaint) }
+        // 有凸块时，圆角外面和凸块旁边是连着的：要么一起补，要么都不补
+        val ledge = bump?.takeIf { it.isShown && !isFloating }?.let {
+            val h = it.visibleBounds(wings = false).height()
+            // 往下沉时应用已经落回来了，跟着凸块一起收
+            if (it.risen) h else (keyboardView.y - it.y).toInt().coerceIn(0, h)
+        } ?: 0
+        val fill = ledge > 0 && HostAppearance.fillGap
+        // 有凸块和没凸块时看的不是同一个高度，不能混着用
+        val edges = HostAppearance.edges?.takeIf { (it.whole != null) == (ledge > 0) }
+        if (fill && keyboardView.isVisible) {
+            val plate = cornerPlate ?: HostAppearance.likelyPage(theme.isDark)
+            PanelCorners.drawBeside(canvas, keyboardView, ledge, edges?.whole, plate, outsidePaint)
+        }
+        if (rounded && !isFloating && keyboardView.isVisible && (ledge == 0 || fill)) {
+            edges?.let { PanelCorners.drawOutside(canvas, keyboardView, it, outsidePaint) }
                 ?: (cornerPlate ?: HostAppearance.likelyPage(theme.isDark))?.let {
                     PanelCorners.drawOutside(canvas, keyboardView, it.left, it.right, outsidePaint)
                 }
@@ -1156,6 +1256,7 @@ class InputView(
             if (!isFloating) return@addOnLayoutChangeListener
             if (l == oldL && t == oldT && r == oldR && b == oldB) return@addOnLayoutChangeListener
             Glass.invalidateBlur(keyboardView)
+            bump?.takeIf { it.isShown }?.let { Glass.invalidateBlur(it.body) }
             if (preedit.ui.root.isShown) {
                 Glass.invalidateBlur(preedit.ui.root)
             }
@@ -1345,6 +1446,9 @@ class InputView(
     }
 
     private fun updateKeyboardSize() {
+        // 转屏、悬浮以后，单独一排可能放不下了
+        if (kawaiiBar.settlePasswordRow()) keyboardWindow.syncOwnRow()
+        else if (ownRowPx > 0) keyboardWindow.syncOwnRow()
         applyBottomInsetMode()
         measureSideInsets()
         val floating = isFloating
@@ -1453,8 +1557,124 @@ class InputView(
                 above(keyboardView)
             }
         }
+        placeBump(leftBase + barInsets.left, topPaddingPx, barHeightPx, barShift)
         applyFloatingChrome()
         keyboardView.post { invalidateKeyBounds(keyboardView) }
+    }
+
+    // ---------------------------------------------------------------- 键盘左上角的凸块
+
+    /** 输入密码、又选了这种样式才建；排在键盘前面，沉下去时就到了键盘后面 */
+    fun requireBump() = bump ?: BumpUi(themedContext, theme).also {
+        it.id = View.generateViewId()
+        bump = it
+        it.keyboardShape = ::keyboardShape
+        it.onShapeChanged = {
+            beam?.reshapeLedge()
+            // 旁边补的颜色跟着它升降
+            invalidate()
+            if (rounded || isFloating) keyboardView.invalidate()
+            // 按键没有边框时，菜单栏上面那条留白和菜单栏颜色不一样，会在凸块下面留一道缝
+            if (!keyBorder) topPaddingSpace.run {
+                setBackgroundColor(if (it.rise > 0f) theme.barColor else Color.TRANSPARENT)
+                // 菜单栏往下让了一点，也要盖到
+                pivotY = 0f
+                scaleY = if (height > 0) (height + kawaiiBar.view.translationY) / height else 1f
+            }
+        }
+        addView(it, indexOfChild(keyboardView), LayoutParams(0, 1).apply {
+            startToStartOf(keyboardView)
+            endToEndOf(keyboardView)
+            above(keyboardView)
+        })
+        beam?.setLedge(it, ::beamLedge)
+        paintBump()
+    }
+
+    /** @param barLeft 菜单栏从键盘左边多远开始 */
+    private fun placeBump(barLeft: Int, topPadding: Int, bar: Int, barShift: Float) {
+        val b = bump ?: return
+        val corner = dp(cornerDp(isFloating))
+        // 菜单栏贴着左边就和键盘的左边连成一条线；单手靠右时跟着菜单栏走
+        val flare = if (corner > 0f) dp(BumpUi.FLARE_DP) else 0
+        val flush = barLeft <= maxOf(corner, dp(24f)) + flare
+        val margin = if (flush) 0 else barLeft - flare
+        val tuck = org.fcitx.fcitx5.android.input.preedit.PreeditPlace.arcDepth(corner.toInt(), margin)
+        val total = if (isFloating) floatingWidthPx else availableWidthPx
+        b.updateLayoutParams<LayoutParams> {
+            height = b.heightFor(bar, tuck)
+            startToStartOf(keyboardView, margin)
+        }
+        b.place(
+            corner = corner,
+            flush = flush,
+            menuPad = if (flush) barLeft else 0,
+            tuck = tuck,
+            maxBody = total - margin - (if (flush) 0 else flare) - corner.toInt() - dp(BumpUi.FLARE_DP + BumpUi.RIGHT_ROOM_DP),
+            bar = bar,
+            drop = {
+                // 翻译、剪贴板搜索开着时，菜单栏上面还多一块
+                val panels = (0 until inlinePanelsContainer.childCount).any { inlinePanelsContainer.getChildAt(it).isVisible }
+                (bar + topPadding + barShift).toInt() + if (panels) inlinePanelsContainer.height else 0
+            }
+        )
+        paintBump()
+    }
+
+    /** 图片皮肤最上面靠左那一带的平均颜色，凸块接在它上面才不突兀；没有图片时是 null */
+    private fun pictureTop(): Int? {
+        val bitmap = (customBackground.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return null
+        val bright = ((theme as? Theme.Custom)?.backgroundImage?.brightness ?: 100) / 100f
+        val sum = IntArray(3)
+        for (i in 0 until 16) for (j in 0 until 4) {
+            val c = bitmap.getPixel(bitmap.width * i / 24, bitmap.height * j / 32)
+            sum[0] += Color.red(c)
+            sum[1] += Color.green(c)
+            sum[2] += Color.blue(c)
+        }
+        fun mean(k: Int) = (sum[k] / 64f * bright).toInt().coerceIn(0, 255)
+        return Color.rgb(mean(0), mean(1), mean(2))
+    }
+
+    private fun paintBump() {
+        val b = bump ?: return
+        val corner = cornerDp(isFloating)
+        val alpha = glass
+        // 和菜单栏同一个颜色
+        val panel = pictureTop() ?: theme.backgroundColor
+        // 图片皮肤的菜单栏是半透明的，直接用会变成纯黑
+        val base = if (keyBorder) theme.topColor(true) ?: panel else PlateColor.over(theme.barColor, panel)
+        val glassy = alpha != null && keyBorder && b.isAttachedToWindow && run {
+            val (color, tint) = Glass.withSheen(theme.backgroundColor, alpha, theme.isDark)
+            Glass.applyBackgroundBlur(b.body, color, tint, topCornerRadiusDp = corner, host = this)
+                .also { if (it) b.setTint(Glass.tint(color, tint), solid = false) }
+        }
+        if (!glassy) b.setTint(base, solid = true)
+        b.setRim(
+            when {
+                corner == 0f -> Color.TRANSPARENT
+                isFloating -> if (theme.isDark) 0x38ffffff else 0x26000000
+                theme.isDark -> 0x24ffffff
+                else -> 0x99ffffff.toInt()
+            }
+        )
+        b.alpha = restAlpha
+        // 和键盘抬得一样高，键盘的影子才不会压在它上面
+        b.elevation = if (isFloating) dp(10f) else 0f
+    }
+
+    /** 凸块占掉的那一截也算键盘的高度，应用会把输入框再往上挪，不会被它盖住 */
+    val bumpRoomPx: Int get() = bump?.takeIf { it.isShown && it.risen && !isFloating }?.visibleBounds(wings = false)?.height() ?: 0
+
+    /** 凸块正在升起来或沉下去 */
+    val bumpMoving: Boolean get() = bump?.let { it.isShown && it.rise != (if (it.risen) 1f else 0f) } == true
+
+    /** 从这里往右是凸块旁边露出来的地方 */
+    fun bumpRightOnScreen(): Int? {
+        val b = bump?.takeIf { it.isShown } ?: return null
+        val at = IntArray(2)
+        b.getLocationOnScreen(at)
+        return at[0] + b.visibleBounds(wings = true).right
     }
 
     private fun applyFloatingChrome() {
@@ -1595,7 +1815,8 @@ class InputView(
         }
 
     private fun clampFloatingPosition(x: Int, y: Int, cardW: Int = floatingWidthPx): Pair<Int, Int> {
-        val actualH = estimatedFloatingCardHeightPx(cardW)
+        // 拖到最上面时给凸块留出地方
+        val actualH = estimatedFloatingCardHeightPx(cardW) + (bump?.takeIf { it.risen }?.let { it.visibleBounds(wings = false).height() } ?: 0)
         val pad = dp(4)
         val maxX = (availableWidthPx - cardW - pad).coerceAtLeast(pad)
         val minY = maxOf(navSafeBottomInsetPx, pad)
@@ -1650,6 +1871,7 @@ class InputView(
             lp.setFloatingMargins(x, y)
             keyboardView.layoutParams = lp
             Glass.invalidateBlur(keyboardView)
+            bump?.takeIf { it.isShown }?.let { Glass.invalidateBlur(it.body) }
             if (preedit.ui.root.isShown) {
                 Glass.invalidateBlur(preedit.ui.root)
             }
@@ -1698,9 +1920,15 @@ class InputView(
         popup.collectTouchableRegions(region)
     }
 
-    val preeditShown: Boolean get() = preedit.ui.root.isShown
+    /** 键盘上面还伸出去一块要能点：拼音，或者密码框的凸块 */
+    val preeditShown: Boolean get() = preedit.ui.root.isShown || bump?.isShown == true
 
     fun collectPreeditRegion(region: Region) {
+        bump?.takeIf { it.isShown }?.let {
+            it.getLocationInWindow(touchLoc)
+            val b = it.touchBounds().apply { offset(touchLoc[0], touchLoc[1]) }
+            region.op(b, Region.Op.UNION)
+        }
         val preeditRoot = preedit.ui.root
         if (preeditRoot.isShown && preeditRoot.width > 0 && preeditRoot.height > 0) {
             preeditRoot.getLocationInWindow(touchLoc)

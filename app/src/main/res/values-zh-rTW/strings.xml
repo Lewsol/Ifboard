@@ -200,7 +200,6 @@
     <string name="exception_table_import_both_files">請先選擇以上兩個檔案匯入</string>
     <string name="notification_permission_message">尚未賦予通知權限，因此無法在耗時較長的操作完成後給您發送通知。</string>
     <string name="notification_permission_title">沒有通知權限</string>
-    <string name="toolbar_num_row_on_password">輸入密碼時在工具欄上顯示數字列</string>
     <string name="space_long_press_behavior">空格鍵長按行為</string>
     <string name="space_behavior_none">無</string>
     <string name="space_behavior_enumerate">輪換輸入法</string>
@@ -340,6 +339,12 @@
     <string name="ifb_inline_suggestions_place">自動填入圖示取代哪個按鈕</string>
     <string name="ifb_autofill_place_next_to_voice">語音鍵左邊第一個</string>
     <string name="ifb_autofill_place_voice_key">語音鍵</string>
+    <string name="ifb_password_row">輸入密碼時的數字</string>
+    <string name="ifb_password_row_summary">密碼框裡那排數字放在哪</string>
+    <string name="ifb_password_row_off">不顯示</string>
+    <string name="ifb_password_row_own">單獨一排</string>
+    <string name="ifb_password_row_arrow">左邊小箭頭</string>
+    <string name="ifb_password_row_bump">左上角凸塊</string>
     <string name="ifb_glide_floating">懸浮時可以滑行</string>
     <string name="glide_typing">滑行輸入</string>
     <string name="ifb_glide_delete_word">退格刪掉整個滑行詞</string>

@@ -45,7 +45,7 @@ class InlineSuggestionsUi(override val ctx: Context) : Ui {
 
     private val scrollView = ctx.view(::HorizontalScrollView) {
         isFillViewport = true
-        scrollBarSize = dp(1)
+        isHorizontalScrollBarEnabled = false
     }
 
     private val scrollableContentViews = mutableListOf<InlineContentView>()
@@ -72,11 +72,41 @@ class InlineSuggestionsUi(override val ctx: Context) : Ui {
         val parent = scrollSurfaceView.surfaceControl?.takeIf { it.isValid } ?: return
         if (!surfaceControl.isValid) return
         SurfaceControl.Transaction().reparent(surfaceControl, parent).apply()
+        redrawSoon()
+    }
+
+    /** 系统把建议那一层摆好以后，要等键盘再画一次才看得见；点开图标后没有别的东西在动，就会一直空着 */
+    private fun redrawSoon() {
+        root.removeCallbacks(redraw)
+        redrawsLeft = 4
+        root.postOnAnimation(redraw)
+    }
+
+    private var redrawsLeft = 0
+    private val redraw: Runnable = object : Runnable {
+        override fun run() {
+            scrollView.invalidate()
+            root.invalidate()
+            if (--redrawsLeft > 0) root.postDelayed(this, 60L)
+        }
     }
 
     private val pinnedView = frameLayout { }
 
     private var pinnedContentView: InlineContentView? = null
+
+    /** 建议到了、撤了：地方按内容留的那种样式要重新算宽度 */
+    var onContentChanged: (() -> Unit)? = null
+
+    /** 全部摆开要多宽；一条都没有时是 0 */
+    fun contentWidth(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return 0
+        fun android.view.View.wanted() = layoutParams?.width?.takeIf { it > 0 } ?: measuredWidth.takeIf { it > 0 } ?: run {
+            measure(0, 0)
+            measuredWidth
+        }
+        return scrollableContentViews.sumOf { it.wanted() } + (pinnedContentView?.let { it.wanted() + ctx.dp(20) } ?: 0)
+    }
 
     /** 用户把整条建议左右划走了 */
     var onSwipedAway: (() -> Unit)? = null
@@ -206,8 +236,12 @@ class InlineSuggestionsUi(override val ctx: Context) : Ui {
 
     @RequiresApi(Build.VERSION_CODES.R)
     fun clear() {
+        // 划到一半就换了输入框：别等动画走完再把新输入框的也划掉
+        content.animate().cancel()
+        content.translationX = 0f
         clearScrollView()
         clearPinnedView()
+        onContentChanged?.invoke()
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -219,6 +253,7 @@ class InlineSuggestionsUi(override val ctx: Context) : Ui {
                 horizontalMargin = ctx.dp(10)
             }
         }
+        onContentChanged?.invoke()
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -246,5 +281,6 @@ class InlineSuggestionsUi(override val ctx: Context) : Ui {
             removeAllViews()
             add(flexbox, lParams(wrapContent, matchParent))
         }
+        onContentChanged?.invoke()
     }
 }

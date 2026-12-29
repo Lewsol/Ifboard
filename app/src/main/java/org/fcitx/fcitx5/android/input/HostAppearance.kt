@@ -306,6 +306,47 @@ object HostAppearance {
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private var keyboard: () -> InputView? = { null }
     private fun keyboardBounds() = keyboard()?.dockedBoundsOnScreen()
+
+    /** 凸块立着时，应用让到了它的上沿以外 */
+    private fun ledge(): HostColorService.Ledge? {
+        val k = keyboard() ?: return null
+        val h = k.bumpRoomPx.takeIf { it > 0 } ?: return null
+        return HostColorService.Ledge(h, k.bumpRightOnScreen() ?: return null)
+    }
+
+    private fun gapKey(pkg: String) = "beside|$pkg|${if (ThemeManager.isSystemDark) "night" else "day"}|$currentField$turned"
+
+    /** 凸块旁边露出来的是不是应用的窗口底色，和页面对不上，得补。看不到页面颜色时不补 */
+    val fillGap: Boolean
+        get() = HostColorService.instance != null && choice == Choice.Auto && currentPkg?.let(::gapKnown) == true
+
+    private var gapAnswer: Pair<String, Boolean>? = null
+
+    /** 应用更新过就当没量过，它可能改了让位的办法 */
+    private fun gapKnown(pkg: String): Boolean {
+        val key = gapKey(pkg)
+        gapAnswer?.takeIf { it.first == key }?.let { return it.second }
+        return (sp.contains(key) && sp.getLong(key, 0L) == updatedAt(pkg)).also { gapAnswer = key to it }
+    }
+
+    private fun updatedAt(pkg: String) =
+        runCatching { appContext.packageManager.getPackageInfo(pkg, 0).lastUpdateTime }.getOrDefault(0L)
+
+    private var gapSeen: Int? = null
+
+    /** 补上以后就看不到底下了，所以只在没补的时候量，而且要连着两次都一样才算 */
+    private fun learnGap(pkg: String, gap: Int?, plate: Plate?) {
+        val before = gapSeen
+        gapSeen = gap
+        if (fillGap || gap == null || plate == null) return
+        if (before == null || !PlateColor.near(before, gap, 2)) return scheduleSample(RETRY_MS)
+        sp.edit {
+            if (!sp.contains(gapKey(pkg))) trim("beside|")
+            putLong(gapKey(pkg), updatedAt(pkg))
+        }
+        gapAnswer = null
+        keyboard()?.invalidate()
+    }
     private var windowVisible = false
     private var shownAt = 0L
     private var touched = false
@@ -522,6 +563,8 @@ object HostAppearance {
         if (!canChoose && !fixed || choice != Choice.Auto) return
         topKey = if (landscape) "top|land" else "top"
         touched = false
+        gapSeen = null
+        gapAnswer = null
         triesLeft = SAMPLE_TRIES
         val now = SystemClock.uptimeMillis()
         if (!windowVisible) {
@@ -642,6 +685,8 @@ object HostAppearance {
         else theme.topColor(ThemeManager.prefs.keyBorder.getValue())
 
     private fun sample() {
+        // 凸块正在升降，应用也还在让位，等停稳
+        if (keyboard()?.bumpMoving == true) return scheduleSample(RETRY_MS)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || triesLeft-- <= 0) return
         val service = HostColorService.instance ?: return
         val pkg = currentPkg ?: return
@@ -652,13 +697,14 @@ object HostAppearance {
         val glass = keyboard()?.glass
         val sheen = Glass.sheenTop(theme.isDark)
         lastShot = SystemClock.uptimeMillis()
-        service.sampleAbove(rect, panelColor(theme, glass), glass, sheen, keyboard()?.glassSeams()) { r ->
+        val ledge = ledge()
+        service.sampleAbove(rect, panelColor(theme, glass), glass, sheen, keyboard()?.glassSeams(), ledge) { r ->
             main.post {
                 // 等结果的时候已经换了应用或输入框
                 if (currentPkg != pkg || plateKey(pkg) != key) return@post
                 HostColorService.trace { "keyboard at $rect plate ${current?.encode()}" }
                 // 截图的时候键盘还在变高变矮：位置对不上，读到的不是上沿
-                if (keyboardBounds() != rect) {
+                if (keyboardBounds() != rect || ledge() != ledge) {
                     scheduleSample(RETRY_MS)
                     return@post
                 }
@@ -667,6 +713,7 @@ object HostAppearance {
                     HostColorService.Result.NotReady -> scheduleSample(RETRY_MS)
                     is HostColorService.Result.Sampled -> {
                         if (glass != null) learnBehind(pkg, r, theme.backgroundColor, glass)
+                        if (ledge != null) learnGap(pkg, r.gap, r.plate)
                         edges = r.edges
                         keyboard()?.invalidate()
                         onSampled(pkg, key, r.plate, current)
@@ -687,6 +734,7 @@ object HostAppearance {
         val pkg = currentPkg ?: return
         val key = plateKey(pkg)
         val view = keyboard() ?: return
+        if (view.bumpMoving) return lookSoon()
         val theme = ThemeManager.activeTheme
         val rect = keyboardBounds() ?: return
         val now = SystemClock.uptimeMillis()
@@ -695,10 +743,12 @@ object HostAppearance {
             return
         }
         lastShot = now
-        service.sampleAbove(rect, panelColor(theme, view.glass), view.glass, Glass.sheenTop(theme.isDark), view.glassSeams()) { r ->
+        val ledge = ledge()
+        service.sampleAbove(rect, panelColor(theme, view.glass), view.glass, Glass.sheenTop(theme.isDark), view.glassSeams(), ledge) { r ->
             main.post {
-                if (!windowVisible || pressing || currentPkg != pkg || plateKey(pkg) != key || keyboard() !== view || keyboardBounds() != rect) return@post
+                if (!windowVisible || pressing || currentPkg != pkg || plateKey(pkg) != key || keyboard() !== view || keyboardBounds() != rect || ledge() != ledge) return@post
                 val plate = (r as? HostColorService.Result.Sampled)?.plate ?: return@post
+                if (ledge != null) learnGap(pkg, r.gap, plate)
                 edges = r.edges
                 val changed = view.recolorCorners(plate)
                 HostColorService.trace { "late ${plate.encode()} changed $changed" }

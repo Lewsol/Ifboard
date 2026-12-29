@@ -17,8 +17,12 @@ import splitties.dimensions.dp
 import timber.log.Timber
 import kotlin.math.abs
 
+/** @param keys 单独占一排时做成和字母一样的按键；在菜单栏里就是光光的数字 */
 @SuppressLint("ViewConstructor")
-class NumberRow(ctx: Context, theme: Theme) : BaseKeyboard(ctx, theme, Layout) {
+class NumberRow(ctx: Context, theme: Theme, private val keys: Boolean = false) :
+    BaseKeyboard(ctx, theme, if (keys) KeyLayout else Layout) {
+
+    override val splittable get() = keys
 
     private var gestureStartEvent: MotionEvent? = null
     private var collapseGestureTriggered: Boolean = false
@@ -26,6 +30,7 @@ class NumberRow(ctx: Context, theme: Theme) : BaseKeyboard(ctx, theme, Layout) {
     var onCollapseListener: (() -> Unit)? = null
 
     private fun checkGesture(ev: MotionEvent): Boolean {
+        if (onCollapseListener == null) return false
         val startEvent = gestureStartEvent ?: return false
         val firstPointerId = startEvent.getPointerId(startEvent.actionIndex)
         if (ev.getPointerId(ev.actionIndex) == firstPointerId) {
@@ -79,14 +84,17 @@ class NumberRow(ctx: Context, theme: Theme) : BaseKeyboard(ctx, theme, Layout) {
     }
 
     companion object {
-        val Layout = listOf(
+        val Layout = layout(keys = false)
+        val KeyLayout = layout(keys = true)
+
+        private fun layout(keys: Boolean) = listOf(
             listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0").map { digit ->
                 KeyDef(
                     KeyDef.Appearance.Text(
                         displayText = digit,
                         textSize = 21f,
-                        border = KeyDef.Appearance.Border.Off,
-                        margin = false
+                        border = if (keys) KeyDef.Appearance.Border.Default else KeyDef.Appearance.Border.Off,
+                        margin = keys
                     ),
                     setOf(
                         KeyDef.Behavior.Press(KeyAction.SymAction(KeySym(digit.codePointAt(0))))

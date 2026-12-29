@@ -339,7 +339,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         prefs.internal.keySwipeActions, prefs.internal.keySwipeEnabled, prefs.internal.keySwipeRestSilent,
         prefs.keyboard.lettersCase, prefs.keyboard.capsTempEnglish, prefs.keyboard.swipeSymbolDirection,
         prefs.keyboard.splitSymbolKey, prefs.keyboard.splitKeyShape, prefs.keyboard.numberKeyFirst,
-        prefs.keyboard.langKeyRight, prefs.keyboard.langKeyWords, prefs.keyboard.showLangSwitchKey
+        prefs.keyboard.langKeyRight, prefs.keyboard.langKeyWords, prefs.keyboard.showLangSwitchKey,
+        prefs.keyboard.passwordRow
     )
 
     private var inputViewStarted = false
@@ -1447,8 +1448,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 inputViewLocation[1] -= kv.translationY.toInt()
             }
             outInsets.apply {
-                contentTopInsets = inputViewLocation[1]
-                visibleTopInsets = inputViewLocation[1]
+                val top = inputViewLocation[1] - (view?.bumpRoomPx ?: 0)
+                contentTopInsets = top
+                visibleTopInsets = top
                 // 拼音栏浮在键盘上边，要能点；没有拼音时键盘上面的点按照旧都给应用
                 if (view?.preeditShown == true) {
                     touchableInsets = Insets.TOUCHABLE_INSETS_REGION
@@ -2054,6 +2056,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
         decorLocationUpdated = false
         inputViewStarted = false
+        inputView?.onLeaveField()
         HostAppearance.onFinish()
         inputDeviceMgr.onFinishInputView()
         currentInputConnection?.apply {

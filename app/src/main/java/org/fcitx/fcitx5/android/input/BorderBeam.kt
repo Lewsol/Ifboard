@@ -10,6 +10,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.res.Resources
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.ColorFilter
@@ -20,6 +21,7 @@ import android.graphics.PathMeasure
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Rect
+import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -39,7 +41,9 @@ import org.fcitx.fcitx5.android.ui.common.AppAccent
 import org.fcitx.fcitx5.android.ui.common.Motion
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 
 /**
  * 只在播放时挂在 [view] 上，播完就撤掉，平时没有任何开销。
@@ -76,6 +80,63 @@ class BorderBeam(private val view: View, private val content: View, private val 
 
     private val follow = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
         light.setBounds(0, 0, v.width, v.height)
+    }
+
+    /**
+     * 键盘左上角的凸块，位置相对键盘
+     * @param base 它的底边；沉下去时在键盘上沿以下
+     * @param flare 和键盘连着的地方往外弯多少
+     * @param flush 左边和键盘的左边是一条线
+     */
+    data class Ledge(
+        val left: Float, val top: Float, val right: Float, val base: Float, val corner: Float, val flare: Float, val flush: Boolean
+    )
+
+    /** 光在凸块上的那一段画在凸块自己身上：键盘的圆角会把外面的都裁掉 */
+    private var ledgeView: View? = null
+    private var ledge: () -> Ledge? = { null }
+
+    private val followLedge = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reshapeLedge() }
+
+    fun setLedge(v: View, shape: () -> Ledge?) {
+        ledgeView?.run {
+            overlay.remove(ledgeLight)
+            removeOnLayoutChangeListener(followLedge)
+        }
+        ledgeView = v
+        ledge = shape
+        v.addOnLayoutChangeListener(followLedge)
+        if (showing) v.overlay.add(ledgeLight)
+        reshapeLedge()
+    }
+
+    /** 凸块升降、变宽时每一帧都叫一次 */
+    fun reshapeLedge() {
+        val v = ledgeView ?: return
+        if (!showing) return
+        ledgeLight.setBounds(0, 0, v.width, v.height)
+        light.invalidateSelf()
+        ledgeLight.invalidateSelf()
+    }
+
+    private val ledgeLight = object : Drawable() {
+        override fun draw(canvas: Canvas) {
+            val v = ledgeView ?: return
+            val shape = ledge() ?: return
+            val saved = canvas.save()
+            canvas.translate(view.x - v.x, view.y - v.y)
+            // 键盘自己的那几条边由键盘画，别画两遍
+            canvas.clipRect(shape.left - shape.flare, shape.top, shape.right + shape.flare, shape.corner.coerceAtLeast(1f))
+            light.drawJoined(canvas)
+            canvas.restoreToCount(saved)
+        }
+
+        override fun setAlpha(alpha: Int) {}
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
 
     private var topRadius = 0f
@@ -135,6 +196,8 @@ class BorderBeam(private val view: View, private val content: View, private val 
         light.setBounds(0, 0, view.width, view.height)
         view.addOnLayoutChangeListener(follow)
         view.overlay.add(light)
+        ledgeView?.overlay?.add(ledgeLight)
+        reshapeLedge()
         content.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         if (from >= DURATION_MS || mode == Mode.Dim) return cruise.run()
         animator = ValueAnimator.ofFloat(0f, DURATION_MS.toFloat()).apply {
@@ -168,6 +231,7 @@ class BorderBeam(private val view: View, private val content: View, private val 
         view.removeCallbacks(cruise)
         view.removeOnLayoutChangeListener(follow)
         view.overlay.remove(light)
+        ledgeView?.overlay?.remove(ledgeLight)
         content.setLayerType(View.LAYER_TYPE_NONE, null)
         light.release()
     }
@@ -180,7 +244,8 @@ class BorderBeam(private val view: View, private val content: View, private val 
 
     private inner class Light : Drawable() {
         private val dp = view.resources.displayMetrics.density
-        private val shader = SweepGradient(0f, 0f, palette(), null)
+        private val colors = palette()
+        private val shader = SweepGradient(0f, 0f, colors, null)
         private val spin = Matrix()
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -211,6 +276,7 @@ class BorderBeam(private val view: View, private val content: View, private val 
             set(value) {
                 field = value
                 invalidateSelf()
+                if (joined != null) ledgeLight.invalidateSelf()
             }
 
         override fun onBoundsChange(bounds: Rect) = reshape()
@@ -219,6 +285,7 @@ class BorderBeam(private val view: View, private val content: View, private val 
             val w = bounds.width()
             val h = bounds.height()
             mask = null
+            joined = null
             if (w <= 0 || h <= 0) return
             val inset = line.strokeWidth / 2
             edge = Path().apply {
@@ -245,6 +312,225 @@ class BorderBeam(private val view: View, private val content: View, private val 
 
         fun release() {
             mask = null
+            joined = null
+        }
+
+        private var joined: Joined? = null
+        private var joinedAt = 0L
+
+        /**
+         * 键盘和凸块连成的一圈。这个形状有个往里拐的角，照角度上色的 [shader] 在那里会乱，
+         * 改成照沿边走的路程上色；键盘自己的那几条边，颜色和没有凸块时一样
+         */
+        private inner class Joined(val shape: Ledge, val rough: Boolean) {
+            private val inset = line.strokeWidth / 2
+            private val points = if (rough) ROUGH_POINTS else POINTS
+            private val cellDp = if (rough) ROUGH_CELL_DP else CELL_DP
+
+            /** 合并没成功时为 false，照没有凸块画 */
+            var usable = true
+                private set
+            private val outline = longest(Path(edge).apply {
+                fun join(p: Path) {
+                    if (!op(p, Path.Op.UNION)) usable = false
+                }
+                val s = shape
+                val r = (s.corner - inset).coerceAtLeast(0f)
+                val deep = (maxOf(topRadius, s.top + 2 * r + inset) + 2 * dp).coerceAtMost(bounds.height() - inset)
+                join(Path().apply {
+                    addRoundRect(
+                        s.left + inset, s.top + inset, s.right - inset, deep, floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f), Path.Direction.CW
+                    )
+                })
+                if (s.flare > 0f) {
+                    join(wing(s.right - inset, s.base + inset, s.flare + inset))
+                    if (!s.flush) join(wing(s.left + inset, s.base + inset, -s.flare - inset))
+                }
+            })
+
+            /** 合并时偶尔会多出碎渣，只要最长的那一圈 */
+            private fun longest(all: Path): Path {
+                val measure = PathMeasure(all, true)
+                var best = Path()
+                var length = 0f
+                do {
+                    if (measure.length > length) {
+                        length = measure.length
+                        best = Path().also {
+                            measure.getSegment(0f, length, it, true)
+                            it.close()
+                        }
+                    }
+                } while (measure.nextContour())
+                if (length <= 0f) usable = false
+                return best
+            }
+
+            /** 凸块和键盘交界处的小凹弧；往里、往下多盖一点，合起来才没有缝 */
+            private fun wing(x: Float, y: Float, w: Float) = Path().apply {
+                val into = if (w > 0) -2 * dp else 2 * dp
+                moveTo(x, y - abs(w))
+                quadTo(x, y, x + w, y)
+                lineTo(x + w, y + 4 * dp)
+                lineTo(x + into, y + 4 * dp)
+                lineTo(x + into, y - abs(w))
+                close()
+            }
+
+            private val originY = minOf(0f, floor(shape.top))
+            private val xs = FloatArray(points)
+            private val ys = FloatArray(points)
+            private val headings = trace()
+
+            /** 晕开的光，四分之一大小 */
+            private val haze = Bitmap.createBitmap(
+                ceil(bounds.width() / SHRINK.toFloat()).toInt(), ceil((bounds.height() - originY) / SHRINK).toInt(), Bitmap.Config.ALPHA_8
+            ).also {
+                Canvas(it).apply {
+                    scale(1f / SHRINK, 1f / SHRINK)
+                    translate(0f, -originY)
+                    clipPath(outline)
+                    drawPath(outline, hazePaint())
+                }
+            }
+            private val hazeAt = android.graphics.RectF(0f, originY, haze.width * SHRINK.toFloat(), originY + haze.height * SHRINK)
+
+            // 每一小格离哪一段边最近，就用那一段的颜色
+            private val cell = cellDp * dp
+            private val cols = ceil(bounds.width() / cell).toInt() + 1
+            private val rows = ceil((bounds.height() - originY) / cell).toInt() + 1
+            private val turns = nearest()
+            private val lit = turns.indices.filter { !turns[it].isNaN() }.toIntArray()
+            private val pixels = IntArray(cols * rows)
+            // 屏幕可能还在画上一帧，轮流用两张
+            private val fields = Array(2) { Bitmap.createBitmap(cols, rows, Bitmap.Config.ARGB_8888) }
+            private var turn = 0
+            private var shownAt = Float.NaN
+            private val place = Matrix().apply {
+                setScale(cell, cell)
+                postTranslate(0f, originY)
+            }
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            private val stroke = Paint(paint).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = line.strokeWidth
+            }
+
+            /** 沿着这一圈均匀取点，顺时针；返回每一点对应的角度 */
+            private fun trace(): FloatArray {
+                val measure = PathMeasure(outline, true)
+                val at = FloatArray(2)
+                for (k in 0 until points) {
+                    measure.getPosTan(measure.length * k / points, at, null)
+                    xs[k] = at[0]
+                    ys[k] = at[1]
+                }
+                if (!clockwise(xs, ys)) {
+                    xs.reverse()
+                    ys.reverse()
+                }
+                val cx = bounds.width() / 2f
+                val cy = bounds.height() / 2f
+                val raw = FloatArray(points) {
+                    if (outside(xs[it], ys[it], cx, cy) > 1f) Float.NaN
+                    else Math.toDegrees(atan2((ys[it] - cy) / cy, (xs[it] - cx) / cx).toDouble()).toFloat()
+                }
+                val first = startOf(raw, START_DEGREES) ?: run {
+                    usable = false
+                    return FloatArray(points + 1)
+                }
+                rotate(xs, first)
+                rotate(ys, first)
+                return bridge(raw, first)
+            }
+
+            /** 离键盘自己的边有多远，外面是正的 */
+            private fun outside(x: Float, y: Float, cx: Float, cy: Float): Float {
+                val r = ((if (y < cy) topRadius else bottomRadius) - inset).coerceAtLeast(0f)
+                val qx = abs(x - cx) - (cx - inset) + r
+                val qy = abs(y - cy) - (cy - inset) + r
+                return minOf(maxOf(qx, qy), 0f) + hypot(maxOf(qx, 0f), maxOf(qy, 0f)) - r
+            }
+
+            private fun nearest(): FloatArray {
+                val out = FloatArray(cols * rows) { Float.NaN }
+                val best = FloatArray(cols * rows) { Float.MAX_VALUE }
+                val far = ceil(HAZE_DP / cellDp).toInt() + 1
+                for (k in 0 until points) {
+                    val px = xs[k] / cell - 0.5f
+                    val py = (ys[k] - originY) / cell - 0.5f
+                    val u = headings[k] / 360f
+                    for (y in maxOf(0, (py - far).toInt())..minOf(rows - 1, (py + far).toInt())) {
+                        val dy = (y - py) * (y - py)
+                        for (x in maxOf(0, (px - far).toInt())..minOf(cols - 1, (px + far).toInt())) {
+                            val d = dy + (x - px) * (x - px)
+                            val i = y * cols + x
+                            if (d < best[i]) {
+                                best[i] = d
+                                out[i] = u
+                            }
+                        }
+                    }
+                }
+                return out
+            }
+
+            fun draw(canvas: Canvas, strength: Float) {
+                if (time != shownAt) {
+                    shownAt = time
+                    val shift = HEAD - heading(headings, angle(time, mode) / 360f) / 360f
+                    for (i in lit) {
+                        val u = turns[i] + shift
+                        pixels[i] = ramp[((u - floor(u)) * RAMP).toInt() % RAMP]
+                    }
+                    turn = 1 - turn
+                    fields[turn].setPixels(pixels, 0, cols, 0, 0, cols, rows)
+                    // 换了内容要重新包一层，不然画的还是旧的
+                    val field = BitmapShader(fields[turn], Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(place) }
+                    paint.shader = field
+                    stroke.shader = field
+                }
+                paint.alpha = (HAZE_ALPHA * strength).toInt()
+                stroke.alpha = (line.alpha * strength).toInt()
+                canvas.drawBitmap(haze, null, hazeAt, paint)
+                canvas.drawPath(outline, stroke)
+            }
+        }
+
+        private val ramp by lazy {
+            IntArray(RAMP) {
+                val at = it * (colors.size - 1f) / RAMP
+                ColorUtils.blendARGB(colors[at.toInt()], colors[at.toInt() + 1], at - at.toInt())
+            }
+        }
+
+        private fun hazePaint() = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 8 * dp
+            maskFilter = BlurMaskFilter(9 * dp, BlurMaskFilter.Blur.NORMAL)
+        }
+
+        /** @return 现在没有凸块时为 false */
+        fun drawJoined(canvas: Canvas): Boolean {
+            val shape = ledge()
+            if (shape == null) {
+                joined = null
+                return false
+            }
+            if (bounds.isEmpty) return true
+            val strength = strength(time, mode) * brightness
+            if (strength <= 0f) return true
+            val now = SystemClock.uptimeMillis()
+            var j = joined
+            if (j == null || j.shape != shape) {
+                // 正在升降、变宽：每一帧都要重算，先算粗一点，停下来再算细
+                j = Joined(shape, rough = j != null)
+                joinedAt = now
+            } else if (j.rough && now - joinedAt > SETTLED_MS) j = Joined(shape, rough = false)
+            joined = j
+            if (!j.usable) return false
+            j.draw(canvas, strength)
+            return true
         }
 
         /** 细线和晕开的光只算一次，存成一张透明度图；每帧只是给它换个颜色 */
@@ -255,21 +541,20 @@ class BorderBeam(private val view: View, private val content: View, private val 
             )
             Canvas(haze).apply {
                 scale(1f / SHRINK, 1f / SHRINK)
-                drawPath(edge, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeWidth = 8 * dp
-                    maskFilter = BlurMaskFilter(9 * dp, BlurMaskFilter.Blur.NORMAL)
-                })
+                drawPath(edge, hazePaint())
             }
             Canvas(it).apply {
-                drawBitmap(haze, null, bounds, Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = if (dark) 153 else 128 })
+                drawBitmap(haze, null, bounds, Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = HAZE_ALPHA })
                 drawPath(edge, line)
             }
             haze.recycle()
             mask = it
         }
 
+        private val HAZE_ALPHA = if (dark) 153 else 128
+
         override fun draw(canvas: Canvas) {
+            if (drawJoined(canvas)) return
             val strength = strength(time, mode) * brightness
             if (strength <= 0f || bounds.isEmpty || headings.isEmpty()) return
             // 先转再拉成键盘的长宽比：走长边和短边一样从容
@@ -368,6 +653,42 @@ class BorderBeam(private val view: View, private val content: View, private val 
             return out
         }
 
+        /** 屏幕坐标（y 朝下）里，这一圈点是不是顺时针 */
+        fun clockwise(xs: FloatArray, ys: FloatArray): Boolean {
+            var area = 0.0
+            for (i in xs.indices) {
+                val n = (i + 1) % xs.size
+                area += xs[i].toDouble() * ys[n] - xs[n].toDouble() * ys[i]
+            }
+            return area > 0
+        }
+
+        private fun rotate(a: FloatArray, by: Int) {
+            val old = a.copyOf()
+            for (i in a.indices) a[i] = old[(i + by) % old.size]
+        }
+
+        /** 离 [start] 最近的那一点；NaN 是不在键盘自己边上的点 */
+        fun startOf(raw: FloatArray, start: Float): Int? =
+            raw.indices.filter { !raw[it].isNaN() }.minByOrNull { abs((raw[it] - start + 540) % 360 - 180) }
+
+        /** 和 [unwrap] 一样接成连续递增的；中间 NaN 的那一段（凸块）照路程均匀补上 */
+        fun bridge(raw: FloatArray, first: Int): FloatArray {
+            val out = FloatArray(raw.size + 1)
+            out[0] = raw[first]
+            var last = 0
+            for (i in 1..raw.size) {
+                val v = raw[(first + i) % raw.size]
+                if (v.isNaN()) continue
+                val step = ((v - out[last]) % 360 + 360) % 360
+                // 差一丁点往回的是误差，不是又转了一圈
+                out[i] = out[last] + if (step > 350f) 0f else step
+                for (k in last + 1 until i) out[k] = out[last] + (out[i] - out[last]) * (k - last) / (i - last)
+                last = i
+            }
+            return out
+        }
+
         /** 走了 [laps] 圈时光头的角度。按边长匀速走，拐角和长边一样快 */
         fun heading(headings: FloatArray, laps: Float): Float {
             val at = (laps - floor(laps)) * (headings.size - 1)
@@ -422,6 +743,15 @@ class BorderBeam(private val view: View, private val content: View, private val 
         private const val TAIL = 0.38f
         private const val FRONT = 0.05f
         private const val STEPS = 180
+
+        /** 有凸块时沿边取多少点、颜色分多少级、每格多大、光最远晕到哪 */
+        private const val POINTS = 720
+        private const val RAMP = 512
+        private const val CELL_DP = 3f
+        private const val ROUGH_POINTS = 360
+        private const val ROUGH_CELL_DP = 6f
+        private const val SETTLED_MS = 60L
+        private const val HAZE_DP = 24f
         private const val START_DEGREES = 135f
     }
 }

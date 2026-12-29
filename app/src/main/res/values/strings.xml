@@ -201,7 +201,6 @@
     <string name="exception_table_import_both_files">Please select both of above files to import</string>
     <string name="notification_permission_message">Without the permission to post notifications, we are not able to notify you when some time-consuming operations are done.</string>
     <string name="notification_permission_title">No Notification Permission</string>
-    <string name="toolbar_num_row_on_password">Show number row on toolbar when inputting password</string>
     <string name="space_long_press_behavior">Space key long press behavior</string>
     <string name="space_behavior_move_cursor">Move cursor in all directions</string>
     <string name="space_behavior_none">None</string>
@@ -231,6 +230,12 @@
     <string name="ifb_inline_suggestions_place">Autofill icon replaces</string>
     <string name="ifb_autofill_place_next_to_voice">First button left of voice input</string>
     <string name="ifb_autofill_place_voice_key">Voice input button</string>
+    <string name="ifb_password_row">Numbers when typing a password</string>
+    <string name="ifb_password_row_summary">Where the row of numbers goes in password fields</string>
+    <string name="ifb_password_row_off">Hidden</string>
+    <string name="ifb_password_row_own">A row of its own</string>
+    <string name="ifb_password_row_arrow">Small arrow on the left</string>
+    <string name="ifb_password_row_bump">Raised corner</string>
     <string name="delete_all_except_pinned">Delete all items except pinned ones?</string>
     <string name="num_items_deleted">%1$d item(s) deleted</string>
     <string name="delete_theme">Delete Theme</string>

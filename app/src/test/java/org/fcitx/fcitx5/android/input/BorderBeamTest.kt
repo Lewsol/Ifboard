@@ -97,4 +97,36 @@ class BorderBeamTest {
         assertEquals("三键导航栏在下面", 0, BorderBeam.cornerAbove(100, 144))
         assertEquals("键盘还没排好时位置可能是负的", 134, BorderBeam.cornerAbove(134, -20))
     }
+
+    /** 凸块那一段（NaN）照路程均匀补上，一整圈还是正好 360 度，只增不减 */
+    @Test
+    fun bridgesTheLedgeEvenly() {
+        val raw = FloatArray(72) { ((it * 5f + 180f) % 360f) - 180f }
+        for (i in 40..50) raw[i] = Float.NaN
+        val first = BorderBeam.startOf(raw, 135f)!!
+        assertEquals(27, first)
+        val out = BorderBeam.bridge(raw, first)
+        assertEquals(73, out.size)
+        assertEquals(360f, out.last() - out.first(), 0.01f)
+        for (i in 1 until out.size) assertEquals(5f, out[i] - out[i - 1], 0.01f)
+    }
+
+    /** 取点有一丁点误差往回时，不能当成又转了一圈 */
+    @Test
+    fun tinyStepBackIsNotALap() {
+        val raw = FloatArray(72) { ((it * 5f + 180f) % 360f) - 180f }
+        raw[30] = raw[29] - 0.01f
+        val out = BorderBeam.bridge(raw, BorderBeam.startOf(raw, 135f)!!)
+        assertEquals(null, BorderBeam.startOf(FloatArray(8) { Float.NaN }, 135f))
+        assertEquals(360f, out.last() - out.first(), 0.05f)
+        for (i in 1 until out.size) assertTrue(out[i] >= out[i - 1])
+    }
+
+    @Test
+    fun tellsClockwiseOnScreen() {
+        val x = floatArrayOf(0f, 1f, 1f, 0f)
+        val y = floatArrayOf(0f, 0f, 1f, 1f)
+        assertTrue(BorderBeam.clockwise(x, y))
+        assertTrue(!BorderBeam.clockwise(x.reversedArray(), y.reversedArray()))
+    }
 }
