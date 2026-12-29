@@ -27,6 +27,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.ifboard.voice.DoubaoVoice
@@ -59,6 +60,7 @@ class VoiceBar(
     private var sessionSeq = 0
     private var finalizedSeq = -1
     private var lastPartial = ""
+    private var punctSpace = false
     private var eosMs = 0L
     private var currentLang = ""
     /** 这次用谁来认：手机系统的识别服务、本机离线模型（sherpa-onnx），或者豆包 */
@@ -82,6 +84,33 @@ class VoiceBar(
     private class Waiting(val prefix: String, val draft: String)
     private val waiting = ArrayDeque<Waiting>()
 
+    private fun format(text: String) = if (punctSpace) VoiceText.replacePunctuation(text) else text
+
+    /** 第一次出字时记住句间分隔，后续光标前已经是本句的临时文字。 */
+    private var segPrefix: String? = null
+    /** 本次听写已上屏的末字。光标前的字变了，就按接在输入框原文后处理。 */
+    private var lastCommittedChar: Char? = null
+
+    private fun prefixFor(text: String): String {
+        if (text.isEmpty() || (mode == Mode.System && !punctSpace)) return ""
+        segPrefix?.let { return it }
+
+        val pending = waiting.lastOrNull { it.draft.isNotEmpty() }?.draft ?: settled.takeIf { it.isNotEmpty() }
+        val before = pending ?: service.currentInputConnection?.getTextBeforeCursor(1, 0)
+
+        return VoiceText.separator(
+            before, text, punctSpace = punctSpace,
+            afterExistingText = pending == null && before?.lastOrNull() != lastCommittedChar
+        ).also { segPrefix = it }
+    }
+
+    private fun showPartial(text: String) {
+        val shown = format(text)
+        lastPartial = prefixFor(shown) + shown
+        showComposing(lastPartial)
+        say(shown)
+    }
+
     /** 输入框里的组合文字：定下来但还没上屏的 + 等着改准的 + 正在说的 */
     private fun showComposing(partial: String) {
         service.currentInputConnection?.setComposingText(settled.toString() + waiting.joinToString("") { it.prefix + it.draft } + partial, 1)
@@ -97,45 +126,45 @@ class VoiceBar(
         val ic = service.currentInputConnection ?: return
         ic.beginBatchEdit()
         ic.commitText(text, 1)
+        if (punctSpace && text.isNotEmpty()) lastCommittedChar = text.last()
         if (waiting.isNotEmpty() || partial.isNotEmpty()) showComposing(partial)
         ic.endBatchEdit()
     }
 
     /** 没等到最后结果，就用眼前的字 */
     private fun keepPartial() {
-        if (held) settled.append(lastPartial) else service.currentInputConnection?.finishComposingText()
+        if (held) {
+            settled.append(lastPartial)
+        } else {
+            val ic = service.currentInputConnection
+            ic?.finishComposingText()
+
+            // 离线识别回传空串时，输入框里可能还留着上一次显示的临时文字。
+            if (punctSpace && (segPrefix != null || settled.isNotEmpty())) {
+                lastCommittedChar = lastPartial.lastOrNull() ?: ic?.getTextBeforeCursor(1, 0)?.lastOrNull()
+            }
+        }
+
         lastPartial = ""
     }
 
     private val streamListener = object : OfflineAsr.Listener {
         override fun onReady() {
             ready = true
-            segPrefix = null
             say("正在听取…")
             showScheme(true)
             Timber.i("IfboardVoiceT %s ready +%dms", mode, System.currentTimeMillis() - sessionStartMs)
         }
 
-        private fun prefixFor(text: String) = segPrefix ?: VoiceText.separator(
-            waiting.lastOrNull()?.draft ?: settled.takeIf { it.isNotEmpty() }
-                ?: service.currentInputConnection?.getTextBeforeCursor(1, 0), text
-        ).also { segPrefix = it }
-
-        /** 本句前要补的分隔（空格或逗号），在这一句开始出字时根据光标前的文字定下来 */
-        private var segPrefix: String? = null
-
         override fun onPartial(text: String) {
             if (!active) return
-            lastPartial = text
-            if (text.isEmpty()) return
-            lastPartial = prefixFor(text) + text
-            showComposing(lastPartial)
-            say(text)
+            if (text.isEmpty()) lastPartial = "" else showPartial(text)
         }
 
         override fun onSentence(draft: String) {
             if (!active) return
-            waiting.addLast(Waiting(prefixFor(draft), draft))
+            val shown = format(draft)
+            waiting.addLast(Waiting(prefixFor(shown), shown))
             segPrefix = null
             lastPartial = ""
             showComposing("")
@@ -144,7 +173,9 @@ class VoiceBar(
         override fun onFinal(text: String) {
             if (!active) return
             val w = waiting.removeFirstOrNull()
-            commitSentence(w?.prefix.orEmpty() + text, lastPartial)
+            val shown = format(text)
+            val prefix = if (punctSpace && shown.isEmpty()) "" else w?.prefix.orEmpty()
+            commitSentence(prefix + shown, lastPartial)
             if (!finishing && lastPartial.isEmpty()) say("正在听取…")
             showScheme(true) // AI 接口中途连不上时会自动不用它，标签要跟着变
         }
@@ -371,6 +402,16 @@ class VoiceBar(
     }
 
     private val listener = object : RecognitionListener {
+        private fun commitResult(result: String) {
+            val shown = format(result)
+            val text = if (result.isEmpty()) lastPartial else prefixFor(shown) + shown
+            if (text.isNotEmpty() || lastPartial.isNotEmpty()) commitSentence(text)
+            else if (!held) service.currentInputConnection?.finishComposingText()
+
+            segPrefix = null
+            lastPartial = ""
+        }
+
         override fun onReadyForSpeech(params: Bundle?) {
             ready = true
             say("正在听取…")
@@ -433,10 +474,8 @@ class VoiceBar(
                 return
             }
             val finalText = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            val text = finalText.ifEmpty { lastPartial }
             finalizedSeq = sessionSeq
-            lastPartial = ""
-            if (text.isNotEmpty()) commitSentence(text) else if (!held) service.currentInputConnection?.finishComposingText()
+            commitResult(finalText)
             Timber.i("IfboardVoiceT final +%dms after end of speech", if (eosMs > 0) System.currentTimeMillis() - eosMs else -1)
             again()
         }
@@ -454,10 +493,8 @@ class VoiceBar(
                 }
                 lastPartialMs = now
                 partialSeenInSegment = true
-                lastPartial = text
                 worked = true
-                showComposing(text)
-                say(text)
+                showPartial(text)
             }
         }
         override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -466,7 +503,7 @@ class VoiceBar(
         override fun onSegmentResults(segmentResults: Bundle) {
             handler.removeCallbacks(endFallbackRunnable)
             val text = segmentResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull().orEmpty().ifEmpty { lastPartial }
+                ?.firstOrNull().orEmpty()
             if (text.isNotEmpty() && !partialSeenInSegment) {
                 // 识别服务在分段模式下不推送实时文字时，出字反而要等整段说完：之后改回逐句模式（有实时文字）
                 segmentedUnsupported = true
@@ -478,8 +515,7 @@ class VoiceBar(
             Timber.i("IfboardVoiceT segment +%dms after last partial", if (lastPartialMs > 0) System.currentTimeMillis() - lastPartialMs else -1)
             partialSeenInSegment = false
             firstPartialLogged = false
-            lastPartial = ""
-            if (text.isNotEmpty()) commitSentence(text) else if (!held) service.currentInputConnection?.finishComposingText()
+            commitResult(text)
             say("正在听取…")
         }
 
@@ -557,6 +593,8 @@ class VoiceBar(
     private fun begin(hold: Boolean) {
         active = true
         held = hold
+        punctSpace = PreferenceManager.getDefaultSharedPreferences(service).getBoolean(VoiceText.PREF_PUNCT_SPACE, false)
+        lastCommittedChar = null
         settled.setLength(0)
         waiting.clear()
         services = emptyList()
@@ -685,6 +723,7 @@ class VoiceBar(
 
     /** [heard] 见 [OfflineAsr.start] */
     private fun listen(heard: List<FloatArray> = emptyList()) {
+        segPrefix = null
         if (!granted()) {
             // a fresh install has no microphone permission yet: ask for it like Gboard does
             holdOver()
@@ -813,6 +852,7 @@ class VoiceBar(
         recognizer = null
         listening = false
         lastPartial = ""
+        lastCommittedChar = null
         // 组合文字原样留下，就是上屏
         service.currentInputConnection?.finishComposingText()
         settled.setLength(0)

@@ -12,6 +12,7 @@ import org.fcitx.fcitx5.android.ifboard.SyncPlan
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardSyncBarState
 import org.fcitx.fcitx5.android.ifboard.voice.OfflineVoiceModel
+import org.fcitx.fcitx5.android.ifboard.voice.VoiceText
 import org.fcitx.fcitx5.android.input.keyboard.DeviceType
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
 import java.util.Locale
@@ -484,6 +485,15 @@ object SettingsSearchCatalog {
             subtitle = "关掉后改用手机系统的识别",
             targetKey = OfflineVoiceModel.PREF_ENABLED,
             keywords = "离线语音 优先离线 本地识别 offline voice lxyy"
+        ),
+        SearchableSettingItem(
+            id = "voice_punct_space",
+            category = SettingsCategory.Voice,
+            sectionTitle = "语音输入时",
+            title = "标点替换为空格",
+            subtitle = "自带语音输入把「你好，明天见！」写成「你好 明天见」",
+            targetKey = VoiceText.PREF_PUNCT_SPACE,
+            keywords = "语音标点 听写 空格 去标点 逗号 句号 punctuation space yy bd kg"
         ),
         SearchableSettingItem(
             id = "voice_show_scheme",

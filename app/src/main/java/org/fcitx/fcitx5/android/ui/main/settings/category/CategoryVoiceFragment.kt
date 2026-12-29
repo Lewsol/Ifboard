@@ -31,6 +31,7 @@ import org.fcitx.fcitx5.android.ifboard.voice.VoiceAi
 import org.fcitx.fcitx5.android.ifboard.voice.VoiceHotwords
 import org.fcitx.fcitx5.android.ifboard.voice.VoiceModel
 import org.fcitx.fcitx5.android.ifboard.voice.VoiceRefiner
+import org.fcitx.fcitx5.android.ifboard.voice.VoiceText
 import org.fcitx.fcitx5.android.input.inline.SchemeChip
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.showWarm
@@ -64,6 +65,7 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
     override fun buildPreferenceScreen(screen: PreferenceScreen) {
         screen.addSection("语音输入时") {
             addManaged(AppPrefs.getInstance().keyboard, "preferred_voice_input")
+            addSwitch(VoiceText.PREF_PUNCT_SPACE, "标点替换为空格", "", defaultValue = false)
             addSwitch(SchemeChip.PREF_VOICE, "说话时显示当前方案", "菜单栏上的小标签，写着在用离线、AI 还是手机系统的识别")
         }
         screen.addSection("离线识别") {
@@ -101,14 +103,16 @@ class CategoryVoiceFragment : CategoryPreferenceFragment(AppPrefs.getInstance().
         render()
     }
 
-    private fun PreferenceGroup.addSwitch(key: String, title: String, summary: String, onChange: () -> Unit = {}) =
+    private fun PreferenceGroup.addSwitch(
+        key: String, title: String, summary: String, defaultValue: Boolean = true, onChange: () -> Unit = {}
+    ) =
         SwitchPreferenceCompat(context).apply {
             this.key = key
             this.title = title
             this.summary = summary
             isIconSpaceReserved = false
             isSingleLineTitle = false
-            setDefaultValue(true)
+            setDefaultValue(defaultValue)
             setOnPreferenceChangeListener { _, _ -> onChange(); true }
         }.also { addPreference(it) }
 
