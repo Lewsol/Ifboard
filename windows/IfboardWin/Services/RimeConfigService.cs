@@ -296,7 +296,6 @@ public static class RimeConfigService
         sb.AppendLine("  # 自己导入的词库，和其中自带编码的字词");
         sb.AppendLine(UserDictService.PackPatchLine);
         sb.AppendLine(UserDictService.CodesPatchLine(schemaId));
-        sb.AppendLine(FuzzyLua.PatchLine);
         sb.AppendLine("  # 候选栏：方向键左右选词；退格改选时高亮是否停在原来的词上");
         sb.AppendLine($"  {LinearArrowsKey}: {(prefs.ArrowsSelectHorizontally ? "true" : "false")}");
         sb.AppendLine($"  {KeepHighlightKey}: {(prefs.KeepHighlightOnBack ? "true" : "false")}");
@@ -316,7 +315,6 @@ public static class RimeConfigService
         File.WriteAllText(Path.Combine(dir, LearnLua.RankFileName), LearnLua.RankSource, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource.Replace("\r\n", "\n"), new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, UserDictService.CodesLuaName), UserDictService.CodesLuaSource, new UTF8Encoding(false));
-        File.WriteAllText(Path.Combine(dir, FuzzyLua.FileName), FuzzyLua.Source, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, ContextLua.FileName), ContextLua.Source, new UTF8Encoding(false));
         LearnLua.EnsureCompletionsPlaceholder();
     }
@@ -339,6 +337,19 @@ public static class RimeConfigService
         return true;
     }
 
+    /// <summary>移除旧版写入的本音优先过滤器，让模糊音候选沿用 Rime 的词频排序。</summary>
+    internal static string RemoveLegacyFuzzyFilter(string yaml)
+    {
+        var text = System.Text.RegularExpressions.Regex.Replace(yaml,
+            @"(?m)^(?:[ \t]+# 模糊音：本来的读音排前面\r?\n)?[ \t]+engine/filters/@before 0: lua_filter@\*ifb_fuzzy[ \t]*(?:\r?\n|\z)", "");
+        if (text == yaml) return yaml;
+
+        // 旧版在首位插入过滤器时把自带编码的词条后移了一位，现在仍要放在 Emoji 之前。
+        return System.Text.RegularExpressions.Regex.Replace(text,
+            @"(?m)^([ \t]+engine/filters/@before )([68])(?=: lua_filter@\*ifb_codes(?:\s|$))",
+            m => m.Groups[1].Value + (m.Groups[2].Value == "8" ? "7" : "5"));
+    }
+
     /// <summary>
     /// 启动时自愈：Lua 文件缺失 / 过期就重写；方案补丁里没有这个处理器就在 patch: 下补一行。
     /// 返回 true 表示改动了方案补丁，需要重新部署。
@@ -357,7 +368,6 @@ public static class RimeConfigService
             FileDiffers(Path.Combine(luaDir, LearnLua.ProcessorFileName), LearnLua.ProcessorSource) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.RankFileName), LearnLua.RankSource) ||
             FileDiffers(Path.Combine(luaDir, UserDictService.CodesLuaName), UserDictService.CodesLuaSource) ||
-            FileDiffers(Path.Combine(luaDir, FuzzyLua.FileName), FuzzyLua.Source) ||
             FileDiffers(Path.Combine(luaDir, ContextLua.FileName), ContextLua.Source) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource.Replace("\r\n", "\n")))
         {
@@ -379,14 +389,15 @@ public static class RimeConfigService
                      .Concat(RimeSchemaCatalog.OtherDoublePinyin.Select(RimeSchemaCatalog.CustomFile)))
         {
             if (!File.Exists(yaml)) continue;
-            var txt = File.ReadAllText(yaml, Encoding.UTF8);
-            if (txt.Contains(SelectAllLua.Processor, StringComparison.Ordinal) &&
+            var original = File.ReadAllText(yaml, Encoding.UTF8);
+            var txt = RemoveLegacyFuzzyFilter(original);
+            if (txt == original &&
+                txt.Contains(SelectAllLua.Processor, StringComparison.Ordinal) &&
                 txt.Contains(SelectAllLua.Filter, StringComparison.Ordinal) &&
                 txt.Contains(LearnLua.Processor, StringComparison.Ordinal) &&
                 txt.Contains(LearnLua.Segmentor, StringComparison.Ordinal) &&
                 txt.Contains(LinearArrowsKey, StringComparison.Ordinal) &&
                 txt.Contains(UserDictService.CodesFilter, StringComparison.Ordinal) &&
-                txt.Contains(FuzzyLua.Filter, StringComparison.Ordinal) &&
                 txt.Contains(LearnLua.Filter, StringComparison.Ordinal)) continue;
             var m = System.Text.RegularExpressions.Regex.Match(txt, @"^patch:[ \t]*\r?\n", System.Text.RegularExpressions.RegexOptions.Multiline);
             if (!m.Success) continue;
@@ -401,11 +412,6 @@ public static class RimeConfigService
             // 1.6 之前的配置没有这一行：升级后用新的默认方式（左右选词）
             if (!txt.Contains(LinearArrowsKey, StringComparison.Ordinal))
                 add += "  " + LinearArrowsKey + ": true" + nl;
-            if (!txt.Contains(FuzzyLua.Filter, StringComparison.Ordinal))
-            {
-                txt = FuzzyLua.ShiftCodes(txt);
-                add += FuzzyLua.PatchLine.Replace("\n", nl) + nl;
-            }
             if (!txt.Contains(UserDictService.CodesFilter, StringComparison.Ordinal))
                 add += "  # 自己导入的词库，和其中自带编码的字词" + nl + UserDictService.PackPatchLine + nl +
                        UserDictService.CodesPatchLine(Path.GetFileName(yaml).Replace(".custom.yaml", "")) + nl;

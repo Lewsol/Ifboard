@@ -232,12 +232,16 @@ class RimeFuzzyTest {
     }
 
     @Test
-    fun luaKnowsEveryGroup() {
-        // 排序用的 ifb_fuzzy.lua 靠规则原文认开了哪几组：改了这里的写法要跟着改那边
-        val lua = listOf("../ifboard/data/lua/ifb_fuzzy.lua", "ifboard/data/lua/ifb_fuzzy.lua").map(::File).first { it.exists() }.readText()
-        for (g in RimeFuzzy.Group.entries) {
-            assertTrue(g.name, RimeFuzzy.rulesFor(setOf(g)).any { "[\"$it\"]" in lua })
+    fun fuzzySpellingKeepsRimeCandidateOrder() {
+        // 双拼开启平翘舌后，输入 s 时不能把 Rime 首选的「是」挤到三个本音字之后。
+        val stage = listOf("../ifboard/stage-data.sh", "ifboard/stage-data.sh").map(::File).first { it.exists() }
+        assertFalse(stage.readText().contains("ifb_fuzzy"))
+
+        val groups = setOf(RimeFuzzy.Group.Z_ZH, RimeFuzzy.Group.C_CH, RimeFuzzy.Group.S_SH)
+        for (id in RimeFuzzy.SUPPORTED_SCHEMAS) {
+            val yaml = (RimeFuzzy.applyToYaml(id, "", groups) as RimeFuzzy.PatchResult.Updated).content
+            assertTrue(id, yaml.contains("derive/^([zcs])h/\$1/"))
+            assertFalse(id, yaml.contains("ifb_fuzzy"))
         }
-        assertTrue(RimeFuzzy.rulesFor(RimeFuzzy.Group.entries.toSet()).any { it == "derive/^([zcs])h/\$1/" && "[\"$it\"]" in lua })
     }
 }

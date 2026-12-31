@@ -86,12 +86,6 @@ for f in $R/rime_ice.schema.yaml $R/double_pinyin*.schema.yaml; do
   grep -q 'lua_filter@\*ifb_codes' "$f" || sed -i '0,/^    - simplifier@emoji/s//    - lua_filter@*ifb_codes\n    - simplifier@emoji/' "$f"
   grep -q 'lua_filter@\*ifb_codes' "$f" || { echo "ifb_codes not added to $f" >&2; exit 1; }
 done
-# 开着模糊音时让本来的读音排前面（ifb_fuzzy.lua）：要赶在 corrector 清掉拼音、ifb_spell 换掉编码之前，放在最前面
-for f in $R/rime_ice.schema.yaml $R/double_pinyin*.schema.yaml $R/t9.schema.yaml $R/ifb_pinyin_1[48].schema.yaml; do
-  [ -f "$f" ] || continue
-  grep -q 'lua_filter@\*ifb_fuzzy' "$f" || sed -i '0,/^  filters:.*$/s//&\n    - lua_filter@*ifb_fuzzy/' "$f"
-  grep -q 'lua_filter@\*ifb_fuzzy' "$f" || { echo "ifb_fuzzy not added to $f" >&2; exit 1; }
-done
 # 点拼音栏改前面的拼音（ifb_caret.lua）：放在最前面，键盘发来的键值别的处理器不认识
 for f in $R/rime_ice.schema.yaml $R/double_pinyin*.schema.yaml $R/t9.schema.yaml; do
   [ -f "$f" ] || continue

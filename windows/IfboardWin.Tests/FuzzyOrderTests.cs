@@ -4,53 +4,44 @@ using IfboardWin.Services;
 
 namespace IfboardWin.Tests;
 
-/// <summary>开着模糊音时本来的读音排前面（ifb_fuzzy.lua）：配置里要有、位置要对、认得出每一组规则</summary>
 public class FuzzyOrderTests
 {
-    private static RimePreferences AllGroups() => new()
-    {
-        FuzzyZZh = true, FuzzyCCh = true, FuzzySSh = true, FuzzyNL = true, FuzzyFH = true, FuzzyRL = true,
-        FuzzyAnAng = true, FuzzyEnEng = true, FuzzyInIng = true, FuzzyIanIang = true, FuzzyUanUang = true
-    };
-
     [Fact]
-    public void EverySchemaPutsItFirst()
+    public void FuzzySpellingKeepsRimeCandidateOrder()
     {
+        var prefs = new RimePreferences { FuzzyZhChSh = true };
+
         foreach (var yaml in new[]
                  {
-                     RimeConfigService.BuildRimeIceCustomYaml(new RimePreferences()),
-                     RimeConfigService.BuildFlypyCustomYaml(new RimePreferences()),
-                     RimeConfigService.BuildDoublePinyinCustomYaml(AllGroups())
+                     RimeConfigService.BuildRimeIceCustomYaml(prefs),
+                     RimeConfigService.BuildFlypyCustomYaml(prefs),
+                     RimeConfigService.BuildDoublePinyinCustomYaml(prefs)
                  })
         {
-            Assert.Contains("  engine/filters/@before 0: lua_filter@*ifb_fuzzy", yaml);
-            Assert.Equal(yaml.IndexOf(FuzzyLua.Filter, StringComparison.Ordinal), yaml.LastIndexOf(FuzzyLua.Filter, StringComparison.Ordinal));
+            Assert.Contains("derive/^([zcs])h/$1/", yaml);
+            Assert.DoesNotContain("ifb_fuzzy", yaml);
         }
     }
 
-    [Fact]
-    public void OldConfigsMoveTheCodesFilterBackByOne()
+    [Theory]
+    [InlineData(8, 7, "\r\n")]
+    [InlineData(6, 5, "\n")]
+    public void UpgradeRemovesOnlyTheOldRankingAndRestoresCodesPosition(int before, int after, string nl)
     {
-        Assert.Equal("patch:\r\n  engine/filters/@before 8: lua_filter@*ifb_codes\r\n",
-            FuzzyLua.ShiftCodes("patch:\r\n  engine/filters/@before 7: lua_filter@*ifb_codes\r\n"));
-        Assert.Equal("  engine/filters/@before 6: lua_filter@*ifb_codes",
-            FuzzyLua.ShiftCodes("  engine/filters/@before 5: lua_filter@*ifb_codes"));
-        const string mine = "  engine/filters/@before 7: lua_filter@*my_filter";
-        Assert.Equal(mine, FuzzyLua.ShiftCodes(mine));
+        var old = $"  # 模糊音：本来的读音排前面\n  engine/filters/@before 0: lua_filter@*ifb_fuzzy{nl}";
+        var prefix = $"patch:{nl}  speller/algebra/@before 0: derive/^([zcs])h/$1/{nl}";
+        var suffix = $"  engine/filters/@before 9: lua_filter@*my_filter{nl}";
+        var yaml = prefix + $"  engine/filters/@before {before}: lua_filter@*ifb_codes{nl}" + old + suffix;
+        var expected = prefix + $"  engine/filters/@before {after}: lua_filter@*ifb_codes{nl}" + suffix;
+
+        Assert.Equal(expected, RimeConfigService.RemoveLegacyFuzzyFilter(yaml));
+        Assert.Equal(expected, RimeConfigService.RemoveLegacyFuzzyFilter(expected));
     }
 
     [Fact]
-    public void LuaKnowsEveryGroup()
+    public void UnrelatedFiltersKeepTheirPositions()
     {
-        // 单独开任何一组，写进方案的规则里至少有一条是 Lua 认得的
-        foreach (var p in typeof(RimePreferences).GetProperties().Where(p => p.Name.StartsWith("Fuzzy") && p.Name != "FuzzyZhChSh" && p.PropertyType == typeof(bool)))
-        {
-            var prefs = new RimePreferences();
-            foreach (var q in typeof(RimePreferences).GetProperties().Where(q => q.Name.StartsWith("Fuzzy") && q.PropertyType == typeof(bool) && q.CanWrite))
-                q.SetValue(prefs, false);
-            p.SetValue(prefs, true);
-            Assert.Contains(RimeConfigService.BuildFuzzyRules(prefs), r => FuzzyLua.Source.Contains("[\"" + r + "\"]"));
-        }
-        Assert.Contains(RimeConfigService.BuildFuzzyRules(AllGroups()), r => r == "derive/^([zcs])h/$1/" && FuzzyLua.Source.Contains("[\"" + r + "\"]"));
+        const string yaml = "patch:\n  engine/filters/@before 0: lua_filter@*my_filter\n  engine/filters/@before 6: lua_filter@*ifb_codes";
+        Assert.Equal(yaml, RimeConfigService.RemoveLegacyFuzzyFilter(yaml));
     }
 }
