@@ -64,4 +64,21 @@
     <InternalsVisibleTo Include="IfboardWin.Tests" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <IfboardCore>$(MSBuildThisFileDirectory)..\..\ifboard\core</IfboardCore>
+    <RustProfile>debug</RustProfile>
+    <RustProfile Condition="'$(Configuration)' == 'Release'">release</RustProfile>
+    <RustRelease Condition="'$(Configuration)' == 'Release'">--release</RustRelease>
+  </PropertyGroup>
+
+  <Target Name="BuildIfboardCore" BeforeTargets="PrepareForBuild">
+    <Exec WorkingDirectory="$(IfboardCore)"
+          Command="cargo rustc --locked $(RustRelease) --lib --crate-type cdylib --target x86_64-pc-windows-msvc --target-dir target -- -C target-feature=+crt-static" />
+  </Target>
+
+  <ItemGroup>
+    <None Include="$(IfboardCore)\target\x86_64-pc-windows-msvc\$(RustProfile)\ifboard_core.dll"
+          Link="ifboard_core.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

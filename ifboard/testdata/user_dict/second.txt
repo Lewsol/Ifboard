@@ -1,0 +1,3 @@
+#	second
+ni	1	你
+ni	2	拟

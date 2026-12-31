@@ -1,5 +1,25 @@
 # 自己编译 Ifboard
 
+## Android 和 Windows 共用的 Rust 码表
+
+安装 [rustup](https://rustup.rs/)，将 Cargo 加入 PATH。在仓库根目录执行以下命令，首次进入 `ifboard/core` 运行 Cargo 时，rustup 会安装 `rust-toolchain.toml` 指定的版本。
+
+```sh
+cd ifboard/core
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cd ../..
+```
+
+Android 构建前在 `ifboard/core` 下运行以下命令。如果设置了 `BUILD_ABI`，只需安装对应目标。
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+```
+
+CMake 根据 ABI 和构建类型调用 Cargo，直接链接静态库。Windows x64 需要 MSVC C++ 构建工具和 Windows SDK，MSBuild 将 `ifboard_core.dll` 放入应用、测试及发布目录。两端均不需要手工复制库。
+
 ## Android
 
 Android 端需要 JDK 17、Android SDK（platform 36）、NDK `28.0.13004108`、CMake `3.31.6`、[extra-cmake-modules](https://github.com/KDE/extra-cmake-modules) 以及 GNU gettext（`msgfmt`）；Windows 上请在 Git Bash 中运行构建脚本。

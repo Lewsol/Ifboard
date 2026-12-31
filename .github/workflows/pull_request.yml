@@ -35,6 +35,25 @@ jobs:
       - name: Setup Android environment
         uses: android-actions/setup-android@v4
 
+      - name: Check shared code tables
+        working-directory: ifboard/core
+        shell: bash
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+
+      - name: Setup .NET 8
+        if: runner.os == 'Windows'
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Test Windows x64
+        if: runner.os == 'Windows'
+        run: dotnet test windows/IfboardWin.Tests -c Release
+
       - name: Install Android NDK
         run: |
           sdkmanager --install "cmake;3.31.6"
@@ -65,7 +84,9 @@ jobs:
         run: bash ifboard/fetch-sherpa-onnx.sh
 
       - name: Build Release APK
+        shell: bash
         run: |
+          ./gradlew :app:testDebugUnitTest --tests "*UserDictTextTest"
           ./gradlew :app:assembleRelease
           ./gradlew :assembleReleasePlugins
 

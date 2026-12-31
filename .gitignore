@@ -112,3 +112,5 @@ lint/tmp/
 /windows/IfboardWin/bin/
 /windows/IfboardWin/obj/
 *.gram
+
+/ifboard/core/target/

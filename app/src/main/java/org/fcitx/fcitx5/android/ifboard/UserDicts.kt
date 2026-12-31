@@ -74,16 +74,17 @@ object UserDicts {
     /** 写 ifb_codes.txt，返回条数。引擎每次按键都现查这个文件，写完立即生效 */
     private fun writeCodes(ctx: Context, dicts: List<LibIMEDictionary>): Int {
         val out = codesOut(ctx)
-        val entries = dicts.flatMap { d ->
-            codesOf(d).takeIf { it.isFile }?.useLines { l -> l.mapNotNull(UserDictText::parseCodeLine).toList() }.orEmpty()
-        }
-        if (entries.isEmpty()) out.delete() else {
+        val files = dicts.map(::codesOf).filter { it.isFile }
+        val table = CodeTable.fromFiles(files, place(ctx))
+
+        if (table.count == 0) out.delete() else {
             val tmp = File(out.parentFile, "$CODES_FILE.ifbtmp")
-            tmp.writeText(UserDictText.codeTable(entries, place(ctx)))
+            tmp.writeBytes(table.bytes)
             if (!tmp.renameTo(out)) error("无法写入词库文件")
         }
+
         loadHashes(ctx)
-        return entries.size
+        return table.count
     }
 
     /** 改了排在第几位：只重写码表，不用重新编译词库 */

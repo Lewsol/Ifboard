@@ -136,22 +136,8 @@ class UserDictText(private val readings: Map<Int, String>, syllables: Set<String
             return Coded(code.lowercase(), text.trimEnd(), position.toInt())
         }
 
-        /** 排成 ifb_codes.txt 的样子：按编码、位置、词频排好，引擎在文件里直接二分查找 */
-        fun codeTable(entries: List<Coded>, place: String): String = buildString {
-            append("#\t").append(place).append('\n')
-            entries.sortedWith(compareBy<Coded> { it.code }.thenBy { if (it.position == 0) 2 else it.position }.thenByDescending { it.weight })
-                .distinctBy { it.code to it.text }
-                .forEach { append(it.code).append('\t').append(it.position).append('\t').append(it.text).append('\n') }
-        }
-
         /** 存在词库旁边的那份：「编码<Tab>位置<Tab>词频<Tab>内容」 */
         fun codeLine(c: Coded) = "${c.code}\t${c.position}\t${c.weight}\t${c.text}"
-
-        fun parseCodeLine(line: String): Coded? {
-            val p = line.split('\t', limit = 4)
-            if (p.size != 4) return null
-            return Coded(p[0], p[3], p[1].toIntOrNull() ?: return null, p[2].toDoubleOrNull() ?: 0.0)
-        }
 
         private fun isHan(cp: Int) = Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN
 

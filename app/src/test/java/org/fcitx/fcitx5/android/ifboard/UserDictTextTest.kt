@@ -3,6 +3,7 @@
  */
 package org.fcitx.fcitx5.android.ifboard
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,6 +14,13 @@ class UserDictTextTest {
     )
 
     private fun read(line: String) = t.parseLine(line)?.let { it.word to it.syllables.joinToString(" ") }
+
+    @Test
+    fun serializesCodeForRebuild() {
+        val expected = javaClass.getResourceAsStream("/user_dict/ab-a.codes")!!.use { it.readBytes() }
+        val line = UserDictText.codeLine(UserDictText.Coded("ab", "乙", 0, 5.0))
+        assertArrayEquals(expected, line.toByteArray())
+    }
 
     @Test
     fun readsTheUsualFormats() {
@@ -46,8 +54,7 @@ class UserDictTextTest {
         t.convert(UserDictText.decode(bytes).lineSequence(), codes::add, words::add)
         assertEquals(listOf("aaod/1/腌", "aao/1/腌", "ni/2/你", "yx/1/me@example.com"), codes.map { "${it.code}/${it.position}/${it.text}" })
         assertTrue(words.toString(), words.isEmpty())
-        assertEquals("#\tauto\naao\t1\t腌\naaod\t1\t腌\nni\t2\t你\nyx\t1\tme@example.com\n", UserDictText.codeTable(codes, "auto"))
-        codes.forEach { assertEquals(it, UserDictText.parseCodeLine(UserDictText.codeLine(it))) }
+        assertEquals("yx\t1\t0.0\tme@example.com", UserDictText.codeLine(codes.last()))
     }
 
     @Test

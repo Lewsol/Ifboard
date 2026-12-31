@@ -173,27 +173,8 @@ public sealed partial class UserDictText
         return new Coded(m.Groups[1].Value.ToLowerInvariant(), text.TrimEnd(), int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture));
     }
 
-    /// <summary>排成 ifb_codes.txt 的样子：按编码、位置、词频排好，引擎在文件里直接二分查找，所以编码要按字节序排</summary>
-    public static string CodeTable(IEnumerable<Coded> entries, string place)
-    {
-        var sb = new StringBuilder("#\t").Append(place).Append('\n');
-        var seen = new HashSet<(string, string)>();
-        foreach (var c in entries.OrderBy(c => c.Code, StringComparer.Ordinal)
-                     .ThenBy(c => c.Position == 0 ? 2 : c.Position).ThenByDescending(c => c.Weight))
-            if (seen.Add((c.Code, c.Text)))
-                sb.Append(c.Code).Append('\t').Append(c.Position).Append('\t').Append(c.Text).Append('\n');
-        return sb.ToString();
-    }
-
     /// <summary>存在词库旁边的那份：「编码&lt;Tab&gt;位置&lt;Tab&gt;词频&lt;Tab&gt;内容」</summary>
     public static string CodeLine(Coded c) => string.Create(CultureInfo.InvariantCulture, $"{c.Code}\t{c.Position}\t{c.Weight}\t{c.Text}");
-
-    public static Coded? ParseCodeLine(string line)
-    {
-        var p = line.Split('\t', 4);
-        if (p.Length != 4 || !int.TryParse(p[1], out var pos)) return null;
-        return new Coded(p[0], p[3], pos, double.TryParse(p[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var w) ? w : 0);
-    }
 
     private static int Length(string s) => s.EnumerateRunes().Count();
 

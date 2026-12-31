@@ -12,6 +12,11 @@ plugins {
 android {
     namespace = "org.fcitx.fcitx5.android"
 
+    sourceSets {
+        getByName("test").resources.srcDir("../ifboard/testdata")
+        getByName("androidTest").assets.srcDir("../ifboard/testdata")
+    }
+
     defaultConfig {
         // Ifboard: a separate app id, can live next to the official Fcitx5
         applicationId = "io.github.wlaina.ifboard"
@@ -22,7 +27,7 @@ android {
             cmake {
                 targets(
                     // jni
-                    "native-lib", "ifbhw",
+                    "native-lib", "ifbhw", "ifboard_core",
                     // copy fcitx5 built-in addon libraries
                     "copy-fcitx5-modules",
                     // android specific modules
@@ -45,11 +50,6 @@ android {
             resValue("mipmap", "app_icon_round", "@mipmap/ic_launcher_round")
             resValue("string", "app_name", "@string/app_name_release")
             proguardFile("proguard-rules.pro")
-        }
-        debug {
-            resValue("mipmap", "app_icon", "@mipmap/ic_launcher_debug")
-            resValue("mipmap", "app_icon_round", "@mipmap/ic_launcher_round_debug")
-            resValue("string", "app_name", "@string/app_name_debug")
         }
     }
 

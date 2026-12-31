@@ -17,6 +17,100 @@ public class UserDictTests : IDisposable
 
     private static string? Read(string line) => T.ParseLine(line) is { } e ? e.Word + "|" + string.Join(' ', e.Syllables) : null;
 
+    [Fact]
+    public void SharedCodeTables()
+    {
+        static string Data(string name) => Path.Combine(AppContext.BaseDirectory, "user_dict", name);
+        var numbers = CodeTable.FromFiles([Data("numbers.codes")], "auto");
+        Assert.Equal(8, numbers.Count);
+        Assert.Equal(File.ReadAllBytes(Data("windows.txt")), numbers.Bytes);
+
+        foreach (var row in File.ReadLines(Data("cases.tsv")).Skip(1))
+        {
+            var fields = row.Split('\t');
+            var files = fields[3].Split(',').Select(Data).ToArray();
+            var table = CodeTable.FromFiles(files, fields[0]);
+            Assert.Equal(int.Parse(fields[1]), table.Count);
+            Assert.Equal(fields[2] == "-" ? [] : File.ReadAllBytes(Data(fields[2])), table.Bytes);
+
+            var store = Directory.CreateDirectory(Path.Combine(_dir, Guid.NewGuid().ToString())).FullName;
+            for (int i = 0; i < files.Length; i++)
+                File.Copy(files[i], Path.Combine(store, $"{i}.codes"));
+            var target = Path.Combine(_dir, "ifb_codes.txt");
+            File.WriteAllText(target, "旧码表");
+            UserDictService.Rebuild(store, _dir, fields[0]);
+            if (fields[2] == "-") Assert.False(File.Exists(target));
+            else Assert.Equal(File.ReadAllBytes(Data(fields[2])), File.ReadAllBytes(target));
+        }
+    }
+
+    [Fact]
+    public void InvalidUtf8IsNotAnEmptyTable()
+    {
+        using var input = new MemoryStream();
+        input.WriteByte(0xff);
+        Assert.Throws<InvalidDataException>(() => CodeTable.Generate(input, "auto"));
+        Assert.Empty(CodeTable.FromFiles([], "auto").Bytes);
+    }
+
+    [Fact]
+    public void NativeTableMatchesExistingOrder()
+    {
+        var random = new Random(41);
+        var files = new List<string>();
+        var entries = new List<UserDictText.Coded>();
+        for (int i = 0; i < 5; i++)
+        {
+            var file = Path.Combine(_dir, $"{i}.codes");
+            var lines = Enumerable.Range(0, 1000).Select(_ =>
+                new UserDictText.Coded($"c{random.Next(20)}", $"词{random.Next(80)}", random.Next(4), random.Next(10))).ToList();
+            entries.AddRange(lines);
+            File.WriteAllText(file, string.Join("\r\n", lines.Select(UserDictText.CodeLine)));
+            files.Add(file);
+        }
+
+        // 以旧版排序和去重规则作对照，正式包只保留 Rust 实现。
+        var rows = entries.OrderBy(c => c.Code, StringComparer.Ordinal)
+            .ThenBy(c => c.Position == 0 ? 2 : c.Position).ThenByDescending(c => c.Weight)
+            .DistinctBy(c => (c.Code, c.Text)).Select(c => $"{c.Code}\t{c.Position}\t{c.Text}\n");
+        var body = string.Concat(rows);
+        foreach (var place in UserDictService.Places)
+        {
+            var table = CodeTable.FromFiles(files, place);
+            Assert.Equal(entries.Count, table.Count);
+            Assert.Equal(Encoding.UTF8.GetBytes($"#\t{place}\n{body}"), table.Bytes);
+        }
+    }
+
+    [Fact]
+    public async Task RebuildAfterPartialImportAndRestorePreservesPlacement()
+    {
+        var store = Path.Combine(_dir, "dicts");
+        var rime = Path.Combine(_dir, "rime");
+        var file = Path.Combine(_dir, "test.txt");
+        File.WriteAllText(file, "你好 ni hao\naaod=1,腌\naaod=2,测试短语");
+        UserDictService.Import(file, store, T);
+        File.WriteAllText(file, "");
+        Assert.Throws<InvalidDataException>(() => UserDictService.Import(file, store, T));
+        UserDictService.Rebuild(store, rime, "auto");
+        var target = Path.Combine(rime, "ifb_codes.txt");
+        Assert.Equal("#\tauto\naaod\t1\t腌\naaod\t2\t测试短语\n", File.ReadAllText(target));
+
+        File.WriteAllText(Path.Combine(store, "code_place"), "second");
+        UserDictService.Rebuild(store, rime, "second");
+        var (zip, _) = BackupService.CreateBackupZipBytes(rime, null, null, new AppSettings(), dictsDir: store);
+        var restored = Path.Combine(_dir, "restored");
+        var data = Path.Combine(_dir, "data");
+        var dicts = Path.Combine(data, "dicts");
+        await BackupService.ImportBackupZipBytesAsync(zip, restored, data, null, new AppSettings(), _ => { }, _ =>
+        {
+            UserDictService.Rebuild(dicts, restored, File.ReadAllText(Path.Combine(dicts, "code_place")));
+            return Task.CompletedTask;
+        });
+
+        Assert.Equal(File.ReadAllBytes(target), File.ReadAllBytes(Path.Combine(restored, "ifb_codes.txt")));
+    }
+
     [Theory]
     [InlineData("你好 ni'hao 1000")]
     [InlineData("你好\tni hao\t5")]

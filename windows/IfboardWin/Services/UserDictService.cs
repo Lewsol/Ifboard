@@ -185,15 +185,17 @@ public static class UserDictService
     private static void WriteCodes(string dir, string rimeDir, string place)
     {
         var target = Path.Combine(rimeDir, CodesFile);
-        var entries = (Directory.Exists(dir) ? Directory.GetFiles(dir, "*.codes") : []).Order(StringComparer.Ordinal)
-            .SelectMany(File.ReadLines).Select(UserDictText.ParseCodeLine).OfType<UserDictText.Coded>().ToList();
-        if (entries.Count == 0)
+        var files = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.codes") : [];
+        var table = CodeTable.FromFiles(files.Order(StringComparer.Ordinal), place);
+
+        if (table.Count == 0)
         {
             if (File.Exists(target)) File.Delete(target);
             return;
         }
+
         Directory.CreateDirectory(rimeDir);
-        File.WriteAllText(target + ".part", UserDictText.CodeTable(entries, place), new UTF8Encoding(false));
+        File.WriteAllBytes(target + ".part", table.Bytes);
         File.Move(target + ".part", target, true);
     }
 }

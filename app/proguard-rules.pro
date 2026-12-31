@@ -10,6 +10,11 @@
 
 # Keep JNI interface
 -keep class org.fcitx.fcitx5.android.core.* { *; }
+# Rust 码表的 JNI 入口按类名绑定，返回值通过构造器创建。
+-keep class org.fcitx.fcitx5.android.ifboard.CodeTable {
+    public <init>(int, byte[]);
+    private static native <methods>;
+}
 -keep class org.fcitx.fcitx5.android.data.pinyin.customphrase.PinyinCustomPhrase {
     public <init>(...);
 }

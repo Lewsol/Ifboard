@@ -65,6 +65,37 @@ target_link_libraries(native-lib
 add_library(ifbhw SHARED handwriting/handwriting.cpp screen/pixels.cpp)
 target_link_libraries(ifbhw dl jnigraphics)
 
+# 每个 ABI 和构建类型使用各自的 CMake 输出目录。由 Cargo 检查工具链和增量依赖。
+set(rust_arm64-v8a aarch64-linux-android)
+set(rust_armeabi-v7a armv7-linux-androideabi)
+set(rust_x86 i686-linux-android)
+set(rust_x86_64 x86_64-linux-android)
+set(rust_target "${rust_${ANDROID_ABI}}")
+set(core_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../../../ifboard/core")
+set(rust_dir "${CMAKE_CURRENT_BINARY_DIR}/cargo")
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(rust_profile debug)
+else()
+    set(rust_profile release)
+    set(rust_release --release)
+endif()
+
+set(core_archive "${rust_dir}/${rust_target}/${rust_profile}/libifboard_core.a")
+add_custom_target(ifboard_rust
+        COMMAND cargo rustc --locked ${rust_release} --lib --crate-type staticlib
+                --target ${rust_target} --target-dir "${rust_dir}"
+        WORKING_DIRECTORY "${core_dir}"
+        BYPRODUCTS "${core_archive}"
+        DEPENDS "${core_dir}/Cargo.toml" "${core_dir}/Cargo.lock" "${core_dir}/rust-toolchain.toml"
+                "${core_dir}/src/lib.rs" "${core_dir}/src/codes.rs" "${core_dir}/src/ffi.rs"
+        VERBATIM)
+
+add_library(ifboard_core SHARED codes.cpp)
+add_dependencies(ifboard_core ifboard_rust)
+target_include_directories(ifboard_core PRIVATE "${core_dir}/include")
+target_link_libraries(ifboard_core PRIVATE "${core_archive}" dl log)
+target_link_options(ifboard_core PRIVATE "LINKER:--exclude-libs,ALL")
+
 # copy module libraries from dependency lib
 add_custom_target(copy-fcitx5-modules
         COMMAND ${CMAKE_COMMAND} -E copy_if_different

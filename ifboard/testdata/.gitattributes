@@ -1,0 +1,6 @@
+user_dict/*.codes -text
+user_dict/*.txt -text
+user_dict/*.tsv text eol=lf
+user_dict/mixed.codes -whitespace
+user_dict/mixed.txt -whitespace
+user_dict/ni-b.codes -whitespace

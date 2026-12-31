@@ -31,7 +31,7 @@
 
 ## 自己编译安装包
 
-需要 `.NET 8 SDK` 和 `Inno Setup 6`。
+需要 `.NET 8 SDK`、`Inno Setup 6` 和[共享码表的 Rust 与 MSVC 构建环境](../docs/BUILD.md)。请使用 x64 主机。
 
 1. 准备输入引擎：下载 `windows-engine` 分支 GitHub Actions 的产物 `ifboard-engine`，解压到 `windows/engine/`（里面直接就是 `IfboardEngine.exe`）。
 2. 准备雾凇拼音数据目录，用 `-RimeIceSource` 或环境变量 `RIME_ICE_DIR` 指定（默认读 `%APPDATA%\Rime`）。想换成更新的雾凇词典，把官方仓库的 `cn_dicts` 放在 `RIME_ICE_DICTS` 指定的目录里（默认是仓库旁边的 `rime-ice-dicts`），打包时会覆盖进去。
