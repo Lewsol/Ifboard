@@ -297,7 +297,6 @@
     <string name="hide_candidates_list">隱藏選字列表</string>
     <string name="switch_to_voice_input">切換到語音輸入</string>
     <string name="hide_keyboard">隱藏鍵盤</string>
-    <string name="private_mode">隱私模式（點擊以切換工具欄）</string>
     <string name="hide_toolbar">隱藏工具列</string>
     <string name="expand_toolbar">展開工具列</string>
     <string name="back_to_keyboard">返回鍵盤</string>

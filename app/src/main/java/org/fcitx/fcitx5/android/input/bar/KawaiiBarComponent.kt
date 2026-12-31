@@ -1082,7 +1082,6 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 org.fcitx.fcitx5.android.input.clipboard.ClipboardImages.checkAndNotifyScreenshot(context, maxAge)
             }
         }
-        refreshPrivate()
         // 同一个输入框被应用重启输入时，划走的不再弹回来。网页里的框编号都一样，再看看别的
         val visible = info.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
             info.inputType and InputType.TYPE_MASK_VARIATION == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
@@ -1135,9 +1134,6 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         voiceInputSubtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
         voiceCheckedAt = android.os.SystemClock.uptimeMillis()
     }
-
-    /** 菜单按钮换成隐私模式的图标 */
-    fun refreshPrivate() = idleUi.privateMode(org.fcitx.fcitx5.android.ifboard.PrivateMode.active)
 
     /** 不靠麦克风按钮，直接开始语音输入。密码框里不开，返回 false */
     fun startVoice(): Boolean {

@@ -89,7 +89,6 @@ object EmailSuffix {
 
     fun onPicked(ctx: Context, domain: String) {
         watcher.cancel()
-        if (PrivateMode.active) return
         book(ctx).onPicked(domain, System.currentTimeMillis())
         save(ctx)
     }
@@ -98,7 +97,7 @@ object EmailSuffix {
     fun onLeave(ctx: Context) = record(ctx, watcher.onLeave())
 
     private fun record(ctx: Context, domain: String?) {
-        if (domain == null || !enabled || PrivateMode.active) return
+        if (domain == null || !enabled) return
         book(ctx).onTyped(domain, System.currentTimeMillis())
         save(ctx)
     }

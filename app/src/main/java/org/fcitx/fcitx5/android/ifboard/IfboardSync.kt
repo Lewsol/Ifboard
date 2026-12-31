@@ -750,8 +750,7 @@ object IfboardSync {
             deviceId = id
         )
         // 别的设备同步来的方案补丁可能没挂自学习过滤器：补上再部署
-        val learnPatched = RimeSchemas.autoPatch(ctx) &&
-            Bootstrap.ensureLearnFilter(rimeDir(ctx)) or PrivateMode.hookSchemas(rimeDir(ctx), RimeSchemas.enabled(ctx))
+        val learnPatched = RimeSchemas.autoPatch(ctx) && Bootstrap.ensureLearnFilter(rimeDir(ctx))
         if (settingsOutcome.downloaded > 0 || learnPatched) {
             rimeDeploy()
         }
@@ -772,7 +771,7 @@ object IfboardSync {
     fun maybeAutoSync(ctx: Context) {
         val app = ctx.applicationContext
         val sp = PreferenceManager.getDefaultSharedPreferences(app)
-        if (!Features.syncEnabled || !sp.getBoolean("ifb_auto_sync_daily", true) || PrivateMode.active) return
+        if (!Features.syncEnabled || !sp.getBoolean("ifb_auto_sync_daily", true)) return
         maybeLightPull(app, sp)
 
         val now = System.currentTimeMillis()

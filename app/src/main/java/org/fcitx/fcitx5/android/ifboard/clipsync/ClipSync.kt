@@ -31,7 +31,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
-import org.fcitx.fcitx5.android.ifboard.PrivateMode
 import org.fcitx.fcitx5.android.ifboard.SyncPlan
 import timber.log.Timber
 import java.io.DataInputStream
@@ -463,7 +462,7 @@ object ClipSync {
     fun onLocalText(text: String, force: Boolean = false) {
         if (text.isEmpty()) return
         val bytes = text.toByteArray(Charsets.UTF_8)
-        if (!isEnabled() || PrivateMode.active || bytes.size > MAX_LAN_ITEM) {
+        if (!isEnabled() || bytes.size > MAX_LAN_ITEM) {
             // 点面板里的「复制」时在主线程上：读钥匙、算摘要、写文件都放到后台
             scope.launch { if (isPaired()) stamps.forget(textHashes("text/plain", bytes)) }
             return
@@ -474,7 +473,7 @@ object ClipSync {
     /** 本机复制了图片（由剪贴板监听调用；[force] 为 true 时表示用户在面板主动点复制，允许同步缓存/已同步图片并绕过防回传） */
     fun onLocalImage(uri: Uri, mime: String, force: Boolean = false) {
         // 收到的图片不再发回（自己的 FileProvider 里只有收来的和准备粘贴的图）
-        if (!isEnabled() || PrivateMode.active) return
+        if (!isEnabled()) return
         if (!force && (uri == lastAppliedFileUri || uri.authority == "${app.packageName}.clipimage")) return
         scope.launch {
             val bytes = runCatching {
@@ -502,7 +501,7 @@ object ClipSync {
 
     /** 本机复制了文件（文件管理器等复制的 content:// 链接；由剪贴板监听调用） */
     fun onLocalFile(clip: ClipData) {
-        if (!isEnabled() || PrivateMode.active) return
+        if (!isEnabled()) return
         val own = "${app.packageName}.clipimage"
         val uri = (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).uri }
             ?.takeIf { it.scheme == "content" && it.authority != own && it != lastAppliedFileUri } ?: return
@@ -604,7 +603,7 @@ object ClipSync {
     private suspend fun flushOutbox(due: Boolean = false) {
         fun next(due: Boolean = false) = outbox.take(lastClipTs(), System.currentTimeMillis(), due)
         // 正在手动同步时由它负责
-        if (outbox.isEmpty || !isEnabled() || PrivateMode.active || fetch != null) return
+        if (outbox.isEmpty || !isEnabled() || fetch != null) return
         if (!flushMutex.tryLock()) return
         try {
             next(due) ?: return
@@ -669,7 +668,7 @@ object ClipSync {
     private const val PREF_SHOT_TS = "ifb_clip_shot_ts"
     private val shotMutex = Mutex()
 
-    private fun shotsOn() = isEnabled() && !PrivateMode.active && org.fcitx.fcitx5.android.ifboard.Features.clipSyncAvailable &&
+    private fun shotsOn() = isEnabled() && org.fcitx.fcitx5.android.ifboard.Features.clipSyncAvailable &&
         sp.getBoolean(PREF_SHOTS, true)
 
     /** 把还没发过的新截图（最近 30 分钟内）发给别的设备：进它们的剪贴板历史，不动正在用的剪贴板 */
@@ -689,8 +688,7 @@ object ClipSync {
             val shots = org.fcitx.fcitx5.android.input.clipboard.ClipboardImages
                 .screenshotsSince(app, maxOf(last, now - FRESH_MS), 5)
             for (shot in shots) {
-                // 隐私模式里截的跳过
-                val bytes = if (PrivateMode.covers(shot.timestamp)) null else readUri(shot.uri)
+                val bytes = readUri(shot.uri)
                 if (bytes != null) {
                     val item = newItem(shot.mime, bytes, hist = true)
                     if (deliver(item) == null) {
@@ -1114,8 +1112,6 @@ object ClipSync {
     /** [force]：手动同步挑中了这条，要放进剪贴板 */
     private fun applyRemote(m: ClipMessage, via: String, force: Boolean = false) {
         if (!org.fcitx.fcitx5.android.ifboard.Features.clipboardAvailable) return
-        // 隐私模式不收；自己去点「取回」的照收
-        if (PrivateMode.active && !force) return
         val id = m.str("id") ?: return
         val mime = m.str("mime") ?: "text/plain"
         val body = m.body

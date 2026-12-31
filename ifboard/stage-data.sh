@@ -99,6 +99,8 @@ cp -r ifboard/data/schemas/moqi/moqi_dicts $R/
 cp ifboard/data/schemas/moqi/lua/sbxlm/*.lua $R/lua/sbxlm/
 # Ifboard 自学习新词 / 个人补全词条（安卓与 Windows 共用的 Lua，Windows 端由 App 写进用户目录）
 mkdir -p $R/lua
+# 清掉旧构建留在资源目录里的脚本
+rm -f "$R/lua/ifb_private.lua"
 cp ifboard/data/lua/*.lua $R/lua/
 # English word frequencies for glide typing (AOSP LatinIME en_US list, Apache-2.0, see ifboard/data/NOTICE.LatinIME)
 cp ifboard/data/ifb_en_freq.tsv $R/en_dicts/

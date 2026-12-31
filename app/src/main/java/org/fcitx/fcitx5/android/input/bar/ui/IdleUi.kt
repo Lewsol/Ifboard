@@ -62,8 +62,6 @@ class IdleUi(
 
     private val disableAnimation by AppPrefs.getInstance().advanced.disableAnimation
 
-    private var inPrivate = false
-
     /** 磁贴页开着：菜单按钮变成叉 */
     var menuOpen = false
         set(value) {
@@ -78,9 +76,7 @@ class IdleUi(
             value?.invoke(menuIcon)
         }
     private val menuIcon
-        get() = if (menuOpen) R.drawable.ic_gb_close
-        else if (inPrivate) R.drawable.ic_view_private
-        else R.drawable.ic_gb_grid_view
+        get() = if (menuOpen) R.drawable.ic_gb_close else R.drawable.ic_gb_grid_view
 
     private val translateDirection by lazy {
         if (ctx.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_LTR) 1f else -1f
@@ -270,25 +266,15 @@ class IdleUi(
         if (!on) popup.dismissAll()
     }
 
-    fun privateMode(activate: Boolean = true) {
-        if (activate == inPrivate) return
-        inPrivate = activate
-        updateMenuButtonIcon()
-        updateMenuButtonContentDescription()
-        updateMenuButtonRotation(instant = true)
-    }
-
     private fun updateMenuButtonIcon() {
         menuButton.setIcon(menuIcon)
         onMenuIcon?.invoke(menuIcon)
     }
 
     private fun updateMenuButtonContentDescription() {
-        menuButton.contentDescription = when {
-            inPrivate -> ctx.getString(R.string.private_mode)
-            currentState == State.Toolbar -> ctx.getString(R.string.hide_toolbar)
-            else -> ctx.getString(R.string.expand_toolbar)
-        }
+        menuButton.contentDescription = ctx.getString(
+            if (currentState == State.Toolbar) R.string.hide_toolbar else R.string.expand_toolbar
+        )
     }
 
     private fun updateMenuButtonRotation(instant: Boolean = false) {

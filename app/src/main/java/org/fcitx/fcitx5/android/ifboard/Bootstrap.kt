@@ -29,7 +29,6 @@ object Bootstrap {
             if (RimeSchemas.autoPatch(ctx)) {
                 ensureLearnFilter(File(ext, "data/rime"))
                 ZhuyinScript.ensurePatch(File(ext, "data/rime"))
-                PrivateMode.hookSchemas(File(ext, "data/rime"), RimeSchemas.enabled(ctx))
                 dropEngineCorrection(File(ext, "data/rime"))
             }
         }
@@ -113,12 +112,16 @@ object Bootstrap {
             WordLearner.ensureManualPlaceholder(rimeDir)
             // 两个自带方案一定要有；其它方案只给已经挂了 ifb_learn 的补上忘记词
             val own = listOf("rime_ice", "double_pinyin_flypy").map { "$it.custom.yaml" }
-            val others = rimeDir.listFiles { f -> f.isFile && f.name.endsWith(".custom.yaml") && f.name !in own }
-                .orEmpty().filter { LEARN_FILTER in it.readText() }
+            val others = rimeDir.listFiles { f -> f.isFile && f.name.endsWith(".custom.yaml") && f.name !in own }.orEmpty()
+            // 旧版给部分方案追加过这个处理器，升级或同步后去掉原行，避免加载已删除的脚本
+            val obsolete = Regex("""(?m)^  engine/processors/@next: lua_processor@\*ifb_private(?:\r?\n|\z)""")
+
             for (f in own.map { File(rimeDir, it) } + others) {
                 val old = if (f.exists()) f.readText() else ""
-                val updated = addLearn(old) ?: continue
+                val cleaned = old.replace(obsolete, "")
+                val updated = if (f.name in own || LEARN_FILTER in cleaned) addLearn(cleaned) ?: cleaned else cleaned
                 if (updated == old) continue
+
                 SettingsSync.writeAtomically(f, updated.toByteArray(), 0L)
                 changed = true
             }

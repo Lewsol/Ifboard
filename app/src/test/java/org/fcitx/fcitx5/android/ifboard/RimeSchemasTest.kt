@@ -167,6 +167,22 @@ class RimeSchemasTest {
     }
 
     @Test
+    fun obsoleteProcessorIsRemovedWithoutChangingOtherSchemaSettings() {
+        val dir = tmp.newFolder()
+        val patch = File(dir, "wubi.custom.yaml")
+        val original = "patch:\r\n  menu/page_size: 9\r\n  engine/processors/@before 0: lua_processor@*mine\r\n"
+        val obsolete = "  engine/processors/@next: lua_processor@*ifb_private"
+        patch.writeText(original + obsolete + "\r\n")
+        val other = File(dir, "other.custom.yaml")
+        other.writeText("patch:\n${obsolete}_custom\n")
+
+        assertTrue(Bootstrap.ensureLearnFilter(dir))
+        assertEquals(original, patch.readText())
+        assertEquals("patch:\n${obsolete}_custom\n", other.readText())
+        assertFalse(Bootstrap.ensureLearnFilter(dir))
+    }
+
+    @Test
     fun traditionalSchemaNamesAreShownLikeInSettings() {
         assertEquals("明月拼音（繁体）", RimeSchemas.plainName("朙月拼音"))
         assertEquals("小鹤双拼", RimeSchemas.plainName("小鹤双拼"))

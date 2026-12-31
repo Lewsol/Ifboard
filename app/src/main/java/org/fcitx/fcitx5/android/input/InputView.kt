@@ -419,7 +419,7 @@ class InputView(
     /** 上一个上屏的词，用来记住常接着打的词。点了别处、删了字就断开 */
     private var lastCommitted = ""
     private var predictAllowed = false
-    private val predictLearns get() = !org.fcitx.fcitx5.android.ifboard.PrivateMode.active
+    private var predictLearns = false
     private val predictTimeout = Runnable { endPredict() }
 
     /** 一个词上屏了：猜下一个 */
@@ -509,12 +509,6 @@ class InputView(
 
     /** 长按空格、字母键滑动动作、磁贴：和点麦克风按钮一样。密码框里开不了，返回 false */
     fun startVoiceInput() = kawaiiBar.startVoice()
-
-    fun togglePrivate() {
-        org.fcitx.fcitx5.android.ifboard.PrivateMode.toggle()
-        service.applyPrivacy()
-        kawaiiBar.refreshPrivate()
-    }
 
     private val holdVoiceCard by lazy {
         org.fcitx.fcitx5.android.input.inline.HoldVoiceCard(themedContext, theme).also { card ->
@@ -1978,6 +1972,7 @@ class InputView(
     fun startInput(info: EditorInfo, capFlags: CapabilityFlags, restarting: Boolean = false) {
         if (!restarting) endPredict()
         predictAllowed = !capFlags.has(CapabilityFlag.Password)
+        predictLearns = !capFlags.has(CapabilityFlag.Sensitive)
         broadcaster.onStartInput(info, capFlags)
         returnKeyDrawable.updateDrawableOnEditorInfo(info)
         keyboardWindow.refreshLayoutSettings()

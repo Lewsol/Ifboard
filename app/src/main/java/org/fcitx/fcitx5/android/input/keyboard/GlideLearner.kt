@@ -25,10 +25,9 @@ object GlideLearner {
     private const val WINDOW_MS = 25_000L
     private const val KEEP = 2
 
-    /** 当前输入框允许学习吗：密码、网址、无痕模式里不学 */
+    /** 由滑行学习开关和当前输入框共同决定 */
     @Volatile
     var allowed = true
-        get() = field && !org.fcitx.fcitx5.android.ifboard.PrivateMode.active
 
     private var pending: Gesture? = null
     private val missed = ArrayDeque<Gesture>(KEEP)
