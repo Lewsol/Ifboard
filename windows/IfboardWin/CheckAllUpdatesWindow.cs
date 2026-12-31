@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -56,7 +55,7 @@ public sealed class CheckAllUpdatesWindow : Window
         });
         header.Children.Add(new TextBlock
         {
-            Text = "依次检查软件、词库、语法模型和已下载方案，并执行一次同步。所有下载均校验摘要，失败会自动回滚。",
+            Text = "依次检查软件、词库、语法模型和已下载方案，并执行一次同步。软件更新会关闭控制中心，请单独确认安装。",
             FontSize = 12.5,
             Foreground = (Brush)FindResource("WpMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
@@ -149,10 +148,8 @@ public sealed class CheckAllUpdatesWindow : Window
         actionBtn.Visibility = Visibility.Collapsed;
         actionBtn.Click += (_, _) =>
         {
-            if (actionBtn.Tag is string url && !string.IsNullOrEmpty(url))
-            {
-                try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
-            }
+            if (actionBtn.Tag is WindowsRelease release)
+                new AppUpdateWindow(this, release).ShowDialog();
         };
 
         right.Children.Add(badge);
@@ -189,10 +186,10 @@ public sealed class CheckAllUpdatesWindow : Window
         badge.SetResourceReference(Border.BackgroundProperty, bg);
         badgeText.SetResourceReference(TextBlock.ForegroundProperty, fg);
 
-        if (!string.IsNullOrEmpty(item.ActionUrl))
+        if (item.AppRelease != null)
         {
-            actionBtn.Content = "下载页";
-            actionBtn.Tag = item.ActionUrl;
+            actionBtn.Content = "查看更新";
+            actionBtn.Tag = item.AppRelease;
             actionBtn.Visibility = Visibility.Visible;
         }
         else

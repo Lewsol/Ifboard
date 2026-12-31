@@ -11,6 +11,8 @@ package org.fcitx.fcitx5.android.ifboard
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Parcelable
 import androidx.preference.PreferenceManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -19,13 +21,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.parcelize.Parcelize
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.Credentials
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -805,42 +810,58 @@ object IfboardSync {
         caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }.getOrDefault(false)
 
-    data class Release(val version: String, val notes: String, val url: String, val apkUrl: String?)
+    @Parcelize
+    data class Release(
+        val version: String,
+        val notes: String,
+        val url: String,
+        val apkUrl: String,
+        val size: Long,
+        val sha256: String
+    ) : Parcelable {
+        val canDownload: Boolean
+            get() = size > 0 && sha256.matches(Regex("[0-9a-f]{64}"))
+    }
 
-    /** 从 GitHub Releases 列表 JSON 中选出包含 `.apk` 资产的最高正式版本（跳过纯桌面端 `.exe` 发版） */
-    internal fun parseLatestAndroidRelease(jsonArrayStr: String, currentVersion: String): Release? {
-        val arr = Json.parseToJsonElement(jsonArrayStr) as? JsonArray ?: return null
+    /** 只选当前设备支持的正式安装包，同一版本优先使用设备首选的 ABI。 */
+    internal fun parseLatestAndroidRelease(
+        jsonArrayStr: String,
+        currentVersion: String,
+        supportedAbis: Array<String>
+    ): Release? {
+        val arr = Json.parseToJsonElement(jsonArrayStr) as JsonArray
         val curClean = currentVersion.removePrefix("v")
+        val releases = "https://github.com/$REPO/releases/".toHttpUrl()
         var best: Release? = null
+
         for (el in arr) {
             val j = el as? JsonObject ?: continue
             val draft = (j["draft"] as? JsonPrimitive)?.booleanOrNull == true
             val pre = (j["prerelease"] as? JsonPrimitive)?.booleanOrNull == true
             if (draft || pre) continue
 
-            val assets = j["assets"] as? JsonArray ?: continue
-            var apkUrl: String? = null
-            for (assetEl in assets) {
-                val a = assetEl as? JsonObject ?: continue
-                val name = (a["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                if (name.endsWith(".apk", ignoreCase = true)) {
-                    apkUrl = (a["browser_download_url"] as? JsonPrimitive)?.contentOrNull
-                    break
-                }
-            }
-            // 没有 APK 安装包的 Release（例如仅发布 Windows 安装包）对手机端不可见
-            if (apkUrl.isNullOrBlank()) continue
+            val tag = (j["tag_name"] as? JsonPrimitive)?.contentOrNull ?: continue
+            val version = tag.removePrefix("v").substringBefore('-').substringBefore('+')
+            if (compare(version, best?.version ?: curClean) <= 0) continue
 
-            val tag = (j["tag_name"] as? JsonPrimitive)?.contentOrNull?.removePrefix("v") ?: continue
-            if (compare(tag, curClean) <= 0) continue
-            if (best == null || compare(tag, best.version) > 0) {
-                best = Release(
-                    version = tag,
-                    notes = (j["body"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
-                    url = (j["html_url"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
-                    apkUrl = apkUrl
-                )
-            }
+            val assets = (j["assets"] as? JsonArray)?.filterIsInstance<JsonObject>() ?: continue
+            val apk = supportedAbis.firstNotNullOfOrNull { abi ->
+                assets.firstOrNull {
+                    val name = (it["name"] as? JsonPrimitive)?.contentOrNull
+                    name == "Ifboard-$version-$abi.apk" || name == "${BuildConfig.APPLICATION_ID}-$version-$abi-release.apk"
+                }
+            } ?: continue
+
+            val name = (apk.getValue("name") as JsonPrimitive).content
+            val digest = (apk["digest"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            best = Release(
+                version = version,
+                notes = (j["body"] as? JsonPrimitive)?.contentOrNull.orEmpty().take(4096),
+                url = releases.newBuilder().addPathSegment("tag").addPathSegment(tag).build().toString(),
+                apkUrl = releases.newBuilder().addPathSegment("download").addPathSegment(tag).addPathSegment(name).build().toString(),
+                size = (apk["size"] as? JsonPrimitive)?.longOrNull ?: 0,
+                sha256 = if (digest.startsWith("sha256:")) digest.substringAfter(':').lowercase() else ""
+            )
         }
         return best
     }
@@ -853,10 +874,9 @@ object IfboardSync {
             .header("Accept", "application/vnd.github+json")
             .build()
         executePatient(http, req).use { resp ->
-            if (resp.code == 404) return@withContext null
             if (resp.code == 403 || resp.code == 429) error("GitHub API 访问受限（${resp.code}），请稍后再试")
             if (!resp.isSuccessful) error("GitHub 访问失败（${resp.code}）")
-            parseLatestAndroidRelease(resp.body!!.string(), BuildConfig.VERSION_NAME)
+            parseLatestAndroidRelease(resp.body!!.string(), BuildConfig.VERSION_NAME, Build.SUPPORTED_ABIS)
         }
     }
 

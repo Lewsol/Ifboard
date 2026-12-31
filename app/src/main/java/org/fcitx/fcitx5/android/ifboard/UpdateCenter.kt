@@ -66,7 +66,7 @@ object UpdateCenter {
         val latestVersion: String? = null,
         val detail: String,
         val downloadSizeBytes: Long? = null,
-        val externalUrl: String? = null,
+        val appRelease: IfboardSync.Release? = null,
         val canAutoUpdate: Boolean = false
     )
 
@@ -104,7 +104,7 @@ object UpdateCenter {
         val latestVersion: String? = null,
         val detail: String = "等待检查…",
         val downloadSizeBytes: Long? = null,
-        val externalUrl: String? = null,
+        val appRelease: IfboardSync.Release? = null,
         val canAutoUpdate: Boolean = false,
         val progress: Progress? = null
     )
@@ -237,7 +237,7 @@ object UpdateCenter {
                     latestVersion = res.latestVersion,
                     detail = res.detail,
                     downloadSizeBytes = res.downloadSizeBytes,
-                    externalUrl = res.externalUrl,
+                    appRelease = res.appRelease,
                     canAutoUpdate = res.canAutoUpdate
                 )
             } catch (e: CancellationException) {
@@ -377,7 +377,8 @@ object UpdateCenter {
                     currentVersion = cur,
                     latestVersion = rel.version,
                     detail = "有新版本 ${rel.version}",
-                    externalUrl = rel.apkUrl ?: rel.url,
+                    downloadSizeBytes = rel.size,
+                    appRelease = rel,
                     canAutoUpdate = false
                 )
             }

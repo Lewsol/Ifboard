@@ -3504,20 +3504,17 @@ public partial class MainWindow : Window
 
     private async void CheckAppUpdate_Click(object sender, RoutedEventArgs e)
     {
-        string? pendingUrl = null;
-        string? pendingMsg = null;
-
+        WindowsRelease? release = null;
         await RunExclusiveAsync(async () =>
         {
             try
             {
                 SetStatus("正在检查新版本…", isBusy: true, progressPercent: -1);
-                var (_, msg, url) = await WebDavService.CheckAppReleaseAsync();
+                release = await WebDavService.CheckAppReleaseAsync();
+                var msg = release?.Summary ?? $"已是最新版本 v{Paths.AppVersion}";
                 AppUpdateInfoText.Text = msg;
                 SetStatus(msg);
-                pendingUrl = url;
-                pendingMsg = msg;
-                if (string.IsNullOrEmpty(url)) ShowToast("已是最新版");
+                if (release == null) ShowToast("已是最新版");
             }
             catch (Exception ex)
             {
@@ -3526,13 +3523,8 @@ public partial class MainWindow : Window
             }
         });
 
-        if (!string.IsNullOrEmpty(pendingUrl))
-        {
-            var open = System.Windows.MessageBox.Show(this, $"{pendingMsg}\n\n要打开 GitHub 发布页看看吗？", "Ifboard 新版本",
-                MessageBoxButton.YesNo, MessageBoxImage.Information);
-            if (open == MessageBoxResult.Yes)
-                OpenExternal(pendingUrl);
-        }
+        if (release != null)
+            new AppUpdateWindow(this, release).ShowDialog();
     }
 
     private void OpenGithub_Click(object sender, RoutedEventArgs e) =>

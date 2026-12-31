@@ -27,14 +27,14 @@ public static class UpdateAllService
         public required string Title { get; init; }
         public ItemState State { get; set; } = ItemState.Pending;
         public string Detail { get; set; } = "等待检查…";
-        public string? ActionUrl { get; set; }
+        public WindowsRelease? AppRelease { get; set; }
         public Func<IProgress<string>?, CancellationToken, Task>? UpdateAsync { get; set; }
         public bool CanAutoUpdate => State == ItemState.UpdateAvailable && UpdateAsync != null;
     }
 
     public sealed class CheckHooks
     {
-        public Func<CancellationToken, Task<(bool Success, string Message, string? DownloadPage)>> CheckApp { get; init; } =
+        public Func<CancellationToken, Task<WindowsRelease?>> CheckApp { get; init; } =
             WebDavService.CheckAppReleaseAsync;
         public Func<CancellationToken, Task<RimeIceDictUpdater.RemoteRelease>> CheckRimeIce { get; init; } =
             ct => RimeIceDictUpdater.CheckUpdateAsync(null, ct);
@@ -96,18 +96,10 @@ public static class UpdateAllService
         Notify(appItem);
         try
         {
-            var (_, msg, url) = await hooks.CheckApp(ct);
-            if (!string.IsNullOrEmpty(url))
-            {
-                appItem.State = ItemState.UpdateAvailable;
-                appItem.Detail = msg;
-                appItem.ActionUrl = url;
-            }
-            else
-            {
-                appItem.State = ItemState.UpToDate;
-                appItem.Detail = msg;
-            }
+            // 软件安装会关闭控制中心，必须由用户单独确认，不随词库批量更新。
+            appItem.AppRelease = await hooks.CheckApp(ct);
+            appItem.State = appItem.AppRelease == null ? ItemState.UpToDate : ItemState.UpdateAvailable;
+            appItem.Detail = appItem.AppRelease?.Summary ?? $"已是最新版本 v{Paths.AppVersion}";
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)

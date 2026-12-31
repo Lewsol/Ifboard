@@ -5,20 +5,20 @@
 package org.fcitx.fcitx5.android.ifboard
 
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.Uri
-import android.widget.Toast
+import android.os.Bundle
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import androidx.preference.PreferenceManager
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.ui.common.showWarm
+import java.io.File
 import java.util.Locale
 
 /**
@@ -70,51 +70,47 @@ object UpdateUi {
         return if (cleaned.length > 900) cleaned.take(900).trimEnd() + "\n..." else cleaned
     }
 
-    /** 检查 GitHub Releases 新版本；verbose 为 false 是自动检查，没有新版本或者刚关掉过提醒时什么都不显示 */
-    fun checkUpdate(activity: AppCompatActivity, verbose: Boolean): Job =
-        activity.lifecycleScope.launch {
-            runCatching { IfboardSync.checkUpdate() }
-                .onSuccess { rel ->
-                    if (!verbose) {
-                        lastAutoCheckAt = System.currentTimeMillis()
-                        val sp = reminderPrefs(activity)
-                        if (rel != null && !UpdateReminder.shouldRemind(
-                                rel.version, sp.getString(KEY_VERSION, null), sp.getLong(KEY_AT, 0), lastAutoCheckAt
-                            )
-                        ) return@onSuccess
-                    }
-                    if (rel == null) {
-                        if (verbose) Toast.makeText(activity, "已是最新版本（${BuildConfig.VERSION_NAME}）", Toast.LENGTH_SHORT).show()
-                        return@onSuccess
-                    }
-                    AlertDialog.Builder(activity)
-                        .setTitle("发现新版本 ${rel.version}")
-                        .setMessage(formatReleaseNotes(rel.notes).ifBlank { "有新版本可以更新。" })
-                        .setPositiveButton("下载") { _, _ ->
-                            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.apkUrl ?: rel.url)))
-                        }
-                        .setNegativeButton("以后再说", null)
-                        // 点按钮、点外面、按返回都算看过了
-                        .setOnDismissListener {
-                            reminderPrefs(activity).edit {
-                                putString(KEY_VERSION, rel.version)
-                                putLong(KEY_AT, System.currentTimeMillis())
-                            }
-                        }
-                        .create()
-                        .showWarm()
-                }
-                .onFailure {
-                    if (verbose) Toast.makeText(activity, it.message ?: "检查更新失败", Toast.LENGTH_SHORT).show()
-                }
+    internal fun showRelease(activity: AppCompatActivity, release: IfboardSync.Release) {
+        val manager = activity.supportFragmentManager
+        if (manager.findFragmentByTag("app_update") != null) return
+
+        AppUpdateDialog().apply {
+            arguments = Bundle().apply { putParcelable("release", release) }
+        }.show(manager, "app_update")
+        reminderPrefs(activity).edit {
+            putString(KEY_VERSION, release.version)
+            putLong(KEY_AT, System.currentTimeMillis())
         }
+    }
 
     fun autoCheck(activity: AppCompatActivity) {
+        activity.lifecycleScope.launch(Dispatchers.IO) {
+            // 新版启动后清理上次安装留下的文件，保留当前版本正在使用的下载。
+            val dir = File(activity.cacheDir, "app_updates")
+            val yesterday = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+            dir.listFiles()?.forEach {
+                if (!it.name.startsWith("${BuildConfig.VERSION_CODE}-") || it.lastModified() < yesterday) it.delete()
+            }
+        }
+
         val sp = PreferenceManager.getDefaultSharedPreferences(activity)
         if (!sp.getBoolean("ifb_auto_check_update", true)) return
         if (autoCheckRunning || !UpdateReminder.shouldCheck(lastAutoCheckAt, System.currentTimeMillis())) return
+
         autoCheckRunning = true
-        checkUpdate(activity, verbose = false).invokeOnCompletion { autoCheckRunning = false }
+        activity.lifecycleScope.launch {
+            val rel = runCatching { IfboardSync.checkUpdate() }.getOrElse { return@launch }
+            lastAutoCheckAt = System.currentTimeMillis()
+            if (rel == null) return@launch
+
+            val prefs = reminderPrefs(activity)
+            if (UpdateReminder.shouldRemind(
+                    rel.version, prefs.getString(KEY_VERSION, null), prefs.getLong(KEY_AT, 0), lastAutoCheckAt
+                )
+            ) {
+                activity.lifecycle.withResumed { showRelease(activity, rel) }
+            }
+        }.invokeOnCompletion { autoCheckRunning = false }
     }
 
     /** 判断当前是否处于移动流量 / 计费网络 */

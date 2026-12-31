@@ -138,6 +138,7 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        WindowsRelease.CleanDownloads();
         _wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, WakeEventName);
         _wakeWaitHandle = ThreadPool.RegisterWaitForSingleObject(
             _wakeEvent,
@@ -176,16 +177,18 @@ public partial class App : System.Windows.Application
         // 文件收发的托盘通知；点通知在资源管理器里选中收到的文件
         ClipboardSyncService.Notify += (title, text, path) => Dispatcher.BeginInvoke(() =>
         {
-            _lastNotifyPath = path;
-            ShowTrayNotification(title, text);
+            ShowBalloon(3000, title, text, WinForms.ToolTipIcon.Info, () =>
+            {
+                if (path == null || !File.Exists(path)) return;
+                try { Process.Start("explorer.exe", $"/select,\"{path}\""); } catch { }
+            });
         });
         if (_trayIcon != null)
             _trayIcon.BalloonTipClicked += (_, _) =>
             {
-                var path = _lastNotifyPath;
-                _lastNotifyPath = null;
-                if (path == null || !File.Exists(path)) return;
-                try { Process.Start("explorer.exe", $"/select,\"{path}\""); } catch { }
+                var click = _balloonClick;
+                _balloonClick = null;
+                click?.Invoke();
             };
         SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
         StartBackgroundMaintenance();
@@ -606,7 +609,7 @@ public partial class App : System.Windows.Application
             ? args[0].Split('\t').Skip(1)
             : args.Skip(1);
 
-    private string? _lastNotifyPath;
+    private Action? _balloonClick;
 
     private void ExecuteStartupCommand(string[] args)
     {
@@ -1004,16 +1007,17 @@ public partial class App : System.Windows.Application
     /// <summary>
     /// 系统通知要挂在图标上才弹得出来：图标平时藏着时，先露出来弹通知，过一会儿再藏回去。
     /// </summary>
-    private void ShowBalloon(int timeoutMs, string title, string text, WinForms.ToolTipIcon icon)
+    private void ShowBalloon(int timeoutMs, string title, string text, WinForms.ToolTipIcon icon, Action? click = null)
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.BeginInvoke(() => ShowBalloon(timeoutMs, title, text, icon));
+            Dispatcher.BeginInvoke(() => ShowBalloon(timeoutMs, title, text, icon, click));
             return;
         }
         if (_trayIcon == null || _isExplicitExit) return;
 
         if (!_trayIcon.Visible) _trayIcon.Visible = true;
+        _balloonClick = click;
         _trayIcon.ShowBalloonTip(timeoutMs, title, text, icon);
 
         if (_balloonTimer == null)
@@ -1080,9 +1084,14 @@ public partial class App : System.Windows.Application
             var settings = AppSettingsService.Load();
             if (!settings.AutoCheckUpdate) return;
 
-            var (_, msg, url) = await WebDavService.CheckAppReleaseAsync();
-            if (!string.IsNullOrEmpty(url))
-                ShowTrayNotification("发现 Ifboard Windows 新版本", msg);
+            var release = await WebDavService.CheckAppReleaseAsync();
+            if (release == null) return;
+
+            ShowBalloon(5000, "发现 Ifboard Windows 新版本", release.Summary + "，点击查看更新", WinForms.ToolTipIcon.Info, () =>
+            {
+                ShowMainWindow();
+                new AppUpdateWindow(_mainWindow!, release).ShowDialog();
+            });
         }
         catch
         {

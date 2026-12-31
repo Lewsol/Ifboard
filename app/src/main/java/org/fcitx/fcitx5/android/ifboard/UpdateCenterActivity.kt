@@ -4,7 +4,7 @@
  *
  * 视觉采用暖纸 · 液态玻璃（WarmPaperUi），支持深浅色与平板宽屏居中：
  *  · 打开后自动并发检查软件、雾凇词库、万象词库、语法模型、已下载语言词典、已下载方案，并执行一次同步；
- *  · 单项检查失败互不影响，支持单项重试、单项更新、外链下载以及「全部更新」；
+ *  · 单项检查失败互不影响，支持单项重试、单项更新、软件安装以及「全部更新」；
  *  · 大文件下载前写明预计大小，使用移动流量时先询问确认。
  */
 package org.fcitx.fcitx5.android.ifboard
@@ -306,7 +306,7 @@ class UpdateCenterActivity : AppCompatActivity() {
                     latestVersion = res.latestVersion,
                     detail = res.detail,
                     downloadSizeBytes = res.downloadSizeBytes,
-                    externalUrl = res.externalUrl,
+                    appRelease = res.appRelease,
                     canAutoUpdate = res.canAutoUpdate,
                     progress = null
                 )
@@ -422,8 +422,8 @@ class UpdateCenterActivity : AppCompatActivity() {
         adapter.notifyDataSetChanged()
 
         val autoCount = UpdateCenter.updatableCount(orderedSnapshots)
-        val extCount = orderedSnapshots.count {
-            it.status == UpdateCenter.CheckStatus.UPDATE_AVAILABLE && !it.canAutoUpdate && it.externalUrl != null
+        val appCount = orderedSnapshots.count {
+            it.status == UpdateCenter.CheckStatus.UPDATE_AVAILABLE && !it.canAutoUpdate && it.appRelease != null
         }
         val failedCount = orderedSnapshots.count { it.status == UpdateCenter.CheckStatus.FAILED }
         val cancelledCount = orderedSnapshots.count {
@@ -446,12 +446,12 @@ class UpdateCenterActivity : AppCompatActivity() {
             }
             autoCount > 0 -> {
                 val sizePart = totalBytes?.let { "（预计 ${UpdateUi.formatSize(it)}）" }.orEmpty()
-                headerTitleTv.text = "有 ${autoCount + extCount} 项可以更新"
+                headerTitleTv.text = "有 ${autoCount + appCount} 项可以更新"
                 headerSubtitleTv.text = "$autoCount 项可以直接更新$sizePart" +
-                    (if (extCount > 0) "，软件新版要下载安装包" else "") +
+                    (if (appCount > 0) "，软件需单独确认安装" else "") +
                     (if (failedCount > 0) "；$failedCount 项没查成" else "")
             }
-            extCount > 0 -> {
+            appCount > 0 -> {
                 headerTitleTv.text = "Ifboard 有新版本"
                 headerSubtitleTv.text = when {
                     cancelledCount > 0 -> "还有 $cancelledCount 项没查，点「重新检查」继续"
@@ -631,16 +631,15 @@ class UpdateCenterActivity : AppCompatActivity() {
                     holder.actionBtn.alpha = if (busy) 0.45f else 1f
                     holder.actionBtn.setOnClickListener { confirmAndRunUpdateOne(snap) }
                 }
-                snap.status == UpdateCenter.CheckStatus.UPDATE_AVAILABLE && !snap.externalUrl.isNullOrBlank() -> {
+                snap.status == UpdateCenter.CheckStatus.UPDATE_AVAILABLE && snap.appRelease != null -> {
                     holder.actionRow.visibility = View.VISIBLE
-                    holder.actionBtn.text = "看看新版"
+                    holder.actionBtn.text = "查看更新"
                     holder.actionBtn.setTextColor(p.onBrand)
                     holder.actionBtn.background = WarmPaperUi.pillRipple(this@UpdateCenterActivity, p.brand)
-                    holder.actionBtn.isEnabled = true
-                    holder.actionBtn.alpha = 1f
+                    holder.actionBtn.isEnabled = !busy
+                    holder.actionBtn.alpha = if (busy) 0.45f else 1f
                     holder.actionBtn.setOnClickListener {
-                        // 先让人看更新内容，再决定下不下载
-                        UpdateUi.checkUpdate(this@UpdateCenterActivity, verbose = true)
+                        UpdateUi.showRelease(this@UpdateCenterActivity, snap.appRelease)
                     }
                 }
                 snap.status == UpdateCenter.CheckStatus.FAILED -> {

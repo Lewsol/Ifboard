@@ -47,6 +47,16 @@ bash ifboard/build.sh
 
 见 [windows/README.md](../windows/README.md)。
 
+## 发布应用内更新
+
+两端都从 [GitHub Releases](https://github.com/Lewsol/Ifboard/releases) 最近 10 条记录里查找适用的最高正式版。以 `v2.0.1` 为例，发布时按以下步骤准备附件，可以只发布其中一个平台。
+
+- Windows 将 `IfboardWin.csproj` 中的版本、`IfboardSetup.iss` 的 `MyAppVersion` 和 `post-install.ps1` 的 `distribution_version` 同步升到 2.0.1，上传 `Ifboard-Windows-Setup-2.0.1.exe`。
+- Android 在 [Versions.kt](../build-logic/convention/src/main/kotlin/Versions.kt) 中递增 `baseVersionCode`，设置 `IFB_VERSION=2.0.1` 后用相同的正式签名执行打包脚本。上传 `io.github.wuxu.ifboard-2.0.1-arm64-v8a-release.apk` 或将它重命名为 `Ifboard-2.0.1-arm64-v8a.apk`。其他架构保留相应的 ABI。旧包名的应用无法直接覆盖升级。
+- 填写更新说明并发布正式版。确认 GitHub API 返回的附件有正数 `size` 和 `sha256:` 开头的 `digest`。客户端直接使用附件摘要，不需要另传校验文件。缺少有效摘要时只能打开发布页。
+
+首次使用需先安装带更新功能的版本。验收时从该版本检查更新，确认取消下载不会打开安装器，再次下载后由用户确认安装，最后核对版本和原有设置。
+
 ## iOS
 
 代码在 [`ios-port`](https://github.com/Lewsol/Ifboard/tree/ios-port) 分支，由 GitHub Actions 编译出未签名的 ipa。

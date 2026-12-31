@@ -1012,7 +1012,7 @@ public static class WebDavService
         return new ProfileTransferResult(restoredCount + dbCount, summary);
     }
 
-    public static async Task<(bool Success, string Message, string? DownloadPage)> CheckAppReleaseAsync(CancellationToken ct = default)
+    public static async Task<WindowsRelease?> CheckAppReleaseAsync(CancellationToken ct = default)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(Paths.UserAgent);
@@ -1034,9 +1034,6 @@ public static class WebDavService
 
         using (resp)
         {
-            if (resp.StatusCode == HttpStatusCode.NotFound)
-                return (true, $"当前版本：v{Paths.AppVersion}（暂未检测到更高公开 Release）", null);
-
             if (!resp.IsSuccessStatusCode)
             {
                 var code = (int)resp.StatusCode;
@@ -1046,57 +1043,8 @@ public static class WebDavService
             }
 
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
-            JsonElement? matchedRelease = null;
-            if (doc.RootElement.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var rel in doc.RootElement.EnumerateArray())
-                {
-                    if (IsWindowsRelease(rel))
-                    {
-                        matchedRelease = rel;
-                        break;
-                    }
-                }
-            }
-            else if (doc.RootElement.ValueKind == JsonValueKind.Object && IsWindowsRelease(doc.RootElement))
-            {
-                matchedRelease = doc.RootElement;
-            }
-
-            if (matchedRelease is null)
-                return (true, $"当前版本：v{Paths.AppVersion}（暂未检测到更高 Windows 公开版）", null);
-
-            var chosen = matchedRelease.Value;
-            var tag = chosen.TryGetProperty("tag_name", out var t) ? t.GetString() : null;
-            var htmlUrl = chosen.TryGetProperty("html_url", out var h) ? h.GetString() : null;
-            if (string.IsNullOrWhiteSpace(tag))
-                return (true, $"当前版本：v{Paths.AppVersion}", null);
-
-            var cleanTag = tag.Trim().TrimStart('v', 'V').Split('-', '+')[0];
-            var currentVer = Version.Parse(Paths.AppVersion);
-            if (Version.TryParse(cleanTag, out var remoteVer) && remoteVer > currentVer)
-                return (true, $"发现 Windows 新版本：{tag}（当前本地 v{Paths.AppVersion}）", htmlUrl);
-
-            return (true, $"当前已是 Windows 最新版本：{tag}（本地 v{Paths.AppVersion}）", null);
+            return WindowsRelease.Latest(doc.RootElement, Version.Parse(Paths.AppVersion));
         }
-    }
-
-    private static bool IsWindowsRelease(JsonElement release)
-    {
-        if (release.TryGetProperty("draft", out var d) && d.ValueKind == JsonValueKind.True)
-            return false;
-        if (release.TryGetProperty("prerelease", out var p) && p.ValueKind == JsonValueKind.True)
-            return false;
-        if (!release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
-            return false;
-
-        foreach (var asset in assets.EnumerateArray())
-        {
-            var name = asset.TryGetProperty("name", out var n) ? n.GetString() : null;
-            if (!string.IsNullOrEmpty(name) && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
     }
 
     private static async Task<int> TryReadRemoteTouchModelSamplesAsync(HttpClient http, string remoteRoot, CancellationToken ct)

@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using IfboardWin.Models;
 using IfboardWin.Services;
 using Xunit;
@@ -16,6 +17,91 @@ public class SchemaAndUpdatesTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(handle(request));
+    }
+
+    [Fact]
+    public void WindowsReleaseSelectsNewestMatchingSetup()
+    {
+        using var doc = JsonDocument.Parse("""
+            [
+              {"tag_name":"v9.0.0","draft":true,"assets":[{"name":"Ifboard-Windows-Setup-9.0.0.exe"}]},
+              {"tag_name":"v8.0.0","prerelease":true,"assets":[{"name":"Ifboard-Windows-Setup-8.0.0.exe"}]},
+              {"tag_name":"v7.0.0","assets":[{"name":"tool.exe"},{"name":"Ifboard-Windows-Setup-2.0.0.exe"}]},
+              {"tag_name":"v2.1.0","assets":[{"name":"Ifboard-Windows-Setup-2.1.0.exe"}]},
+              {"tag_name":"v3.0.0-win","body":"修复","assets":[{"name":"app.apk"},{"name":"Ifboard-Windows-Setup-3.0.0.exe","size":10}]}
+            ]
+            """);
+        var release = WindowsRelease.Latest(doc.RootElement, new Version(2, 0, 0))!;
+        Assert.Equal("修复", release.Notes);
+        Assert.Equal(10, release.Size);
+        Assert.EndsWith("/releases/tag/v3.0.0-win", release.Page);
+        Assert.False(release.CanDownload);
+        Assert.Null(WindowsRelease.Latest(doc.RootElement, new Version(3, 0, 0)));
+    }
+
+    private sealed class DownloadProgress(Action<long> report) : IProgress<long>
+    {
+        public void Report(long value) => report(value);
+    }
+
+    [Theory]
+    [InlineData("ok")]
+    [InlineData("short")]
+    [InlineData("long")]
+    [InlineData("corrupt")]
+    [InlineData("missing")]
+    [InlineData("cancel")]
+    [InlineData("launchFailed")]
+    public async Task WindowsUpdateOnlyLaunchesVerifiedBytes(string mode)
+    {
+        byte[] bytes = new byte[131072];
+        var digest = "sha256:" + Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        if (mode == "corrupt") bytes[0]++;
+        var size = mode switch { "short" => bytes.Length + 1, "long" => bytes.Length - 1, _ => bytes.Length };
+        var release = new WindowsRelease(new Version(3, 0, 0), "v3.0.0-win", "", size, mode == "missing" ? null : digest);
+        using var http = new HttpClient(new MapHttpHandler(req =>
+        {
+            Assert.Equal(WebDavService.ProjectHomeUrl + "/releases/download/v3.0.0-win/Ifboard-Windows-Setup-3.0.0.exe", req.RequestUri!.AbsoluteUri);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+        }));
+        using var cancel = new CancellationTokenSource();
+        long received = 0;
+        var progress = new DownloadProgress(n =>
+        {
+            received = n;
+            if (mode == "cancel") cancel.Cancel();
+        });
+
+        var directory = Directory.CreateTempSubdirectory();
+        string? launched = null;
+        var error = await Record.ExceptionAsync(() => release.DownloadAndLaunchAsync(http, directory.FullName, progress, path =>
+        {
+            launched = path;
+            Assert.Equal(bytes, File.ReadAllBytes(path));
+            Assert.Throws<IOException>(() => File.WriteAllText(path, "替换"));
+            if (mode == "launchFailed") throw new InvalidOperationException();
+        }, cancel.Token));
+
+        if (mode == "ok")
+        {
+            Assert.Null(error);
+            Assert.Equal(size, received);
+            Assert.True(File.Exists(launched));
+            File.Delete(launched!);
+        }
+        else if (mode == "launchFailed")
+        {
+            Assert.IsType<InvalidOperationException>(error);
+            Assert.False(File.Exists(launched));
+        }
+        else
+        {
+            Assert.Null(launched);
+            if (mode == "cancel") Assert.IsAssignableFrom<OperationCanceledException>(error);
+            else Assert.IsType<InvalidDataException>(error);
+        }
+        Assert.Empty(directory.EnumerateFiles());
+        directory.Delete();
     }
 
     [Fact]
@@ -181,7 +267,7 @@ public class SchemaAndUpdatesTests
         var updatedIce = false;
         var hooks = new UpdateAllService.CheckHooks
         {
-            CheckApp = _ => Task.FromResult((true, "已是最新", (string?)null)),
+            CheckApp = _ => Task.FromResult<WindowsRelease?>(null),
             CheckRimeIce = _ => Task.FromResult(new RimeIceDictUpdater.RemoteRelease("2026-12-20", "", [])),
             HasRimeIceUpdate = _ => true,
             UpdateRimeIce = (_, _, _) => { updatedIce = true; return Task.CompletedTask; },
@@ -217,9 +303,10 @@ public class SchemaAndUpdatesTests
     {
         var iceChecked = false;
         var wxChecked = false;
+        var release = new WindowsRelease(new Version(3, 0, 0), "v3.0.0", "", 1234, "sha256:" + new string('a', 64));
         UpdateAllService.CheckHooks Hooks(bool wanxiangActive) => new()
         {
-            CheckApp = _ => Task.FromResult((true, "已是最新", (string?)null)),
+            CheckApp = _ => Task.FromResult<WindowsRelease?>(release),
             CheckRimeIce = _ => { iceChecked = true; return Task.FromResult(new RimeIceDictUpdater.RemoteRelease("2026-12-20", "", [])); },
             HasRimeIceUpdate = _ => true,
             IsWanxiangInstalled = () => true,
@@ -232,6 +319,9 @@ public class SchemaAndUpdatesTests
         };
 
         var usingWanxiang = await UpdateAllService.RunAllChecksAsync(hooks: Hooks(true));
+        Assert.Same(release, usingWanxiang[0].AppRelease);
+        Assert.Equal(UpdateAllService.ItemState.UpdateAvailable, usingWanxiang[0].State);
+        Assert.False(usingWanxiang[0].CanAutoUpdate);
         Assert.False(iceChecked);
         Assert.Equal(UpdateAllService.ItemState.Skipped, usingWanxiang[1].State);
 

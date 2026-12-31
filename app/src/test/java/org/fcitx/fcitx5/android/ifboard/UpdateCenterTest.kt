@@ -150,7 +150,7 @@ class UpdateCenterTest {
                 order = 5,
                 currentVersion = "1.6.0",
                 status = UpdateCenter.CheckStatus.UPDATE_AVAILABLE,
-                externalUrl = "https://example.com/app.apk",
+                appRelease = IfboardSync.Release("1.7.0", "", "", "", 1234, "a".repeat(64)),
                 canAutoUpdate = false
             ),
             "ice" to UpdateCenter.ItemSnapshot(

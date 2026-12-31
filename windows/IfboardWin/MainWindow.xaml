@@ -1152,7 +1152,7 @@
                             <TextBlock Text="更新" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="检查更新与同步" Hint="依次检查软件、雾凇词库、万象词库、语法模型和已下载方案，并执行一次同步；有更新的可一键全部更新。" Keywords="一键检查 更新 同步 全部更新 词库更新">
+                                    <theme:SettingRow Title="检查更新与同步" Hint="依次检查软件、雾凇词库、万象词库、语法模型和已下载方案，并执行一次同步；词库和方案可批量更新，软件单独确认安装。" Keywords="一键检查 更新 同步 全部更新 词库更新">
                                         <Button x:Name="CheckAllUpdatesBtn" Style="{StaticResource BrandButtonStyle}" Content="检查更新与同步" Click="CheckAllUpdates_Click" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="只检查软件更新" Hint="看看有没有新版 Ifboard。" Keywords="软件更新 新版本 升级 版本">
