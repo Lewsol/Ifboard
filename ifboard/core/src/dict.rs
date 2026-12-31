@@ -295,10 +295,14 @@ impl Dictionary {
                     writeln!(words, "{word}\t{}", syllables.join(" ")).unwrap();
                     state.words += 1;
                 } else if let Some((code, weight)) = table_code(&tokens) {
+                    // 同一行的候选共用原始权重，避免把长数字复制到每个候选上。
+                    write!(codes, "{code}\t0\t{weight}").unwrap();
                     for text in tokens.iter().filter(|t| t.chars().all(han)) {
-                        writeln!(codes, "{code}\t0\t{weight}\t{text}").unwrap();
+                        codes.push('\t');
+                        codes.push_str(text);
                         state.codes += 1;
                     }
+                    codes.push('\n');
                 } else {
                     state.bad += 1;
                 }
@@ -356,9 +360,25 @@ mod tests {
                 codes.push_str(&c);
             }
             assert_eq!(words, include_str!("../../testdata/user_dict/words.tsv"));
-            assert_eq!(codes, include_str!("../../testdata/user_dict/parsed.codes"));
+            assert_eq!(codes, include_str!("../../testdata/user_dict/grouped.tsv"));
             assert_eq!((session.words, session.codes, session.bad), (12, 6, 1));
         }
+    }
+
+    #[test]
+    fn multi_candidate_weight_is_written_once() {
+        let dict = Dictionary::new(TABLE);
+        let mut state = Session::default();
+        let weight = format!("{}1", "0".repeat(512));
+        let input = format!("xifk {}{weight}\n", "西 先 ".repeat(256));
+        let (_, codes) = dict.convert(&mut state, &input);
+
+        assert_eq!(state.codes, 512);
+        assert_eq!(codes.len(), input.len() + 2);
+        assert_eq!(
+            codes,
+            format!("xifk\t0\t{weight}{}\n", "\t西\t先".repeat(256))
+        );
     }
 
     #[test]

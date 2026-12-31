@@ -46,10 +46,14 @@ public sealed class UserDictText : SafeHandleZeroOrMinusOneIsInvalid
                 words.Write(w.Text());
                 foreach (var line in c.Text().Split('\n', StringSplitOptions.RemoveEmptyEntries))
                 {
-                    var fields = line.Split('\t', 4);
+                    var fields = line.Split('\t');
+                    var position = int.Parse(fields[1], CultureInfo.InvariantCulture);
                     var weight = double.TryParse(fields[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : 0;
-                    codes.Write(CodeLine(new Coded(fields[0], fields[3], int.Parse(fields[1], CultureInfo.InvariantCulture), weight)));
-                    codes.Write('\n');
+                    for (var i = 3; i < fields.Length; i++)
+                    {
+                        codes.Write(CodeLine(new Coded(fields[0], fields[i], position, weight)));
+                        codes.Write('\n');
+                    }
                 }
             }
             finally

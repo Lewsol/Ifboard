@@ -37,8 +37,13 @@ class UserDictText private constructor(private var handle: Long) : AutoCloseable
             }
             for (line in codes.decodeToString().lineSequence()) {
                 if (line.isEmpty()) continue
-                val (code, position, weight, text) = line.split('\t', limit = 4)
-                codeSink(Coded(code, text, position.toInt(), weight.toDoubleOrNull() ?: 0.0))
+
+                val fields = line.split('\t')
+                val position = fields[1].toInt()
+                val weight = fields[2].toDoubleOrNull() ?: 0.0
+                for (i in 3 until fields.size) {
+                    codeSink(Coded(fields[0], fields[i], position, weight))
+                }
             }
         }
 

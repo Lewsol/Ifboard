@@ -31,7 +31,8 @@ void ifb_dict_free(IfbDict *dict);
 
 // 每份文件用一个清零的会话，成功或中止后直接丢弃，无需释放。
 // 每批为完整的 UTF-8 逻辑行，以 LF 分隔并结尾。输出按行分隔，count 为累计条数。
-// 普通词为「词\t音节」，编码词为「编码\t位置\t原始权重\t正文」。
+// 普通词为「词\t音节」，编码词为「编码\t位置\t原始权重\t正文1[\t正文2…]」。
+// 同一行共用位置和权重，编码词条数按正文个数累计。
 int32_t ifb_dict_convert(const IfbDict *dict, IfbSession *state, const uint8_t *input,
                          size_t len, IfbBuffer *words, IfbBuffer *codes);
 
