@@ -1,6 +1,6 @@
 # 自己编译 Ifboard
 
-## Android 和 Windows 共用的 Rust 码表
+## Android 和 Windows 共用的 Rust 核心
 
 安装 [rustup](https://rustup.rs/)，将 Cargo 加入 PATH。在仓库根目录执行以下命令，首次进入 `ifboard/core` 运行 Cargo 时，rustup 会安装 `rust-toolchain.toml` 指定的版本。
 
@@ -12,7 +12,7 @@ cargo test --locked
 cd ../..
 ```
 
-Android 构建前在 `ifboard/core` 下运行以下命令。如果设置了 `BUILD_ABI`，只需安装对应目标。
+码表、文本词库和固定条目的计算共用同一份核心。首次构建需要 Cargo 下载锁定的 Unicode 和 SHA-256 依赖，可先执行 `cargo fetch --locked`。Android 构建前在 `ifboard/core` 下运行以下命令。如果设置了 `BUILD_ABI`，只需安装对应目标。
 
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
