@@ -1214,27 +1214,21 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         )
     }
 
-    /** 清空输入框：选中内容与光标前后全部文字，作为一次批量编辑 */
-    fun deleteAllText() {
-        val ic = currentInputConnection ?: return
-        ic.beginBatchEdit()
-        try {
-            ic.finishComposingText()
-            // 全选后一次性删除：编辑器把它记成一步，误清空时一次撤销就能全部找回
-            if (ic.performContextMenuAction(android.R.id.selectAll)) {
-                ic.commitText("", 1)
-                return
+    fun deleteBeforeCursor(ic: InputConnection) {
+        val range = selection.latest
+        resetComposingState()
+
+        ic.withBatchEdit {
+            // 先结束组字，让删除范围以光标或选区为准
+            finishComposingText()
+
+            if (range.isNotEmpty()) {
+                selection.predict(range.start)
+                commitText("", 1)
+            } else if (range.start > 0) {
+                selection.predict(0)
+                deleteSurroundingText(range.start, 0)
             }
-            if (ic.getSelectedText(0)?.isNotEmpty() == true) ic.commitText("", 1)
-            // 不支持全选的编辑器：分批删，直到光标前后都没有文字
-            for (i in 0 until 50) {
-                val before = ic.getTextBeforeCursor(DeleteAllChunk, 0)?.length ?: 0
-                val after = ic.getTextAfterCursor(DeleteAllChunk, 0)?.length ?: 0
-                if (before == 0 && after == 0) break
-                ic.deleteSurroundingText(before, after)
-            }
-        } finally {
-            ic.endBatchEdit()
         }
     }
 
@@ -2167,7 +2161,6 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
         /** 也是英文单词的后缀：只认全小写 */
         private val DomainTldsLowerOnly = setOf("net", "info", "tv", "cc")
-        private const val DeleteAllChunk = 100_000
         const val DeleteSurroundingFlag = "org.fcitx.fcitx5.android.DELETE_SURROUNDING"
     }
 }

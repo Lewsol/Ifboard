@@ -54,8 +54,8 @@ sealed class KeyAction {
 
     data class DeleteSelectionAction(val totalCnt: Int = 0) : KeyAction()
 
-    /** 删除键上滑：清空正在输入的编码与输入框全部文字 */
-    data object DeleteAllAction : KeyAction()
+    /** 删除键上滑：有选区时只删选区，否则删除光标前的全部文字 */
+    data object DeleteBeforeCursorAction : KeyAction()
 
     data class PickerSwitchAction(val key: PickerWindow.Key? = null) : KeyAction()
 

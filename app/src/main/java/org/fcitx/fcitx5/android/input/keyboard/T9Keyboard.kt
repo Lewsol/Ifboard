@@ -207,7 +207,7 @@ class T9Keyboard(
                     }
                 }
             }
-            is KeyAction.DeleteAllAction -> {
+            is KeyAction.DeleteBeforeCursorAction -> {
                 if (pendingDigits.isNotEmpty()) {
                     pendingDigits.setLength(0)
                     rebuildLeftStrip()

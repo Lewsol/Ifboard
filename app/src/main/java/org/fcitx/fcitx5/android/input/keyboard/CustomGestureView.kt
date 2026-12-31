@@ -295,7 +295,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                // 系统取消的触摸也以 Up 分发；带破坏性的手势（如上滑清空）据此跳过
+                // 系统取消的触摸也以 Up 分发，上滑删除等手势据此跳过
                 lastGestureCancelled = true
                 isPressed = false
                 dispatchGestureEvent(GestureType.Up, event.x, event.y)

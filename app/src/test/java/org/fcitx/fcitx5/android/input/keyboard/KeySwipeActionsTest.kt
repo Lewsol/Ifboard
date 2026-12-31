@@ -26,6 +26,13 @@ class KeySwipeActionsTest {
     }
 
     @Test
+    fun oldClearBindingsFallBackToDefault() {
+        val raw = "B^=delete_all\na=delete_all\nc=copy"
+        assertTrue(KeySwipeActions.parse(raw, up = true).isEmpty())
+        assertEquals(mapOf('c' to KeySwipeBinding.Command(KeySwipeCommand.Copy)), KeySwipeActions.parse(raw))
+    }
+
+    @Test
     fun upSwipesAreKeptApartFromOldOnes() {
         val main = mapOf('a' to KeySwipeBinding.Command(KeySwipeCommand.SelectAll))
         val up = mapOf('a' to KeySwipeBinding.Text("^=x"), 'q' to KeySwipeBinding.Command(KeySwipeCommand.Copy))

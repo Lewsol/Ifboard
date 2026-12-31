@@ -74,9 +74,9 @@ abstract class BaseKeyboard(
     var popupActionListener: PopupActionListener? = null
 
     private val selectionSwipeThreshold = dp(10f)
-    /** 删除键上滑清空：松手时至少向上滑过这么远 */
-    private val clearSwipeDistance = dp(28f)
-    private val clearSwipeStep = dp(16f)
+    /** 删除键上滑：松手时至少向上滑过这么远 */
+    private val deleteSwipeDistance = dp(28f)
+    private val deleteSwipeStep = dp(16f)
     /** 触控板模式下上下移动一行要滑的距离 */
     private val cursorLineStep = dp(22f)
     private val spaceLongPressBehavior by prefs.keyboard.spaceKeyLongPressBehavior
@@ -627,12 +627,12 @@ abstract class BaseKeyboard(
                 swipeEnabled = true
                 swipeRepeatEnabled = true
                 swipeThresholdX = selectionSwipeThreshold
-                // 上滑一段距离松手 = 清空输入框（左滑仍是选择删除）；纵向计数只用来屏蔽单击
-                swipeThresholdY = clearSwipeStep
+                // 上滑松手删除光标前的文字，左滑选择删除。纵向计数只用来屏蔽单击
+                swipeThresholdY = deleteSwipeStep
                 var downX = 0f
                 var downY = 0f
-                // 按松手 / 当前位置相对按下点的整体方向判断：以向上为主就是清空，手指略歪也不会误判成左滑
-                fun isClearSwipe(x: Float, y: Float, minUp: Float): Boolean {
+                // 按相对按下点的整体方向判断，手指略歪也不会误判成左滑
+                fun isSwipeUp(x: Float, y: Float, minUp: Float): Boolean {
                     val up = downY - y
                     return up >= minUp && up > kotlin.math.abs(x - downX) * 1.2f
                 }
@@ -646,19 +646,20 @@ abstract class BaseKeyboard(
                         GestureType.Move -> {
                             val count = event.countX
                             // 已明显在往上滑：不再跟着横向抖动去改选区
-                            if (count != 0 && !isClearSwipe(event.x, event.y, clearSwipeStep)) {
+                            if (count != 0 && !isSwipeUp(event.x, event.y, deleteSwipeStep)) {
                                 onAction(KeyAction.MoveSelectionAction(count))
                                 if (hapticOnRepeat) InputFeedbacks.hapticFeedback(view)
                                 true
                             } else false
                         }
                         GestureType.Up -> {
-                            if (!(view as CustomGestureView).lastGestureCancelled && isClearSwipe(event.x, event.y, clearSwipeDistance)) {
-                                onAction(KeyAction.DeleteAllAction)
+                            if (!(view as CustomGestureView).lastGestureCancelled && isSwipeUp(event.x, event.y, deleteSwipeDistance)) {
+                                onAction(KeyAction.DeleteBeforeCursorAction)
+                                true
                             } else {
                                 onAction(KeyAction.DeleteSelectionAction(event.totalX))
+                                false
                             }
-                            false
                         }
                         else -> false
                     }
@@ -894,7 +895,7 @@ abstract class BaseKeyboard(
                 GestureType.Up -> {
                     val free = !event.consumed && !view.lastGestureCancelled && !view.held && !view.dragAfterLongPress
                     val binding = if (free) bindingAt(event.x, event.y) else null
-                    // 删除键上滑原本是清空，指定了别的就不清空
+                    // 删除键的自定义动作优先于默认的上滑删除
                     if (binding != null && swipe == SwipeKey.Backspace) {
                         runSwipe(binding)
                         true

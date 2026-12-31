@@ -708,7 +708,7 @@ class SetupGuideFragment : Fragment() {
             twoFingers -> card("用两根手指在键盘上滑动", "上下左右移动光标")
             kb.spaceSwipeMoveCursor.getValue() -> card("在空格上左右滑", "左右移动光标")
         }
-        card("从删除键向左滑 / 向上滑", "选中删除 / 清空输入框")
+        card("从删除键向左滑 / 向上滑", "选中删除 / 删除光标前的全部文字")
         card("按住字母键向下滑", "输入数字和符号。想改成复制、粘贴等，在「滑行与手势 → 按键上滑 / 下滑」里打开")
         // 只说现在真的能用的
         val candidateGestures = listOfNotNull(

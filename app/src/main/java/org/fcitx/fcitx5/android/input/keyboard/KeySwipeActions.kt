@@ -19,7 +19,6 @@ enum class KeySwipeCommand(val id: String, val short: String, val label: String)
     Redo("redo", "重做", "重做"),
     LineStart("line_start", "行首", "光标移到行首"),
     LineEnd("line_end", "行尾", "光标移到行尾"),
-    DeleteAll("delete_all", "清空", "清空输入框"),
     Clipboard("clipboard", "剪贴", "打开剪贴板"),
     Emoji("emoji", "表情", "打开表情"),
     TextEditing("text_editing", "编辑", "打开文本编辑"),

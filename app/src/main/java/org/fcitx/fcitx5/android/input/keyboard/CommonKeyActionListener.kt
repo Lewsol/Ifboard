@@ -118,7 +118,6 @@ class CommonKeyActionListener :
             KeySwipeCommand.Redo -> act(KeyAction.RedoAction)
             KeySwipeCommand.LineStart -> service.sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_HOME)
             KeySwipeCommand.LineEnd -> service.sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_END)
-            KeySwipeCommand.DeleteAll -> act(KeyAction.DeleteAllAction)
             KeySwipeCommand.Clipboard -> act(KeyAction.ClipboardAction)
             KeySwipeCommand.Emoji -> act(PickerSwitchAction(PickerWindow.Key.Emoji))
             KeySwipeCommand.TextEditing -> onMain {
@@ -228,11 +227,11 @@ class CommonKeyActionListener :
                         Reset -> {}
                     }
                 }
-                is KeyAction.DeleteAllAction -> {
+                is KeyAction.DeleteBeforeCursorAction -> {
                     backspaceSwipeState = Stopped
                     TypoCorrector.clear()
                     service.postFcitxJob { reset() }
-                    service.deleteAllText()
+                    service.currentInputConnection?.let(service::deleteBeforeCursor)
                 }
                 is DeleteSelectionAction -> {
                     when (backspaceSwipeState) {

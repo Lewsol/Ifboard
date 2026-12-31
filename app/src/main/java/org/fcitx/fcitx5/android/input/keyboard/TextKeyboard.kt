@@ -458,7 +458,7 @@ class TextKeyboard(
     private fun trackGlide(action: KeyAction) {
         when {
             action is KeyAction.SymAction && action.sym == KeySym(FcitxKeyMapping.FcitxKey_BackSpace) ||
-                action is KeyAction.DeleteSelectionAction && action.totalCnt < 0 || action is KeyAction.DeleteAllAction ->
+                action is KeyAction.DeleteSelectionAction && action.totalCnt < 0 || action is KeyAction.DeleteBeforeCursorAction ->
                 GlideLearner.onDeleted()
             action is KeyAction.CapsAction || action is KeyAction.DeleteSelectionAction || action is KeyAction.MoveSelectionAction -> {}
             action is KeyAction.FcitxKeyAction && action.act.length == 1 && action.act[0].lowercaseChar() in 'a'..'z' ->
