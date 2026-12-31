@@ -1,10 +1,10 @@
 # Ifboard 电脑版（Windows）
 
-一个安装包装好输入法和控制中心，和手机上的 Ifboard 互通剪贴板、词库、设置和文件。输入引擎由 [小狼毫](https://github.com/rime/weasel) 修改而来（Rime），源码在 [`windows-engine` 分支](https://github.com/Wlaina/Ifboard/tree/windows-engine)。
+一个安装包装好输入法和控制中心，和手机上的 Ifboard 互通剪贴板、词库、设置和文件。输入引擎由 [小狼毫](https://github.com/rime/weasel) 修改而来（Rime），源码在 [`windows-engine` 分支](https://github.com/Lewsol/Ifboard/tree/windows-engine)。
 
 ## 安装
 
-1. 到 [Releases](https://github.com/Wlaina/Ifboard/releases/latest) 下载 `Ifboard-Windows-Setup-<版本>.exe`。
+1. 到 [Releases](https://github.com/Lewsol/Ifboard/releases/latest) 下载 `Ifboard-Windows-Setup-<版本>.exe`。
 2. 双击安装。只装这一个就够了，输入引擎已经在里面，也只有它一个要更新和卸载。
 3. 装好后按 `Win+Space` 切换输入法就能用。控制中心：右键任务栏的「中 / 英」选「打开 Ifboard」，或者从开始菜单打开。
 

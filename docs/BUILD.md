@@ -25,7 +25,7 @@ CMake 根据 ABI 和构建类型调用 Cargo，直接链接静态库。Windows x
 Android 端需要 JDK 17、Android SDK（platform 36）、NDK `28.0.13004108`、CMake `3.31.6`、[extra-cmake-modules](https://github.com/KDE/extra-cmake-modules) 以及 GNU gettext（`msgfmt`）；Windows 上请在 Git Bash 中运行构建脚本。
 
 ```bash
-git clone --recurse-submodules https://github.com/Wlaina/Ifboard.git
+git clone --recurse-submodules https://github.com/Lewsol/Ifboard.git
 cd Ifboard
 
 # 准备签名环境变量（或直接在环境中导出 SIGN_KEY_FILE / SIGN_KEY_ALIAS / SIGN_KEY_PWD）
@@ -41,7 +41,7 @@ bash ifboard/build.sh
 - 想用比 `RIME_ICE_DIR` 里更新的雾凇词典，把官方仓库的 `cn_dicts` 放进 `RIME_ICE_DICTS` 指定的目录（默认是仓库旁边的 `rime-ice-dicts`），打包时会覆盖进去。
 - 仓库自带全拼方案 `ifboard/data/rime_ice.schema.yaml`，`RIME_ICE_DIR` 缺少该文件时会自动补齐。
 - 万象语法模型与离线语音模型均不打进 APK，由应用在运行时按需下载校验。
-- 输出路径：`app/build/outputs/apk/release/io.github.wlaina.ifboard-<版本>-arm64-v8a-release.apk`。
+- 输出路径：`app/build/outputs/apk/release/io.github.wuxu.ifboard-<版本>-arm64-v8a-release.apk`。
 
 ## Windows
 
@@ -49,4 +49,4 @@ bash ifboard/build.sh
 
 ## iOS
 
-代码在 [`ios-port`](https://github.com/Wlaina/Ifboard/tree/ios-port) 分支，由 GitHub Actions 编译出未签名的 ipa。
+代码在 [`ios-port`](https://github.com/Lewsol/Ifboard/tree/ios-port) 分支，由 GitHub Actions 编译出未签名的 ipa。

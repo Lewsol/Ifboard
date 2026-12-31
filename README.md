@@ -10,7 +10,7 @@
 <p align="center">Android · Windows · iPhone / iPad（测试版）</p>
 
 <p align="center">
-  <a href="https://github.com/Wlaina/Ifboard/releases/latest"><b>下载最新版</b></a>
+  <a href="https://github.com/Lewsol/Ifboard/releases/latest"><b>下载最新版</b></a>
   · <a href="#安装">安装</a>
   · <a href="#多设备同步">多设备同步</a>
   · <a href="#常见问题">常见问题</a>
@@ -37,9 +37,9 @@
 
 | 系统 | 文件 | 下载 |
 |---|---|---|
-| Android | `Ifboard-<版本>-arm64-v8a.apk` | [最新版](https://github.com/Wlaina/Ifboard/releases/latest) |
-| Windows | `Ifboard-Windows-Setup-<版本>.exe` | [所有版本](https://github.com/Wlaina/Ifboard/releases) |
-| iPhone / iPad（测试版） | `Ifboard-iOS-<版本>-unsigned.ipa` | [所有版本](https://github.com/Wlaina/Ifboard/releases) |
+| Android | `Ifboard-<版本>-arm64-v8a.apk` | [最新版](https://github.com/Lewsol/Ifboard/releases/latest) |
+| Windows | `Ifboard-Windows-Setup-<版本>.exe` | [所有版本](https://github.com/Lewsol/Ifboard/releases) |
+| iPhone / iPad（测试版） | `Ifboard-iOS-<版本>-unsigned.ipa` | [所有版本](https://github.com/Lewsol/Ifboard/releases) |
 
 各平台不一定同时更新。Windows 和 iPhone 请在「所有版本」里找最近一个带对应文件的版本。
 
@@ -97,7 +97,7 @@
 有些游戏（例如 Apex 英雄）的反作弊会拦截第三方输入法。进游戏前先按 Win + 空格，切到系统自带的英文键盘或微软拼音，退出游戏后再切回来。
 </details>
 
-问题反馈：[Issues](https://github.com/Wlaina/Ifboard/issues)，请写明设备型号和 Ifboard 版本。
+问题反馈：[Issues](https://github.com/Lewsol/Ifboard/issues)，请写明设备型号和 Ifboard 版本。
 
 ## 编译
 
@@ -105,7 +105,7 @@
 
 ## 许可与致谢
 
-安卓版基于 [Fcitx5 for Android（小企鹅输入法）](https://github.com/fcitx5-android/fcitx5-android) 0.1.3 开发，Windows 版的输入引擎由 [小狼毫](https://github.com/rime/weasel) 修改而来（GPL-3.0，源码在 [`windows-engine` 分支](https://github.com/Wlaina/Ifboard/tree/windows-engine)），iPhone 版使用 Rime 引擎。感谢这些开源项目。
+安卓版基于 [Fcitx5 for Android（小企鹅输入法）](https://github.com/fcitx5-android/fcitx5-android) 0.1.3 开发，Windows 版的输入引擎由 [小狼毫](https://github.com/rime/weasel) 修改而来（GPL-3.0，源码在 [`windows-engine` 分支](https://github.com/Lewsol/Ifboard/tree/windows-engine)），iPhone 版使用 Rime 引擎。感谢这些开源项目。
 
 - 自建中继服务器由 [@Lewsol](https://github.com/Lewsol) 贡献。
 - Qwen 小语法模型和「参考刚打的字」开关由 [@LIPiston](https://github.com/LIPiston) 推荐，并分享了测试结果。

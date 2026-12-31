@@ -12,10 +12,10 @@ namespace IfboardWin.Services;
 
 public static class WebDavService
 {
-    public const string ProjectHomeUrl = "https://github.com/Wlaina/Ifboard";
+    public const string ProjectHomeUrl = "https://github.com/Lewsol/Ifboard";
 
     public const string DefaultAppReleaseApi =
-        "https://api.github.com/repos/Wlaina/Ifboard/releases?per_page=10";
+        "https://api.github.com/repos/Lewsol/Ifboard/releases?per_page=10";
 
     private sealed record DavEntry(string Name, bool IsDirectory, long Size, DateTimeOffset LastModified);
 

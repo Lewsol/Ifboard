@@ -209,7 +209,7 @@ object SettingNotes {
         // ---- 关于页面
         "常见问题" to "权限开启、双拼滑行与 WebDAV 同步指引",
         "隐私政策" to "离线存储机制与按需网络权限说明",
-        "源代码" to "访问 github.com/Wlaina/Ifboard",
+        "源代码" to "访问 github.com/Lewsol/Ifboard",
         // ---- 插件页面
         "检测到插件更改，点此重新加载" to "检测到插件变更，点此刷新输入引擎",
         // ---- Ifboard

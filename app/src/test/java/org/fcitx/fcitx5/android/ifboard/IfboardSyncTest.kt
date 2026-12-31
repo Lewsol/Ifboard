@@ -19,7 +19,7 @@ class IfboardSyncTest {
                 "draft": false,
                 "prerelease": false,
                 "body": "Windows hotfix",
-                "html_url": "https://github.com/Wlaina/Ifboard/releases/tag/v1.2.8-win",
+                "html_url": "https://github.com/Lewsol/Ifboard/releases/tag/v1.2.8-win",
                 "assets": [
                   { "name": "Ifboard-Windows-Setup-1.2.8.exe", "browser_download_url": "https://example.com/win.exe" }
                 ]
@@ -29,7 +29,7 @@ class IfboardSyncTest {
                 "draft": false,
                 "prerelease": false,
                 "body": "Android + Windows sync release",
-                "html_url": "https://github.com/Wlaina/Ifboard/releases/tag/v1.2.7",
+                "html_url": "https://github.com/Lewsol/Ifboard/releases/tag/v1.2.7",
                 "assets": [
                   { "name": "Ifboard-1.2.7-arm64-v8a.apk", "browser_download_url": "https://example.com/app.apk" },
                   { "name": "Ifboard-Windows-Setup-1.2.7.exe", "browser_download_url": "https://example.com/win127.exe" }

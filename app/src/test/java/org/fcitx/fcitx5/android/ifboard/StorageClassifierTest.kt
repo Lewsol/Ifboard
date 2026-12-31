@@ -221,7 +221,7 @@ class StorageClassifierTest {
         )
         assertEquals(
             FileClassification(StorageCategory.OTHER, StorageClassifier.SUB_OTHER_GENERAL),
-            cls(StorageRoot.INTERNAL_DATA, "shared_prefs/io.github.wlaina.ifboard_preferences.xml")
+            cls(StorageRoot.INTERNAL_DATA, "shared_prefs/io.github.wuxu.ifboard_preferences.xml")
         )
         assertEquals(
             FileClassification(StorageCategory.OTHER, StorageClassifier.SUB_OTHER_GENERAL),

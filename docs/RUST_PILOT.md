@@ -73,7 +73,7 @@ Android 1.7.5 与 2.0.0 签名不同。在获得卸载授权后，先卸载 1.7.
 
 用基线与当前的 Kotlin、C# 实现在模拟器和 Windows 之间经 ADB 反向端口传输 `pins` 消息，四种新旧组合逐项核对。Windows 使用测试密钥加密写入临时 `_pins/pins.dat`，回读并交给 Android 解密。核对了离线新增、取消、删除、重复合并、回退后慢时钟重新固定及再次合并。这项测试覆盖消息体、加密文件及文档回读，未经过真实局域网配对、云端调度或客户端进程重启。
 
-核对了 [ios-port 的 PinDoc.swift](https://github.com/Wlaina/Ifboard/blob/17f5a35807a2193d7f0ca1d698a31c488e4c8eb2/ios/Shared/PinDoc.swift) 及其测试。CI 在 macOS 上校验固定版本的源码哈希，并用 [Swift 对照程序](../ifboard/core/tests/ios/main.swift) 读取上述三份文档。Windows 本机只完成源码和哈希核对。**C 的调用已在工作树中接入，正式发布仍需通过 Swift 测试和实际 iOS 混用验收。**
+核对了 [ios-port 的 PinDoc.swift](https://github.com/Lewsol/Ifboard/blob/17f5a35807a2193d7f0ca1d698a31c488e4c8eb2/ios/Shared/PinDoc.swift) 及其测试。CI 在 macOS 上校验固定版本的源码哈希，并用 [Swift 对照程序](../ifboard/core/tests/ios/main.swift) 读取上述三份文档。Windows 本机只完成源码和哈希核对。**C 的调用已在工作树中接入，正式发布仍需通过 Swift 测试和实际 iOS 混用验收。**
 
 D 只固定旧存档差异。输入同一键 100、另一键 150、原键 200，Android 对原键保留 200，Windows 仍保存三项并先检查 100。没有统一 `ClipGone`，也未迁移待发队列或按键路径。
 

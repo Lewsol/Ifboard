@@ -44,7 +44,7 @@ class PrivacyFragment : PaddingPreferenceFragment() {
             addCategory("开源透明与许可") {
                 addPreference(
                     title = "源代码公开",
-                    summary = "Ifboard 的全部源代码都公开在 GitHub（Wlaina/Ifboard），使用 LGPL-2.1 协议，任何人都能检查它做了什么。安卓版最初从开源的 fcitx5-android 分出，词库来自雾凇拼音（GPL-3.0）。"
+                    summary = "Ifboard 的全部源代码都公开在 GitHub（Lewsol/Ifboard），使用 LGPL-2.1 协议，任何人都能检查它做了什么。安卓版最初从开源的 fcitx5-android 分出，词库来自雾凇拼音（GPL-3.0）。"
                 )
             }
         }

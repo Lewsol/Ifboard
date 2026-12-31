@@ -2505,7 +2505,7 @@ object SettingsSearchCatalog {
             category = SettingsCategory.About,
             sectionTitle = "帮助与文档",
             title = "GitHub 源代码仓库",
-            subtitle = "访问 github.com/Wlaina/Ifboard 查看源码与发布说明",
+            subtitle = "访问 github.com/Lewsol/Ifboard 查看源码与发布说明",
             targetKey = "ifb_about_source",
             keywords = "github 源码 开源 仓库 source repo ym"
         ),

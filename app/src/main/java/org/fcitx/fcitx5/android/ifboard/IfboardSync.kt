@@ -50,7 +50,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 object IfboardSync {
 
-    const val REPO = "Wlaina/Ifboard"
+    const val REPO = "Lewsol/Ifboard"
     const val URL_KOOFR = "https://app.koofr.net/dav/Koofr"
     const val URL_JIANGUOYUN = "https://dav.jianguoyun.com/dav/"
     const val DEFAULT_WEBDAV_URL = URL_KOOFR
