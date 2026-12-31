@@ -261,6 +261,16 @@ public class UserDictTests : IDisposable
         Assert.Equal(["你好\tni hao"], UserDictText.ReadScel(all));
         Assert.Throws<InvalidDataException>(() => UserDictText.ReadScel(all[..^4]));
 
+        // 词和音节里的换行都是字段分隔符，不能让它们在批次中开启新记录或 YAML 头。
+        byte[] embedded = [.. d, 0, 0, 0, 0, .. U(3), .. U(0),
+            .. S("你\n好"), .. U(0), .. S("好\n---"), .. U(0), .. S("西安"), .. U(0)];
+        byte[] splitPinyin = [.. d, 1, 0, 0, 0, .. U(0), .. S("ni\nhao"),
+            .. U(1), .. U(2), .. U(0), .. S("你好"), .. U(0)];
+        using var words = new StringWriter();
+        var rows = UserDictText.ReadScel(embedded).Concat(UserDictText.ReadScel(splitPinyin));
+        Assert.Equal(new UserDictText.Report(4, 0, 0), T.Convert(rows, words, TextWriter.Null, 1));
+        Assert.Equal("你\tni\n好\thao\n西安\txi an\n你好\tni hao\n", words.ToString());
+
         byte[] noTable = [.. d, 0, 0, 0, 0, .. U(1), .. U(0), .. S("你好"), .. U(0)];
         Assert.Equal(["你好"], UserDictText.ReadScel(noTable));
         var file = Path.Combine(_dir, "词库.scel");

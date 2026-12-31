@@ -115,7 +115,9 @@ public sealed class UserDictText : SafeHandleZeroOrMinusOneIsInvalid
             if ((bytes & 1) != 0 || at + bytes > data.Length) throw new InvalidDataException("词库文件不完整");
             var s = Encoding.Unicode.GetString(data, at, bytes);
             at += bytes;
-            return s;
+
+            // SCEL 字段内的换行只分隔词和音节，批次中的 LF 留给记录边界。
+            return s.Replace('\n', '\t');
         }
         var groups = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(ScelGroups));
         var syllableCount = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(at));
