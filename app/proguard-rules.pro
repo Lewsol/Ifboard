@@ -15,6 +15,9 @@
     public <init>(int, byte[]);
     private static native <methods>;
 }
+-keep class org.fcitx.fcitx5.android.ifboard.NativeCore {
+    native <methods>;
+}
 -keep class org.fcitx.fcitx5.android.data.pinyin.customphrase.PinyinCustomPhrase {
     public <init>(...);
 }

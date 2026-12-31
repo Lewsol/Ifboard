@@ -40,15 +40,13 @@ object UserDicts {
 
     private val lock = Mutex()
 
-    @Volatile
-    private var parserCache: UserDictText? = null
+    // 只读字表与进程同寿命，并发导入和重建共用同一份索引。
+    private val parserCache by lazy {
+        File(DataManager.dataDir, "usr/share/rime-data/cn_dicts/8105.dict.yaml").useLines { UserDictText.from(it) }
+    }
 
     private fun pack(ctx: Context) = File(RimeSchemas.userDir(ctx), "$PACK.dict.yaml")
     private fun table(ctx: Context) = File(RimeSchemas.userDir(ctx), "build/$PACK.table.bin")
-
-    fun parser(): UserDictText = parserCache ?: File(
-        DataManager.dataDir, "usr/share/rime-data/cn_dicts/8105.dict.yaml"
-    ).useLines { UserDictText.from(it) }.also { parserCache = it }
 
     private fun codesOut(ctx: Context) = File(RimeSchemas.userDir(ctx), CODES_FILE)
 
@@ -159,7 +157,7 @@ object UserDicts {
     }
 
     private fun write(ctx: Context, dicts: List<LibIMEDictionary>, out: File): Int {
-        val parser = parser()
+        val parser = parserCache
         var words = 0
         out.bufferedWriter().use { w ->
             w.write("# Ifboard 自动生成：「拼音词库」里导入的词。改这个文件没有用，会被覆盖\n---\nname: $PACK\n")
@@ -170,8 +168,8 @@ object UserDicts {
                 try {
                     dict.toTextDictionary(text)
                     text.useLines { lines ->
-                        words += parser.convert(lines) {
-                            w.write("${it.word}\t${it.syllables.joinToString(" ")}\t$WEIGHT\n")
+                        words += parser.convert(lines) { word, syllables ->
+                            w.write("$word\t$syllables\t$WEIGHT\n")
                         }.words
                     }
                 } finally {
@@ -187,11 +185,12 @@ object UserDicts {
      * 自带编码的字词写进 [codes]，没有就不留这个文件。什么都没认出来时抛出说明：以前会悄悄导入一个空词库
      */
     fun normalize(source: File, dest: File, codes: File): UserDictText.Report {
-        val parser = parser()
+        val parser = parserCache
         val report = codes.bufferedWriter().use { c ->
             dest.bufferedWriter().use { w ->
-                parser.convert(UserDictText.decode(source.readBytes()).lineSequence(), { c.write(UserDictText.codeLine(it) + "\n") }) {
-                    w.write("${it.word} ${it.syllables.joinToString("'")} 0\n")
+                val lines = UserDictText.decode(source.readBytes()).lineSequence()
+                parser.convert(lines, { c.write(UserDictText.codeLine(it) + "\n") }) { word, syllables ->
+                    w.write("$word ${syllables.replace(' ', '\'')} 0\n")
                 }
             }
         }

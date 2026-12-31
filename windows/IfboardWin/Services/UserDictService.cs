@@ -98,28 +98,61 @@ public static class UserDictService
     }
 
     /// <summary>读一份词库存进来，还没有交给引擎；什么都没认出来时抛出说明</summary>
-    public static (string Name, UserDictText.Report Report) Import(string file) => Import(file, Dir, Parser());
+    public static (string Name, UserDictText.Report Report) Import(string file)
+    {
+        using var parser = Parser();
+        return Import(file, Dir, parser);
+    }
 
     internal static (string Name, UserDictText.Report Report) Import(string file, string dir, UserDictText parser)
     {
         if (new FileInfo(file).Length > MaxFileBytes) throw new InvalidDataException("文件太大了，不像是词库");
+
+        // 旧版只按 LF 分行，单独的 CR 仍是行内分隔符。
+        static IEnumerable<string> TextLines(string text)
+        {
+            var start = 0;
+            int end;
+            while ((end = text.IndexOf('\n', start)) >= 0)
+            {
+                yield return text[start..end];
+                start = end + 1;
+            }
+            yield return text[start..];
+        }
+
         var bytes = File.ReadAllBytes(file);
         IEnumerable<string> lines = UserDictText.IsScel(bytes)
             ? UserDictText.ReadScel(bytes)
-            : UserDictText.Decode(bytes).Split('\n');
-        var words = new StringBuilder();
-        var codes = new StringBuilder();
-        var report = parser.Convert(lines,
-            c => codes.Append(UserDictText.CodeLine(c)).Append('\n'),
-            e => words.Append(e.Word).Append('\t').AppendJoin(' ', e.Syllables).Append('\n'));
-        if (report.Words == 0 && report.Codes == 0)
-            throw new InvalidDataException(report.Bad > 0 ? "认不出这份词库的编码" : "文件里没有找到词");
+            : TextLines(UserDictText.Decode(bytes));
+
         Directory.CreateDirectory(dir);
         var name = SafeName(file);
-        Delete(name, dir);
-        if (report.Words > 0) File.WriteAllText(Path.Combine(dir, name + ".txt"), words.ToString(), new UTF8Encoding(false));
-        if (report.Codes > 0) File.WriteAllText(Path.Combine(dir, name + ".codes"), codes.ToString(), new UTF8Encoding(false));
-        return (name, report);
+        var words = Path.Combine(dir, name + ".txt");
+        var codes = Path.Combine(dir, name + ".codes");
+        try
+        {
+            UserDictText.Report report;
+            using (var w = new StreamWriter(words + ".part", false, new UTF8Encoding(false)))
+            using (var c = new StreamWriter(codes + ".part", false, new UTF8Encoding(false)))
+                report = parser.Convert(lines, w, c);
+
+            if (report.Words == 0 && report.Codes == 0)
+                throw new InvalidDataException(report.Bad > 0 ? "认不出这份词库的编码" : "文件里没有找到词");
+
+            if (report.Words > 0) File.Move(words + ".part", words, true);
+            else File.Delete(words);
+            if (report.Codes > 0) File.Move(codes + ".part", codes, true);
+            else File.Delete(codes);
+            File.Delete(words + OffExt);
+            File.Delete(codes + OffExt);
+            return (name, report);
+        }
+        finally
+        {
+            File.Delete(words + ".part");
+            File.Delete(codes + ".part");
+        }
     }
 
     internal static string SafeName(string file)

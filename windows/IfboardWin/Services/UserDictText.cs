@@ -2,187 +2,74 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.IO;
 using System.Text;
-using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 
 namespace IfboardWin.Services;
 
-/// <summary>
-/// 认各种来源的词库文本，规则与安卓端 ifboard/UserDictText.kt 一致（改一边要改另一边）。
-/// 网上的词库写法很多：「词 pin'yin 词频」「词&lt;Tab&gt;pin yin&lt;Tab&gt;词频」「'pin'yin 词」、Rime 的 .dict.yaml、
-/// 只有词没有拼音的词表。都整理成「词 + 一个个音节」。
-/// 编码不是拼音的（音形、五笔码表）和别家输入法的自定义短语（「aaod=1,腌」「aaod,1=腌」）单独交出去，按原来的编码打。
-/// </summary>
-public sealed partial class UserDictText
+/// <summary>字表索引由 Rust 持有，按文件分批转换文本。文件解码、搜狗格式和落盘仍由 Windows 处理。</summary>
+public sealed class UserDictText : SafeHandleZeroOrMinusOneIsInvalid
 {
-    public sealed record Entry(string Word, IReadOnlyList<string> Syllables);
-
-    /// <summary>要按原样打出 Code 才出来的字词。Position 是词库指定的候选位置，没写为 0</summary>
     public sealed record Coded(string Code, string Text, int Position, double Weight = 0);
-
-    /// <param name="Words">能用的拼音词数</param>
-    /// <param name="Bad">编码认不出来的条数</param>
-    /// <param name="Codes">自带编码的字词数</param>
     public sealed record Report(int Words, int Bad, int Codes);
 
-    private const int MaxPhrase = 200;
-    private readonly Dictionary<int, string> _readings;
-    private readonly HashSet<string> _valid;
+    private UserDictText(IntPtr dict) : base(true) => SetHandle(dict);
 
-    private UserDictText(Dictionary<int, string> readings, IEnumerable<string> syllables)
-    {
-        _readings = readings;
-        // 不带元音的「音节」（m、ng 等）两边引擎认法不同，不用
-        _valid = syllables.Where(s => s.AsSpan().IndexOfAny("aeiouv") >= 0).ToHashSet(StringComparer.Ordinal);
-    }
-
-    /// <summary>从雾凇字表读「字 → 最常用的读音」和全部音节</summary>
     public static UserDictText From(IEnumerable<string> charTable)
     {
-        var best = new Dictionary<int, (string Code, long Weight)>();
-        var syllables = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var line in charTable)
+        var table = Encoding.UTF8.GetBytes(string.Join('\n', charTable));
+        if (IfboardCore.NewDictionary(table, (nuint)table.Length, out var dict) != 0)
+            throw new InvalidDataException("无法读取雾凇字表");
+
+        return new UserDictText(dict);
+    }
+
+    protected override bool ReleaseHandle()
+    {
+        IfboardCore.FreeDictionary(handle);
+        return true;
+    }
+
+    internal Report Convert(IEnumerable<string> lines, TextWriter words, TextWriter codes, int batchChars = 65536)
+    {
+        var state = new IfboardCore.Session();
+        var batch = new StringBuilder();
+
+        void Flush()
         {
-            var cols = line.Split('\t');
-            if (cols.Length < 2 || !IsWord(cols[0]) || Length(cols[0]) != 1) continue;
-            var code = cols[1].Trim();
-            var weight = cols.Length > 2 && long.TryParse(cols[2].Trim(), out var w) ? w : 0;
-            syllables.Add(code);
-            var cp = char.ConvertToUtf32(cols[0], 0);
-            if (!best.TryGetValue(cp, out var old) || weight > old.Weight) best[cp] = (code, weight);
-        }
-        return new UserDictText(best.ToDictionary(p => p.Key, p => p.Value.Code), syllables);
-    }
+            var input = Encoding.UTF8.GetBytes(batch.ToString());
+            batch.Clear();
+            if (IfboardCore.ConvertDictionary(this, ref state, input, (nuint)input.Length, out var w, out var c) != 0)
+                throw new InvalidDataException("无法解析词库");
 
-    private string? Fix(string raw)
-    {
-        var s = raw.ToLowerInvariant().Replace("ü", "v").Replace("u:", "v").TrimEnd('0', '1', '2', '3', '4', '5');
-        if (_valid.Contains(s)) return s;
-        return s switch { "lue" => "lve", "nue" => "nve", _ => null };
-    }
-
-    /// <summary>没有分隔的「nihao」：按字数切成一个个音节</summary>
-    private List<string>? Split(string code, int count)
-    {
-        if (count == 0) return code.Length == 0 ? [] : null;
-        for (var n = Math.Min(6, code.Length); n >= 1; n--)
-        {
-            if (Fix(code[..n]) is not { } head) continue;
-            if (Split(code[n..], count - 1) is { } rest) return [head, .. rest];
-        }
-        return null;
-    }
-
-    private List<string>? ParseCode(List<string> tokens, int chars)
-    {
-        var parts = tokens.SelectMany(t => t.Split('\'')).Where(t => t.Length > 0).ToList();
-        if (parts.Count == 0) return null;
-        if (parts.Count == chars)
-        {
-            var fixedParts = parts.Select(Fix).ToList();
-            return fixedParts.Contains(null) ? null : fixedParts.ConvertAll(p => p!);
-        }
-        return parts.Count == 1 ? Split(parts[0].ToLowerInvariant(), chars) : null;
-    }
-
-    private List<string>? Guess(string word)
-    {
-        var result = new List<string>();
-        foreach (var r in word.EnumerateRunes())
-        {
-            if (!_readings.TryGetValue(r.Value, out var py) || !_valid.Contains(py)) return null;
-            result.Add(py);
-        }
-        return result;
-    }
-
-    private static string[] Tokens(string line) =>
-        line.Split([' ', '\t', ',', '\u00A0', '\u3000', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-
-    /// <summary>一行里没有能认的词返回 null；有词但编码不是拼音，音节为空</summary>
-    public Entry? ParseLine(string line)
-    {
-        var tokens = Tokens(line);
-        var at = Array.FindIndex(tokens, IsWord);
-        if (at < 0) return null;
-        var word = tokens[at];
-        // 数字（词频，可能写成 1e-05）不是编码
-        var codes = tokens.Where((t, i) => i != at && (char.IsLetter(t[0]) || t[0] == '\'') && t.All(c => c <= 0x2E80)).ToList();
-        return new Entry(word, (codes.Count == 0 ? Guess(word) : ParseCode(codes, Length(word))) ?? []);
-    }
-
-    /// <summary>编码不是拼音的一行：「腌 aaod 100」「aaod 腌 腌臜」</summary>
-    private static List<Coded> ParseTable(string line)
-    {
-        var tokens = Tokens(line);
-        var codes = tokens.Where(t => TableCode().IsMatch(t)).ToList();
-        if (codes.Count != 1) return [];
-        var code = codes[0].ToLowerInvariant();
-        if (tokens.Any(t => !t.Any(char.IsDigit) && !IsWord(t) && !t.Equals(code, StringComparison.OrdinalIgnoreCase))) return [];
-        var number = tokens.LastOrDefault(t => char.IsDigit(t[0]));
-        var weight = double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out var w) ? w : 0;
-        return tokens.Where(IsWord).Select(t => new Coded(code, t, 0, weight)).ToList();
-    }
-
-    /// <summary>逐行整理：拼音词交给 sink，自带编码的交给 codeSink</summary>
-    public Report Convert(IEnumerable<string> lines, Action<Coded> codeSink, Action<Entry> sink)
-    {
-        int ok = 0, codes = 0, bad = 0, i = -1;
-        var header = false;
-        foreach (var raw in lines)
-        {
-            i++;
-            var line = raw.TrimStart('\uFEFF').TrimEnd();
-            // Rime 词典开头的 --- … ... 是说明，不是词
-            if (line == "---" && i < 200) header = true;
-            else if (line == "...") header = false;
-            else if (!header && line.Length > 0 && line[0] != '#' && line[0] != ';')
+            try
             {
-                if (ParsePhrase(line) is { } phrase)
+                words.Write(w.Text());
+                foreach (var line in c.Text().Split('\n', StringSplitOptions.RemoveEmptyEntries))
                 {
-                    codes++;
-                    codeSink(phrase);
-                    continue;
-                }
-                if (ParseLine(line) is not { } entry) continue;
-                if (entry.Syllables.Count == 0)
-                {
-                    var table = ParseTable(line);
-                    if (table.Count == 0) bad++;
-                    codes += table.Count;
-                    table.ForEach(codeSink);
-                }
-                else
-                {
-                    ok++;
-                    sink(entry);
+                    var fields = line.Split('\t', 4);
+                    var weight = double.TryParse(fields[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : 0;
+                    codes.Write(CodeLine(new Coded(fields[0], fields[3], int.Parse(fields[1], CultureInfo.InvariantCulture), weight)));
+                    codes.Write('\n');
                 }
             }
+            finally
+            {
+                IfboardCore.Free(ref w);
+                IfboardCore.Free(ref c);
+            }
         }
-        return new Report(ok, bad, codes);
+
+        foreach (var line in lines)
+        {
+            batch.Append(line).Append('\n');
+            if (batch.Length >= batchChars) Flush();
+        }
+        if (batch.Length != 0) Flush();
+
+        return new Report(checked((int)state.Words), checked((int)state.Bad), checked((int)state.Codes));
     }
 
-    /// <summary>自定义短语里的一行。内容可以是任何文字；#$ 开头的是对方输入法的函数，用不了</summary>
-    public static Coded? ParsePhrase(string line)
-    {
-        if (!line.Contains('=')) return null;
-        var m = CodeFirstPhrase().Match(line);
-        if (!m.Success) m = SogouPhrase().Match(line);
-        if (!m.Success) return null;
-        var text = m.Groups[3].Value;
-        if (text.StartsWith("#$", StringComparison.Ordinal) || text.Length > MaxPhrase || text.Contains('\t')) return null;
-        return new Coded(m.Groups[1].Value.ToLowerInvariant(), text.TrimEnd(), int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture));
-    }
-
-    /// <summary>存在词库旁边的那份：「编码&lt;Tab&gt;位置&lt;Tab&gt;词频&lt;Tab&gt;内容」</summary>
     public static string CodeLine(Coded c) => string.Create(CultureInfo.InvariantCulture, $"{c.Code}\t{c.Position}\t{c.Weight}\t{c.Text}");
-
-    private static int Length(string s) => s.EnumerateRunes().Count();
-
-    private static bool IsHan(int c) =>
-        c is >= 0x4E00 and <= 0x9FFF or >= 0x3400 and <= 0x4DBF or >= 0x20000 and <= 0x3FFFF or >= 0xF900 and <= 0xFAFF or 0x3005 or 0x3007;
-
-    /// <summary>全是汉字的才算词</summary>
-    internal static bool IsWord(string s) => s.Length > 0 && s.EnumerateRunes().All(r => IsHan(r.Value));
 
     /// <summary>老词库常是 GBK 或 UTF-16，按内容认编码</summary>
     public static string Decode(byte[] bytes)
@@ -260,15 +147,4 @@ public sealed partial class UserDictText
         }
         return lines;
     }
-
-    /// <summary>码表里的编码：一串不分隔的字母，五笔、音形最多也就几码</summary>
-    [GeneratedRegex("^[A-Za-z;]{1,8}$")]
-    private static partial Regex TableCode();
-
-    // 百度、小鹤、手心等「编码=位置,内容」；搜狗「编码,位置=内容」
-    [GeneratedRegex(@"^\s*([A-Za-z][A-Za-z0-9;']{0,31})\s*=\s*([0-9]{1,3})\s*[,，]\s*(\S.*)$")]
-    private static partial Regex CodeFirstPhrase();
-
-    [GeneratedRegex(@"^\s*([A-Za-z][A-Za-z0-9;']{0,31})\s*[,，]\s*([0-9]{1,3})\s*=\s*(\S.*)$")]
-    private static partial Regex SogouPhrase();
 }

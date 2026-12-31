@@ -10,17 +10,18 @@ namespace IfboardWin.Tests;
 public class UserDictTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("ifbdict").FullName;
-    private static readonly UserDictText T = UserDictText.From(
-        ["你\tni\t100", "好\thao\t90", "好\thao4\t1", "西\txi\t5", "安\tan\t5", "先\txian\t9", "绿\tlv\t3", "略\tlve\t3", "嗯\tng\t3"]);
+    private static string Data(string name) => Path.Combine(AppContext.BaseDirectory, "user_dict", name);
+    private readonly UserDictText T = UserDictText.From(File.ReadLines(Data("characters.tsv")));
 
-    public void Dispose() => Directory.Delete(_dir, true);
-
-    private static string? Read(string line) => T.ParseLine(line) is { } e ? e.Word + "|" + string.Join(' ', e.Syllables) : null;
+    public void Dispose()
+    {
+        T.Dispose();
+        Directory.Delete(_dir, true);
+    }
 
     [Fact]
     public void SharedCodeTables()
     {
-        static string Data(string name) => Path.Combine(AppContext.BaseDirectory, "user_dict", name);
         var numbers = CodeTable.FromFiles([Data("numbers.codes")], "auto");
         Assert.Equal(8, numbers.Count);
         Assert.Equal(File.ReadAllBytes(Data("windows.txt")), numbers.Bytes);
@@ -112,34 +113,57 @@ public class UserDictTests : IDisposable
     }
 
     [Theory]
-    [InlineData("你好 ni'hao 1000")]
-    [InlineData("你好\tni hao\t5")]
-    [InlineData("'ni'hao 你好")]
-    [InlineData("你好 nihao")]
-    [InlineData("你好,ni hao,3")]
-    [InlineData("你好")]
-    [InlineData("你好\tNi Hao\t1e-05")]
-    [InlineData("你好 ni3 hao3")]
-    public void ReadsTheUsualFormats(string line) => Assert.Equal("你好|ni hao", Read(line));
-
-    [Fact]
-    public void FixesSpelling()
+    [InlineData(1)]
+    [InlineData(40)]
+    [InlineData(65536)]
+    public void SharedImportKeepsRowsAndCounts(int batchChars)
     {
-        Assert.Equal("西安|xi an", Read("西安 xian 1"));
-        Assert.Equal("绿|lv", Read("绿 lü"));
-        Assert.Equal("略|lve", Read("略 lue"));
+        using var words = new StringWriter();
+        using var codes = new StringWriter();
+        var report = T.Convert(File.ReadLines(Data("import.txt")), words, codes, batchChars);
+        Assert.Equal(new UserDictText.Report(12, 1, 6), report);
+        Assert.Equal(File.ReadAllText(Data("words.tsv")), words.ToString());
+        Assert.Equal(File.ReadAllText(Data("parsed.codes")), codes.ToString());
     }
 
     [Fact]
-    public void ShapeCodesKeepTheirCode()
+    public void FailedReplacementLeavesDisabledFilesAlone()
     {
-        var words = new List<UserDictText.Entry>();
-        var codes = new List<UserDictText.Coded>();
-        var r = T.Convert(["你 nirx", "好\thcnz\t20", "xifk 西 先", "你 ni'xx'y"], codes.Add, words.Add);
-        Assert.Empty(words);
-        Assert.Equal((4, 1), (r.Codes, r.Bad));
-        Assert.Equal(["nirx你", "hcnz好", "xifk西", "xifk先"], codes.Select(c => c.Code + c.Text));
-        Assert.Equal(20, codes[1].Weight);
+        var file = Path.Combine(_dir, "词库.txt");
+        var store = Path.Combine(_dir, "store");
+        File.WriteAllText(file, "你好\nx=1,短语");
+        var (name, _) = UserDictService.Import(file, store, T);
+        UserDictService.SetEnabled(name, false, store);
+
+        foreach (var (text, message) in new[] { ("", "文件里没有找到词"), ("你 ni'xx'y", "认不出这份词库的编码") })
+        {
+            File.WriteAllText(file, text);
+            Assert.Equal(message, Assert.Throws<InvalidDataException>(() => UserDictService.Import(file, store, T)).Message);
+            Assert.Equal(new UserDictService.Dict(name, false, 1, 1), UserDictService.List(store).Single());
+            Assert.Empty(Directory.GetFiles(store, "*.part"));
+        }
+
+        File.WriteAllText(file, "好 hcnz 5.5");
+        UserDictService.Import(file, store, T);
+        Assert.Equal(["词库.codes"], Directory.GetFiles(store).Select(Path.GetFileName));
+        Assert.Equal("hcnz\t0\t5.5\t好\n", File.ReadAllText(Path.Combine(store, "词库.codes")));
+    }
+
+    [Fact]
+    public void NativeErrorsAreNotEmptyImports()
+    {
+        var session = new IfboardCore.Session();
+        Assert.NotEqual(0, IfboardCore.ConvertDictionary(T, ref session, [0xff], 1, out _, out _));
+        Assert.Equal(0u, session.Lines);
+        using var words = new StringWriter();
+        Assert.Throws<OperationCanceledException>(() => T.Convert(Interrupted(), words, TextWriter.Null, 1));
+        Assert.Equal(1, T.Convert(["你好"], words, TextWriter.Null).Words);
+
+        static IEnumerable<string> Interrupted()
+        {
+            yield return "---";
+            throw new OperationCanceledException();
+        }
     }
 
     [Fact]
@@ -188,6 +212,17 @@ public class UserDictTests : IDisposable
             .. U(1), .. U(4), .. U(0), .. U(1), .. S("你好"), .. U(2), 9, 9];
         Assert.Equal(["你好\tni hao"], UserDictText.ReadScel(all));
         Assert.Throws<InvalidDataException>(() => UserDictText.ReadScel(all[..^4]));
+
+        byte[] noTable = [.. d, 0, 0, 0, 0, .. U(1), .. U(0), .. S("你好"), .. U(0)];
+        Assert.Equal(["你好"], UserDictText.ReadScel(noTable));
+        var file = Path.Combine(_dir, "词库.scel");
+        var store = Path.Combine(_dir, "store");
+        File.WriteAllBytes(file, noTable);
+        using (var f = File.OpenWrite(file)) f.SetLength(200L << 20);
+        Assert.Equal(1, UserDictService.Import(file, store, T).Report.Words);
+        Assert.Equal("你好\tni hao\n", File.ReadAllText(Path.Combine(store, "词库.txt")));
+        using (var f = File.OpenWrite(file)) f.SetLength((200L << 20) + 1);
+        Assert.Equal("文件太大了，不像是词库", Assert.Throws<InvalidDataException>(() => UserDictService.Import(file, store, T)).Message);
     }
 
     [Fact]
@@ -196,6 +231,8 @@ public class UserDictTests : IDisposable
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         Assert.Equal("你好", UserDictText.Decode(Encoding.GetEncoding("GBK").GetBytes("你好")));
         Assert.Equal("你好", UserDictText.Decode(Encoding.UTF8.GetBytes("你好")));
+        Assert.Equal("𠀀", UserDictText.Decode(Encoding.GetEncoding("GB18030").GetBytes("𠀀")));
+        Assert.Equal("你好", UserDictText.Decode([0xfe, 0xff, .. Encoding.BigEndianUnicode.GetBytes("你好")]));
     }
 
     [Fact]

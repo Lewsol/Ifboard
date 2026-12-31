@@ -17,6 +17,7 @@ import org.fcitx.fcitx5.android.data.pinyin.PinyinDictManager
 import org.fcitx.fcitx5.android.data.pinyin.dict.LibIMEDictionary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
@@ -27,6 +28,8 @@ class CodeCandidatesTest {
     fun fullCodeAndPlacement() = runBlocking {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val table = File(RimeSchemas.userDir(ctx), "ifb_codes.txt")
+        // 分包可能包含共享字表，但没有当前 ABI 的 Rime 插件。
+        assumeTrue(File(ctx.applicationInfo.nativeLibraryDir, "librime.so").isFile)
         assumeTrue(ctx.assets.list("usr/share/rime-data").orEmpty().contains("rime_ice.schema.yaml"))
         assumeTrue(!table.exists() && PinyinDictManager.listDictionaries().none { it is LibIMEDictionary })
 
@@ -63,6 +66,10 @@ class CodeCandidatesTest {
 
                     try {
                         rebuild(true)
+                        val pack = File(RimeSchemas.userDir(ctx), "ifb_user.dict.yaml").readLines()
+                        assertEquals("name: ifb_user", pack[2])
+                        assertTrue(pack[3].matches(Regex("version: \"[0-9]+\"")))
+                        assertEquals(listOf("sort: by_weight", "...", "你好\tni hao\t1000"), pack.drop(4))
                         for (place in listOf("auto", "second", "first")) {
                             prefs.edit { putString(UserDicts.PREF_PLACE, place) }
                             UserDicts.placeChanged(ctx)

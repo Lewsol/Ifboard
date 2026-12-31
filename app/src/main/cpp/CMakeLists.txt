@@ -88,6 +88,7 @@ add_custom_target(ifboard_rust
         BYPRODUCTS "${core_archive}"
         DEPENDS "${core_dir}/Cargo.toml" "${core_dir}/Cargo.lock" "${core_dir}/rust-toolchain.toml"
                 "${core_dir}/src/lib.rs" "${core_dir}/src/codes.rs" "${core_dir}/src/ffi.rs"
+                "${core_dir}/src/dict.rs" "${core_dir}/src/pins.rs"
         VERBATIM)
 
 add_library(ifboard_core SHARED codes.cpp)
