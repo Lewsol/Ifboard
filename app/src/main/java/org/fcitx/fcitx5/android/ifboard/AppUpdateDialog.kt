@@ -15,7 +15,10 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -37,13 +40,14 @@ import java.util.UUID
 
 class AppUpdateDialog : DialogFragment() {
     private val release by lazy { requireArguments().parcelable<IfboardSync.Release>("release")!! }
+    private lateinit var message: TextView
     private lateinit var progress: ProgressBar
     private var download: Job? = null
     private val permission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (canInstall()) {
             downloadApk()
         } else {
-            (requireDialog() as AlertDialog).setMessage("尚未允许 Ifboard 安装应用。授权后才能继续更新。")
+            message.text = "尚未允许 Ifboard 安装应用。授权后才能继续更新。"
         }
     }
 
@@ -52,24 +56,44 @@ class AppUpdateDialog : DialogFragment() {
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val ctx = requireContext()
+        val palette = WarmPaperUi.palette(ctx)
+        val margin = WarmPaperUi.dp(ctx, 24f)
+        val details = buildList {
+            if (!release.canDownload) {
+                add("安装包缺少有效的大小或 SHA-256，无法在应用内安装。请查看发布页。")
+            } else if (!canInstall()) {
+                add("首次更新需要在系统设置中允许 Ifboard 安装应用，返回后开始下载。")
+            }
+            if (release.notes.isNotBlank()) add(UpdateUi.formatReleaseNotes(release.notes))
+        }
+
+        message = TextView(ctx).apply {
+            text = details.joinToString("\n\n")
+            textSize = 14.5f
+            setTextColor(palette.textSecondary)
+            setLineSpacing(WarmPaperUi.dpf(ctx, 2f), 1.05f)
+        }
         progress = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
             visibility = View.GONE
         }
-        val message = buildString {
-            append("当前版本 ${BuildConfig.VERSION_NAME}   ·   ${UpdateUi.formatSize(release.size)}")
-            if (!release.canDownload) {
-                append("\n\n安装包缺少有效的大小或 SHA-256，无法在应用内安装。请查看发布页。")
-            } else if (!canInstall()) {
-                append("\n\n首次更新需要在系统设置中允许 Ifboard 安装应用，返回后开始下载。")
-            }
-            if (release.notes.isNotBlank()) append("\n\n").append(UpdateUi.formatReleaseNotes(release.notes))
+
+        // 只用一个内容面板，让弹窗先给按钮留出空间，再把剩余高度分给可滚动的说明。
+        val content = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(margin, 0, margin, 0)
+            addView(TextView(ctx).apply {
+                text = "当前版本 ${BuildConfig.VERSION_NAME}   ·   ${UpdateUi.formatSize(release.size)}"
+                textSize = 14.5f
+                setTextColor(palette.text)
+                setPadding(0, 0, 0, WarmPaperUi.dp(ctx, 12f))
+            })
+            addView(progress)
+            addView(ScrollView(ctx).apply { addView(message) })
         }
-        val margin = WarmPaperUi.dp(ctx, 24f)
-        progress.setPadding(margin, 0, margin, 0)
+
         return AlertDialog.Builder(ctx)
             .setTitle("发现新版本 ${release.version}")
-            .setMessage(message)
-            .setView(progress)
+            .setView(content)
             .setNegativeButton("以后再说", null)
             .setNeutralButton("发布页") { _, _ ->
                 try {
@@ -96,7 +120,7 @@ class AppUpdateDialog : DialogFragment() {
                     val pkg = Uri.fromParts("package", requireContext().packageName, null)
                     permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkg))
                 } catch (_: ActivityNotFoundException) {
-                    alert.setMessage("无法打开授权页面，请在系统设置中允许 Ifboard 安装应用。")
+                    message.text = "无法打开授权页面，请在系统设置中允许 Ifboard 安装应用。"
                 }
             }
         }
@@ -114,7 +138,7 @@ class AppUpdateDialog : DialogFragment() {
             cancel.text = "取消下载"
             progress.visibility = View.VISIBLE
             progress.progress = 0
-            alert.setMessage("正在连接 GitHub…")
+            message.text = "正在连接 GitHub…"
 
             download = lifecycleScope.launch {
                 val dir = File(ctx.cacheDir, "app_updates")
@@ -125,10 +149,8 @@ class AppUpdateDialog : DialogFragment() {
                     ModelDownload.fetch(release.apkUrl, apk, release.size, release.sha256) { done ->
                         launch(Dispatchers.Main) {
                             progress.progress = (done * 100 / release.size).toInt()
-                            alert.setMessage(
-                                if (done == release.size) "正在校验安装包…"
-                                else "正在下载 ${progress.progress}%   ·   ${UpdateUi.formatSize(done)} / ${UpdateUi.formatSize(release.size)}"
-                            )
+                            message.text = if (done == release.size) "正在校验安装包…"
+                            else "正在下载 ${progress.progress}%   ·   ${UpdateUi.formatSize(done)} / ${UpdateUi.formatSize(release.size)}"
                         }
                     }
                     withContext(Dispatchers.IO) { verifyApk(ctx, apk) }
@@ -146,11 +168,11 @@ class AppUpdateDialog : DialogFragment() {
                     throw e
                 } catch (e: Exception) {
                     progress.visibility = View.GONE
-                    alert.setMessage(when (e) {
+                    message.text = when (e) {
                         is ActivityNotFoundException -> "无法打开系统安装程序，请从发布页下载安装。"
                         is SecurityException -> "系统不允许安装，请检查安装应用权限。"
                         else -> e.message ?: "更新失败，请重试。"
-                    })
+                    }
                     update.text = "重试"
                     update.visibility = View.VISIBLE
                     page.visibility = View.VISIBLE
