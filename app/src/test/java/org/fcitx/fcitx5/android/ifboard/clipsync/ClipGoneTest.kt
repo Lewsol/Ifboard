@@ -57,6 +57,15 @@ class ClipGoneTest {
     }
 
     @Test
+    fun oldArchiveKeepsLastTimestampAtFirstPosition() {
+        val x = ClipGone.key(a)
+        val y = ClipGone.key(b)
+        val gone = ClipGone("$x:100,$y:150,$x:200", 300)
+        assertEquals("$x:200,$y:150", gone.encode())
+        assertTrue(gone.covers(a, 150))
+    }
+
+    @Test
     fun keepsOnlyTheLatestFew() {
         val g = ClipGone(now = t0)
         fun hash(i: Int) = "%032x".format(i).padEnd(64, '0')

@@ -61,6 +61,15 @@ public class ClipGoneTests
     }
 
     [Fact]
+    public void OldArchiveKeepsDuplicatesAndChecksFirstTimestamp()
+    {
+        var saved = $"{ClipGone.Key(A)}:100,{ClipGone.Key(B)}:150,{ClipGone.Key(A)}:200";
+        var gone = new ClipGone(saved, 300);
+        Assert.Equal(saved, gone.Encode());
+        Assert.False(gone.Covers(A, 150));
+    }
+
+    [Fact]
     public void KeepsOnlyTheLatestFew()
     {
         var g = new ClipGone(null, T0);

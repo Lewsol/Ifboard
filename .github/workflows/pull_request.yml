@@ -35,7 +35,7 @@ jobs:
       - name: Setup Android environment
         uses: android-actions/setup-android@v4
 
-      - name: Check shared code tables
+      - name: Check shared Rust core
         working-directory: ifboard/core
         shell: bash
         run: |
@@ -43,6 +43,14 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
           rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+
+      - name: Check pin documents against ios-port
+        if: matrix.os == 'macos-26'
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/Wlaina/Ifboard/17f5a35807a2193d7f0ca1d698a31c488e4c8eb2/ios/Shared/PinDoc.swift -o "$RUNNER_TEMP/PinDoc.swift"
+          test "$(git hash-object "$RUNNER_TEMP/PinDoc.swift")" = 246a4558bb4ce6dd87ef86a198cc395354bc8910
+          swiftc "$RUNNER_TEMP/PinDoc.swift" ifboard/core/tests/ios/main.swift -o "$RUNNER_TEMP/check-pins"
+          "$RUNNER_TEMP/check-pins"
 
       - name: Setup .NET 8
         if: runner.os == 'Windows'
@@ -86,7 +94,7 @@ jobs:
       - name: Build Release APK
         shell: bash
         run: |
-          ./gradlew :app:testDebugUnitTest --tests "*UserDictTextTest"
+          ./gradlew :app:testDebugUnitTest --tests "*UserDictTextTest" --tests "*PinDocTest" --tests "*ClipGoneTest"
           ./gradlew :app:assembleRelease
           ./gradlew :assembleReleasePlugins
 
