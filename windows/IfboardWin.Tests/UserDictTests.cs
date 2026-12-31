@@ -149,6 +149,54 @@ public class UserDictTests : IDisposable
         Assert.Equal("hcnz\t0\t5.5\t好\n", File.ReadAllText(Path.Combine(store, "词库.codes")));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LockedCodesKeepBothFilesAndEnabledState(bool enabled)
+    {
+        var file = Path.Combine(_dir, "词库.txt");
+        var store = Path.Combine(_dir, "store");
+        File.WriteAllText(file, "你\nx=1,旧短语");
+        var (name, _) = UserDictService.Import(file, store, T);
+        if (!enabled) UserDictService.SetEnabled(name, false, store);
+
+        var suffix = enabled ? "" : ".off";
+        var codes = Path.Combine(store, "词库.codes" + suffix);
+        File.WriteAllText(file, enabled ? "好" : "好\nx=1,新短语");
+        using (File.OpenRead(codes))
+            Assert.Throws<IOException>(() => UserDictService.Import(file, store, T));
+
+        Assert.Equal(new UserDictService.Dict(name, enabled, 1, 1), UserDictService.List(store).Single());
+        Assert.Equal("你\tni\n", File.ReadAllText(Path.Combine(store, "词库.txt" + suffix)));
+        Assert.Equal("x\t1\t0\t旧短语\n", File.ReadAllText(codes));
+        Assert.Equal(2, Directory.GetFiles(store).Length);
+
+        UserDictService.Rebuild(store, _dir, "auto");
+        Assert.Equal(enabled, File.Exists(Path.Combine(_dir, "ifb_user.dict.yaml")));
+        Assert.Equal(enabled, File.Exists(Path.Combine(_dir, "ifb_codes.txt")));
+    }
+
+    [Fact]
+    public void ReadOnlyDisabledFileCannotBeReplacedByRenaming()
+    {
+        var file = Path.Combine(_dir, "词库.txt");
+        var store = Directory.CreateDirectory(Path.Combine(_dir, "store")).FullName;
+        var old = new FileInfo(Path.Combine(store, "词库.txt.off"));
+        File.WriteAllText(old.FullName, "你\tni\n");
+        File.WriteAllText(file, "好");
+
+        old.IsReadOnly = true;
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => UserDictService.Import(file, store, T));
+            Assert.Equal([old.FullName], Directory.GetFiles(store));
+        }
+        finally
+        {
+            old.IsReadOnly = false;
+        }
+    }
+
     [Fact]
     public void NativeErrorsAreNotEmptyImports()
     {

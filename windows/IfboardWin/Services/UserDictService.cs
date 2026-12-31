@@ -140,12 +140,21 @@ public static class UserDictService
             if (report.Words == 0 && report.Codes == 0)
                 throw new InvalidDataException(report.Bad > 0 ? "认不出这份词库的编码" : "文件里没有找到词");
 
-            if (report.Words > 0) File.Move(words + ".part", words, true);
-            else File.Delete(words);
-            if (report.Codes > 0) File.Move(codes + ".part", codes, true);
-            else File.Delete(codes);
-            File.Delete(words + OffExt);
-            File.Delete(codes + OffExt);
+            // Windows 允许重命名只读文件，但提交时无法删除它的备份。
+            foreach (var path in new[] { words, codes, words + OffExt, codes + OffExt })
+                if (new FileInfo(path) is { Exists: true, IsReadOnly: true })
+                    throw new UnauthorizedAccessException($"词库文件只读：{Path.GetFileName(path)}");
+
+            using var swap = new SafeFileReplacer.FileSwapSession();
+            if (report.Words > 0) swap.StageMove(words + ".part", words);
+            else swap.StageDelete(words);
+            if (report.Codes > 0) swap.StageMove(codes + ".part", codes);
+            else swap.StageDelete(codes);
+            swap.StageDelete(words + OffExt);
+            swap.StageDelete(codes + OffExt);
+
+            swap.Apply();
+            swap.Commit();
             return (name, report);
         }
         finally
