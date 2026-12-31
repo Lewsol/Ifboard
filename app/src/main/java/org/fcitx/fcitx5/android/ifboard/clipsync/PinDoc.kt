@@ -17,6 +17,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import org.fcitx.fcitx5.android.ifboard.NativeCore
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.MessageDigest
 
 class PinDoc(val items: Map<String, Record> = emptyMap()) {
@@ -37,14 +40,33 @@ class PinDoc(val items: Map<String, Record> = emptyMap()) {
 
         fun syncable(text: String) = text.isNotEmpty() && text.toByteArray(Charsets.UTF_8).size <= MAX_TEXT_BYTES
 
-        /** 逐条取较新的；时间相同时固定优先。过期的记号顺便丢掉 */
-        fun merge(a: PinDoc, b: PinDoc, nowMs: Long): PinDoc {
-            val out = HashMap(a.items)
-            for ((k, rb) in b.items) {
-                val ra = out[k]
-                if (ra == null || rb.ts > ra.ts || (rb.ts == ra.ts && rb.pinned && !ra.pinned)) out[k] = rb
+        // 只传键和状态。返回的下标指向原记录，不复制或重新解码正文。
+        private fun metadata(entries: Collection<Map.Entry<String, Record>>): ByteArray {
+            val encoded = entries.map { (key, record) -> key.toByteArray() to record }
+            val bytes = ByteBuffer.allocate(encoded.sumOf { 14 + it.first.size }).order(ByteOrder.LITTLE_ENDIAN)
+            for ((key, record) in encoded) {
+                bytes.putInt(key.size).put(key).putLong(record.ts)
+                bytes.put(if (record.pinned) 1 else 0)
+                bytes.put(if (record.deleted) 1 else 0)
             }
-            return PinDoc(out.filterValues { it.pinned || nowMs - it.ts < TOMBSTONE_MS })
+
+            return bytes.array()
+        }
+
+        fun merge(a: PinDoc, b: PinDoc, nowMs: Long): PinDoc {
+            val entries = buildList(a.items.size + b.items.size) {
+                addAll(a.items.entries)
+                addAll(b.items.entries)
+            }
+
+            val result = NativeCore.mergePins(metadata(entries), nowMs) ?: error("无法合并固定条目")
+            val indices = ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN)
+            val out = HashMap<String, Record>(result.size / Int.SIZE_BYTES)
+            while (indices.hasRemaining()) {
+                val (key, record) = entries[indices.int]
+                out[key] = record
+            }
+            return PinDoc(out)
         }
 
         fun decode(bytes: ByteArray?): PinDoc? = runCatching {
@@ -91,9 +113,7 @@ class PinDoc(val items: Map<String, Record> = emptyMap()) {
 
     /** 两台设备连上时先比这个，一样就不用再发整份 */
     val digest: String by lazy {
-        sha(items.toSortedMap().map { (k, r) ->
-            "$k|${if (r.pinned) 1 else 0}|${if (r.deleted) 1 else 0}|${r.ts}"
-        }.joinToString("\n").toByteArray(Charsets.UTF_8)).take(16)
+        NativeCore.pinsDigest(metadata(items.entries))?.decodeToString() ?: error("无法计算固定条目摘要")
     }
 
     fun encode(): ByteArray = buildJsonObject {

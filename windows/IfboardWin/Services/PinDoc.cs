@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -52,22 +55,71 @@ public sealed class PinDoc
             : this;
     }
 
-    /// <summary>逐条取较新的；时间相同时固定优先。过期的记号顺便丢掉</summary>
+    // 正文始终留在原记录中，只跨语言传递合并和摘要需要的字段。
+    private static byte[] Metadata(IReadOnlyCollection<KeyValuePair<string, Record>> entries)
+    {
+        var data = new byte[entries.Sum(e => 14 + Encoding.UTF8.GetByteCount(e.Key))];
+        var dest = data.AsSpan();
+        foreach (var (key, record) in entries)
+        {
+            var length = Encoding.UTF8.GetBytes(key, dest[4..]);
+            BinaryPrimitives.WriteInt32LittleEndian(dest, length);
+            dest = dest[(4 + length)..];
+            BinaryPrimitives.WriteInt64LittleEndian(dest, record.Ts);
+            dest[8] = (byte)(record.Pinned ? 1 : 0);
+            dest[9] = (byte)(record.Deleted ? 1 : 0);
+            dest = dest[10..];
+        }
+
+        return data;
+    }
+
     public static PinDoc Merge(PinDoc a, PinDoc b, long nowMs)
     {
-        var o = new Dictionary<string, Record>(a.Items);
-        foreach (var (k, rb) in b.Items)
+        var entries = a.Items.Concat(b.Items).ToArray();
+        var input = Metadata(entries);
+        if (IfboardCore.MergePins(input, (nuint)input.Length, nowMs, out var indices) != 0)
+            throw new InvalidDataException("无法合并固定条目");
+
+        try
         {
-            if (!o.TryGetValue(k, out var ra) || rb.Ts > ra.Ts || (rb.Ts == ra.Ts && rb.Pinned && !ra.Pinned)) o[k] = rb;
+            var count = checked((int)indices.Count);
+            var items = new Dictionary<string, Record>(count);
+            for (int i = 0; i < count; i++)
+            {
+                var (key, record) = entries[Marshal.ReadInt32(indices.Data, i * 4)];
+                items.Add(key, record);
+            }
+            return new PinDoc(items);
         }
-        return new PinDoc(o.Where(kv => kv.Value.Pinned || nowMs - kv.Value.Ts < TombstoneMs).ToDictionary());
+        finally
+        {
+            IfboardCore.Free(ref indices);
+        }
     }
 
     private string? _digest;
 
     /// <summary>两台设备连上时先比这个，一样就不用再发整份</summary>
-    public string Digest => _digest ??= Sha(string.Join("\n", Items.OrderBy(kv => kv.Key, StringComparer.Ordinal)
-        .Select(kv => $"{kv.Key}|{(kv.Value.Pinned ? 1 : 0)}|{(kv.Value.Deleted ? 1 : 0)}|{kv.Value.Ts}")))[..16];
+    public string Digest
+    {
+        get
+        {
+            if (_digest != null) return _digest;
+            var input = Metadata(Items);
+            if (IfboardCore.PinsDigest(input, (nuint)input.Length, out var result) != 0)
+                throw new InvalidDataException("无法计算固定条目摘要");
+
+            try
+            {
+                return _digest = result.Text();
+            }
+            finally
+            {
+                IfboardCore.Free(ref result);
+            }
+        }
+    }
 
     private static readonly JsonSerializerOptions Plain = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 

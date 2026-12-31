@@ -20,21 +20,23 @@ class PinDocTest {
                 PinDoc.key("abc") to PinDoc.Record(null, pinned = false, deleted = true, ts = 2000)
             )
         )
-        assertEquals("f30b90f743c7ea3b", doc.digest)
-        assertEquals(doc.digest, PinDoc.decode(doc.encode())!!.digest)
+        assertEquals(doc.items, PinDoc.decode(doc.encode())!!.items)
+        val bytes = javaClass.getResourceAsStream("/pins/v1.json")!!.use { it.readBytes() }
+        assertEquals(doc.items, PinDoc.decode(bytes)!!.items)
     }
 
     @Test
-    fun newerChangeWinsBothWays() {
-        val a = PinDoc().pin("x", 100)
-        val b = PinDoc.merge(PinDoc(), a, 200).unpin("x", deleted = true, nowMs = 150)
-        for (m in listOf(PinDoc.merge(a, b, 200), PinDoc.merge(b, a, 200))) {
-            assertTrue(m.live.isEmpty())
-            assertEquals(b.digest, m.digest)
-        }
-        // 删掉以后又固定：时钟慢的设备也算数
-        val c = b.pin("x", 10)
-        assertEquals("x", PinDoc.merge(b, c, 200).live.single().text)
+    fun localLimitsAndClockRollback() {
+        val text = "🙂".repeat(PinDoc.MAX_TEXT_BYTES / 4)
+        assertTrue(PinDoc.syncable(text))
+        assertFalse(PinDoc.syncable(text + "a"))
+
+        val old = PinDoc().pin("x", 100).unpin("x", deleted = true, nowMs = 1)
+        assertEquals(102L, old.pin("x", 1).live.single().ts)
+        val items = (1 until PinDoc.MAX_LIVE).associate { it.toString() to PinDoc.Record("x", true, false, 5) }
+        val full = PinDoc(items).pin("第 500 条", 10)
+        assertEquals(500, full.live.size)
+        assertTrue(full === full.pin("第 501 条", 11))
     }
 
     @Test
@@ -42,7 +44,7 @@ class PinDocTest {
         val gone = PinDoc().pin("x", 100).unpin("x", deleted = false, nowMs = 200)
         assertTrue(gone.adopt("x", 50).live.isEmpty())
         assertTrue(PinDoc().unpin("y", deleted = true, nowMs = 5).items.isEmpty())
-        assertTrue(PinDoc.merge(gone, PinDoc(), 200 + PinDoc.TOMBSTONE_MS).items.isEmpty())
+        assertTrue(gone.adopt("x", 201).live.isEmpty())
     }
 
     @Test

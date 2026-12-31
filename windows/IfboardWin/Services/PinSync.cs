@@ -103,7 +103,16 @@ public static class PinSync
     public static void Check(TimeSpan minGap)
     {
         if (!On) return;
-        if (_seen.Digest != Doc.Digest && minGap > TimeSpan.FromSeconds(30)) minGap = TimeSpan.FromSeconds(30);
+        try
+        {
+            if (_seen.Digest != Doc.Digest && minGap > TimeSpan.FromSeconds(30)) minGap = TimeSpan.FromSeconds(30);
+        }
+        catch (Exception e) when (e is InvalidDataException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            ClipboardSyncService.Log($"pins digest failed {e.GetType().Name}");
+            return;
+        }
+
         if (DateTime.UtcNow - _lastCheckUtc < minGap) return;
         _ = Task.Run(CloudAsync);
     }

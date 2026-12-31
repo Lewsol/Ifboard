@@ -10,6 +10,7 @@ package org.fcitx.fcitx5.android.ifboard.clipsync
 import android.content.Context
 import android.util.AtomicFile
 import androidx.preference.PreferenceManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -126,7 +127,12 @@ object PinSync {
     fun check(minGapMs: Long = 0L) {
         if (!on) return
         scope.launch {
-            val dirty = sp.getString(PREF_SEEN, null)?.substringBefore('|') != digest()
+            val currentDigest = runCatching { digest() }.getOrElse {
+                if (it is CancellationException) throw it
+                Timber.w(it, "pin sync: digest failed")
+                return@launch
+            }
+            val dirty = sp.getString(PREF_SEEN, null)?.substringBefore('|') != currentDigest
             val gap = if (dirty) minOf(minGapMs, 30_000L) else minGapMs
             if (System.currentTimeMillis() - lastCheckMs < gap) return@launch
             cloud()

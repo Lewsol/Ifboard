@@ -26,6 +26,8 @@
     <ProjectReference Include="..\IfboardWin\IfboardWin.csproj" />
     <None Include="..\..\ifboard\testdata\user_dict\*" Link="user_dict\%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\ifboard\testdata\pins\*" Link="pins\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
