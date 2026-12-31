@@ -38,13 +38,17 @@ public sealed class CloudStore : SettingsSyncEngine.IRemoteStore, IDisposable
     public long Quota { get; private set; }
 
     internal string SettingsStateName { get; }
+    internal string DeviceId => _dev;
+    internal string Label { get; }
+    internal string Space => Sha256Hex(Encoding.UTF8.GetBytes(_root));
 
     internal CloudStore(string httpsBase, string room, byte[] store, string token, string dev)
     {
         _root = $"{httpsBase.TrimEnd('/')}/v1/{room}/f";
+        Label = SyncInvite.IsSelfHosted(httpsBase) ? "自建中继服务器" : "Cloudflare";
         // 进度和合并用的词表快照按中继、房间隔离，文件名不含访问密钥。
         SettingsStateName = SyncInvite.IsSelfHosted(httpsBase)
-            ? $"settings_sync_state_self_{Sha256Hex(Encoding.UTF8.GetBytes(_root))}.json"
+            ? $"settings_sync_state_self_{Space}.json"
             : "settings_sync_state_cf.json";
 
         _store = store;
@@ -93,8 +97,13 @@ public sealed class CloudStore : SettingsSyncEngine.IRemoteStore, IDisposable
         if (keys == null) return null;
         var wss = ClipboardSyncService.NormalizeRelayUrl(SyncPolicy.RelayAddress(settings));
         if (wss == null) return null;
+        return FromRelay(wss, keys, ClipboardSyncService.EnsureDeviceId());
+    }
+
+    internal static CloudStore FromRelay(string wss, ClipSyncKeys keys, string deviceId)
+    {
         var https = wss.StartsWith("wss://", StringComparison.OrdinalIgnoreCase) ? "https://" + wss[6..] : "http://" + wss[5..];
-        return new CloudStore(https, keys.Room, keys.Store, keys.Token, ClipboardSyncService.EnsureDeviceId());
+        return new CloudStore(https, keys.Room, keys.Store, keys.Token, deviceId);
     }
 
     public static bool Available => SyncPolicy.IsRelayActive();

@@ -42,7 +42,7 @@ internal class CloudXfer(private val access: ClipSync.CloudAccess) {
     companion object {
         const val CHUNK = 4 * 1024 * 1024
         const val MAX_CHUNKS = 25
-        /** 单个文件上限（与中转一致）；更大的走 OneDrive / WebDAV */
+        /** 单个文件上限（与中转一致） */
         const val MAX_FILE = CHUNK.toLong() * MAX_CHUNKS
         private val AAD_MANIFEST = "IFBX0".toByteArray()
         private val OCTET = "application/octet-stream".toMediaType()
@@ -103,7 +103,7 @@ internal class CloudXfer(private val access: ClipSync.CloudAccess) {
     /** 不必重试的错误（鉴权失败、请求被拒） */
     open class NoRetryException(msg: String) : IOException(msg)
 
-    /** 中转拒绝（空间满、文件过大）：调用方应回落到 OneDrive / WebDAV */
+    /** 中转拒绝（空间满、文件过大） */
     class RejectedException(msg: String) : NoRetryException(msg)
 
     private val root = "${access.baseUrl.trimEnd('/')}/v1/${access.room}/x"

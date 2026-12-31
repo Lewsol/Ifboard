@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 个人 Rime 设置与自定义短语 WebDAV 同步策略及端到端单测
+ * Ifboard: 个人 Rime 设置与自定义短语同步策略及端到端单测
  */
 package org.fcitx.fcitx5.android.ifboard
 
@@ -287,68 +287,98 @@ class SettingsSyncTest {
     }
 
     @Test
-    fun real_http_webdav_sync_and_error_handling() {
+    fun device_records_are_separate_from_users_data_and_legacy_timestamps() {
+        val store = InMemoryRemoteStore()
+        fun list() = SyncDevices.list(store, "ad1", "手机")
+        val now = System.currentTimeMillis()
+        val cards = "Ifboard/_devices"
+        SyncDevices.record(store, "ad1", "手机")
+        store.put("$cards/pc1.json", """{"id":"pc1","plat":"windows","name":"电脑","hub":true}""".toByteArray())
+        store.files["$cards/pc2.json"] = SettingsSync.RemoteBlob(
+            """{"id":"pc2","plat":"windows","name":"电脑","hub":true,"synced":true}""".toByteArray(), 123L
+        )
+        store.put("$cards/bad.json", "{".toByteArray())
+        store.put("$cards/unmatched.json", """{"id":"ad1"}""".toByteArray())
+        store.put("Ifboard/pc2/words.txt", byteArrayOf(1))
+
+        val devices = list()
+        assertEquals(listOf("ad1", "pc2", "pc1"), devices.map { it.id })
+        assertEquals("已知 3 台（含本机） · 近 7 天同步过 1 台", SyncDevices.summary(devices))
+        assertTrue(devices.first().self)
+        assertEquals("暂无记录", devices.last().lastSync)
+        assertEquals(1, SyncDevices.list(InMemoryRemoteStore(), "ad1", "本机").size)
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { SyncDevices.remove(store, devices.first()) }
+
+        SyncDevices.rename(store, "pc2", "  办公室  ")
+        assertEquals("办公室", list()[1].name)
+        assertEquals(123L, list()[1].syncedMs)
+        val pc = store.files.getValue("$cards/pc2.json")
+        store.files["$cards/pc2.json"] = pc.copy(lastModifiedMs = now)
+        assertEquals("办公室", list()[1].name)
+        SyncDevices.rename(store, "pc2", " ")
+        assertEquals("电脑", list()[1].name)
+        SyncDevices.rename(store, "pc2", "临时名称")
+        SyncDevices.remove(store, devices[1])
+        assertEquals(2, list().size)
+        assertFalse("Ifboard/_device_names/pc2.txt" in store.files)
+        assertTrue("Ifboard/pc2/words.txt" in store.files)
+
+        store.files["$cards/pc2.json"] = pc
+        assertEquals("电脑", list()[1].name)
+    }
+
+    @Test
+    fun real_http_relay_device_changes_are_quiet_and_encrypted() {
         val storage = ConcurrentHashMap<String, Pair<ByteArray, String>>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        var force503 = false
-        server.createContext("/") { ex ->
-            val path = ex.requestURI.path
-            if (force503) {
-                ex.sendResponseHeaders(503, -1)
-                ex.close()
-                return@createContext
+        val quiet = mutableListOf<String?>()
+        var fail = false
+        server.createContext("/v1/room/f") { ex ->
+            val id = ex.requestURI.path.substringAfterLast('/')
+            val entry = storage[id]
+            val reply = when {
+                fail -> null
+                ex.requestMethod == "PUT" -> {
+                    quiet.add(ex.requestHeaders.getFirst("X-Ifb-Quiet"))
+                    storage[id] = ex.requestBody.readBytes() to ex.requestHeaders.getFirst("X-Ifb-Meta")
+                    """{"ver":1,"ts":123}""".toByteArray()
+                }
+                ex.requestMethod == "DELETE" -> {
+                    quiet.add(ex.requestHeaders.getFirst("X-Ifb-Quiet"))
+                    storage.remove(id)
+                    "{}".toByteArray()
+                }
+                id == "f" -> storage.entries.joinToString(",", """{"files":[""", "]}") { (key, pair) ->
+                    """{"id":"$key","meta":"${pair.second}","ts":123}"""
+                }.toByteArray()
+                else -> entry?.first
             }
-            when (ex.requestMethod) {
-                "MKCOL" -> {
-                    ex.sendResponseHeaders(201, -1)
-                }
-                "PUT" -> {
-                    val body = ex.requestBody.readBytes()
-                    storage[path] = body to "Sat, 29 Nov 2026 01:00:00 GMT"
-                    ex.sendResponseHeaders(201, -1)
-                }
-                "GET" -> {
-                    val entry = storage[path]
-                    if (entry == null) {
-                        ex.sendResponseHeaders(404, -1)
-                    } else {
-                        ex.responseHeaders.add("Last-Modified", entry.second)
-                        ex.sendResponseHeaders(200, entry.first.size.toLong())
-                        ex.responseBody.write(entry.first)
-                    }
-                }
-                else -> ex.sendResponseHeaders(405, -1)
+
+            if (reply == null) ex.sendResponseHeaders(if (fail) 401 else 404, -1)
+            else {
+                ex.sendResponseHeaders(200, reply.size.toLong())
+                ex.responseBody.write(reply)
             }
             ex.close()
         }
         server.start()
         try {
-            val baseUrl = "http://127.0.0.1:${server.address.port}/dav"
-            val dav = IfboardSync.Dav(baseUrl, "u", "p")
-            val rimeDir = tmp.newFolder("rime_http")
-            val stateFile = File(tmp.root, "state_http.json")
-            val customDefault = "patch:\n  menu/page_size: 7\n"
-            File(rimeDir, "default.custom.yaml").writeText(customDefault)
-            File(rimeDir, "custom_phrase.txt").writeText("# header\n测试\tcs\t1\n")
+            val access = ClipSync.CloudAccess("http://127.0.0.1:${server.address.port}", "room", ByteArray(32), "token", "ad1")
+            fun store() = CloudStore(access, quiet = true)
+            SyncDevices.record(store(), "ad1", "手机A")
+            SyncDevices.rename(store(), "ad1", "家里的手机")
+            assertTrue(storage.containsKey(CloudStore.fileId(access.store, "Ifboard/_devices/ad1.json")))
+            assertTrue(storage.values.none { it.first.decodeToString().contains("手机") })
 
-            val out = SettingsSync.syncAll(rimeDir, stateFile, dav, "Ifboard", "Android-http", nowMs = 1795914000000L)
-            assertEquals(2, out.uploaded)
-            assertEquals(0, out.downloaded)
-            assertNotNull(storage["/dav/Ifboard/_settings/android/default.custom.yaml"])
-            assertNotNull(storage["/dav/Ifboard/_settings/android/meta.json"])
+            val other = SyncDevices.list(store(), "pc1", "电脑").last()
+            assertEquals("家里的手机", other.name)
+            assertEquals(123L, other.syncedMs)
+            SyncDevices.remove(store(), other)
+            assertTrue(storage.isEmpty())
+            assertEquals(listOf("1", "1", "1", "1"), quiet)
 
-            // 验证 404 返回 null
-            assertNull(dav.getWithMeta("Ifboard/_settings/android/missing.yaml"))
-
-            // 验证 503 必须抛异常而不是当成云端不存在
-            force503 = true
-            var threw = false
-            try {
-                dav.getWithMeta("Ifboard/_settings/android/default.custom.yaml")
-            } catch (e: IllegalStateException) {
-                threw = true
-            }
-            assertTrue("HTTP 503 必须抛出异常，绝不能当成文件不存在", threw)
+            fail = true
+            org.junit.Assert.assertThrows(IllegalStateException::class.java) { SyncDevices.list(store(), "pc1", "电脑") }
         } finally {
             server.stop(0)
         }

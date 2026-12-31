@@ -30,7 +30,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import org.fcitx.fcitx5.android.FcitxApplication
-import org.fcitx.fcitx5.android.ifboard.IfboardSync
+import org.fcitx.fcitx5.android.ifboard.CloudStore
+import org.fcitx.fcitx5.android.ifboard.SyncDevices
 import org.fcitx.fcitx5.android.ifboard.SyncPlan
 import timber.log.Timber
 import java.io.DataInputStream
@@ -50,19 +51,15 @@ import java.util.Base64
 /**
  * 剪贴板同步（手机端 = 客户端，电脑端 IfboardWin = 服务端）：
  * · 所有连接都由手机发起（手机常在另一层路由器后面，电脑连不进来）。
- * · 找电脑：上次成功的地址 → 局域网广播 / 组播（带 HMAC，只有同账号设备回应）→ 网盘里电脑发布的地址。
+ * · 找电脑：上次成功的地址 → 局域网广播 / 组播（带 HMAC，只有同账号设备回应）。
  * · 键盘弹出时连上、取回电脑最新复制的内容；键盘开着时保持连接（电脑一复制立刻收到）；收起 30 秒后断开，不常驻后台。
- * · 复制后立即发给电脑；连不上时加密写入 WebDAV，电脑轮询取回。
- * · 设置了 Cloudflare 中转（[ClipRelay]）时，局域网和中转同时发送，各设备按 id 去重；中转送达后不再写网盘。
- * · 内容全部端到端加密（见 [ClipSyncCrypto]），网盘与局域网里只有密文。
+ * · 配好中继后，局域网和中继同时发送加密内容，接收方按 id 去重。
  */
 object ClipSync {
     const val TCP_PORT = 47321
     const val UDP_PORT = 47322
     private const val MULTICAST = "239.255.73.21"
     private const val MAX_LAN_ITEM = 16 * 1024 * 1024
-    /** 经网盘中转的单条上限；超过时图片先压缩成 JPEG */
-    private const val MAX_DAV_ITEM = 20 * 1024 * 1024
     private const val MAX_FRAME = 24 * 1024 * 1024
     private const val IDLE_CLOSE_MS = 30_000L
     private const val PING_MS = 25_000L
@@ -70,9 +67,7 @@ object ClipSync {
     private const val PING_BG_MS = 90_000L
     /** 超过这么久没收到电脑任何消息（含心跳回应）就认定连接已死 */
     private const val STALE_MS = PING_BG_MS + 20_000L
-    private const val DAV_PULL_INTERVAL_MS = 15_000L
-    private const val PEER_REFRESH_MS = 60_000L
-    /** 经网盘补收时只接收这段时间内的内容 */
+    /** 补收时只接收这段时间内的内容 */
     private const val FRESH_MS = 30 * 60_000L
     private const val HISTORY_SIZE = 5
     /** 本机历史缓存总字节上限，避免连续复制大图/大文件时常驻数十 MB 堆内存 */
@@ -85,7 +80,7 @@ object ClipSync {
         val op get() = if (hist) "hist" else "clip"
     }
 
-    /** 本机最近复制的几条，经网盘中转时一并上传，电脑能补收离线期间的全部内容 */
+    /** 本机最近复制的几条，局域网重连后补发 */
     private val history = ArrayDeque<HistItem>()
     private var historyBytes = 0L
 
@@ -122,8 +117,6 @@ object ClipSync {
 
     /** 局域网找不到电脑后，同一网络下这段时间内不再重复尝试（省电，弹键盘不再白等约 1.5 秒） */
     private const val LAN_RETRY_MS = 10_000L
-    /** 「我不在局域网」标记最多 10 分钟写一次网盘 */
-    private const val AWAY_MARK_MS = 10 * 60_000L
 
     private const val PREF_ENABLED = "ifb_clip_sync"
     private const val PREF_ID = "ifb_clip_sync_id"
@@ -166,6 +159,7 @@ object ClipSync {
                 main.post { notifyPeers() }
             },
             onReplayed = {
+                recordRelaySync()
                 if (!outbox.isEmpty) scope.launch { flushOutbox() }
                 if (gonePending) scope.launch { relaySendGone() }
             },
@@ -184,7 +178,6 @@ object ClipSync {
     @Volatile
     private var lastScreenOnWakeMs = 0L
     private val connectMutex = Mutex()
-    private val davMutex = Mutex()
     private val main = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -235,8 +228,6 @@ object ClipSync {
     @Volatile
     private var session: Session? = null
     private var closeJob: Job? = null
-    private var davPutJob: Job? = null
-    private var awayJob: Job? = null
     private var reconnectJob: Job? = null
 
     @Volatile
@@ -269,13 +260,9 @@ object ClipSync {
     private val seenIds = LinkedHashMap<String, Long>()
     @Volatile
     private var cachedKeys: ClipSyncKeys? = null
-    private var lastDavPull = 0L
-    private var lastPeerFetch = 0L
-    private val davEtags = HashMap<String, String>()
     private var lastLanFailMs = 0L
     private var lastLanFailNet: String? = null
-    private var lastAwayMark = 0L
-    /** 发出的内容等待对方回执：网络切换后 TCP 连接可能已死但写入不报错，没有回执就改走网盘 */
+    /** 发出的内容等待对方回执，防止网络切换后写入已断开的连接。 */
     private val pendingAcks = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private const val ACK_TIMEOUT_MS = 2500L
     @Volatile
@@ -309,10 +296,7 @@ object ClipSync {
             bgLanFails = 0
             scope.launch {
                 val lan = ensureSession()
-                if (lan == null) {
-                    if (hasInternet()) pullDav(force = true)
-                    if (session == null && !relay.isConnected && creds() != null) setStatus("未找到电脑，暂用 WebDAV 同步")
-                } else if (status == "正在连接…") {
+                if (lan != null && status == "正在连接…") {
                     // 局域网本来就连着：不会再走一次「连上」的流程，状态要自己补
                     setStatus("已连接 ${lan.peerName}（局域网）")
                 }
@@ -326,11 +310,8 @@ object ClipSync {
             closeJob = null
             relayCloseJob?.cancel()
             relayCloseJob = null
-            awayJob?.cancel()
             reconnectJob?.cancel()
             resetRelayBackoff()
-            davPutJob?.cancel()
-            davPutJob = null
             outbox.clear()
             forgetRelayed()
             unregisterNetworkCallback()
@@ -372,9 +353,8 @@ object ClipSync {
     private fun applyPairing(secret: ByteArray) {
         PairingStore.save(sp, secret)
         synchronized(this) { cachedKeys = null }
-        // 旧钥匙下的连接 / 网盘缓存全部作废
+        // 旧钥匙下的连接和待发内容全部作废
         session?.let { dropSession(it, byUser = true) }
-        davEtags.clear()
         outbox.clear()
         // 给上一组设备的内容，不能补发给新的这一组
         forgetRelayed()
@@ -422,11 +402,7 @@ object ClipSync {
                 }
                 cfXferPoll(force = false)
             }
-            if (ensureSession() == null) {
-                if (online) pullDav(force = false)
-            } else if (online && SyncPlan.oneDriveOn() && System.currentTimeMillis() - lastCloudPoll > 30_000L) {
-                cloudPoll(force = false)
-            }
+            ensureSession()
             flushOutbox()
         }
     }
@@ -578,8 +554,7 @@ object ClipSync {
 
     /** 发给别的设备；返回经哪里送出去的，都不行时返回 null */
     private suspend fun deliver(item: HistItem): String? = deliverOnce(item).also {
-        // WebDAV 只是排上队，真传上去了才算（见 scheduleDavPut）
-        if (it != null && it != VIA_DAV) markDelivered(item)
+        if (it != null) markDelivered(item)
         // 截图另有自己的补发（见 sendScreenshots）
         else if (!item.hist) outbox.put(item, lastClipTs(), System.currentTimeMillis())?.let { wait ->
             scope.launch {
@@ -614,7 +589,7 @@ object ClipSync {
             val up = online && ensureRelay() && relay.awaitOpen()
             if (up) {
                 withTimeoutOrNull(4_000L) { while (relay.isReplaying) delay(50) } ?: return
-            } else if (s == null && online) pullDav(force = true)
+            }
             val item = next() ?: return
             Timber.i("clip sync: resend pending %s %dB", item.mime, item.data.size)
             deliver(item)
@@ -623,8 +598,6 @@ object ClipSync {
             if (!relayWanted()) scheduleRelayClose()
         }
     }
-
-    private const val VIA_DAV = "WebDAV"
 
     private fun markKnown(item: HistItem) {
         if (!item.hist) markKnown(contentHash(item.mime, item.data, item.file))
@@ -653,13 +626,7 @@ object ClipSync {
             setStatus(if (item.hist) "没有网络，截图还没同步" else "没有网络，刚才复制的等连上后补发")
             return null
         }
-        if (SyncPlan.oneDriveOn()) {
-            Timber.i("clip sync: lan unavailable, cloud put %s %dB", item.mime, item.data.size)
-            return if (cloudPutClip(item)) "OneDrive" else null
-        }
-        Timber.i("clip sync: lan unavailable, queue dav put %s %dB", item.mime, item.data.size)
-        scheduleDavPut(item)
-        return if (creds() != null) VIA_DAV else null
+        return null
     }
 
     // ------------------------------------------------------------------ 截图
@@ -788,9 +755,8 @@ object ClipSync {
                 if (now - f.lastAt > 300L && (!up || !relay.isReplaying) && (!asked || f.fromLan || waited > 1_200L)) break
                 delay(80)
             }
-            if (!up && !asked) pullDav(force = true)
             // 中转没有应答，多半是连接已经断了
-            reached = (up && !relay.isReplaying) || asked || (hasInternet() && (SyncPlan.oneDriveOn() || creds() != null))
+            reached = (up && !relay.isReplaying) || asked
         } finally {
             fetch = null
         }
@@ -889,11 +855,12 @@ object ClipSync {
         }
         val pushed = plan.push.map { i ->
             val item = newItem(local[i].mime, local[i].data, local[i].file)
-            deliver(item).also { delay(250) } to item
+            deliver(item)
+            delay(250)
+            item
         }
-        if (pushed.any { it.first == VIA_DAV }) davPutJob?.join()
         val done = known()
-        val sent = pushed.count { (_, it) -> contentHash(it.mime, it.data, it.file).take(16) in done }
+        val sent = pushed.count { contentHash(it.mime, it.data, it.file).take(16) in done }
         // 刚才传的都比别处最新的那条旧：把最新的再放回去，免得别的设备停在旧内容上
         if (sent > 0 && plan.useRemote) got[plan.pull.last()].first.let { m ->
             deliver(newItem(m.str("mime") ?: "text/plain", m.body, m.str("file")))
@@ -939,29 +906,6 @@ object ClipSync {
         stamps.note(hashes, m.long("ts"))
     }
 
-    /** 传上网盘、还在上面的内容 */
-    private const val PREF_DAV_HASHES = "ifb_clip_dav_hashes"
-    private var davHashes: Set<String>
-        get() = sp.getStringSet(PREF_DAV_HASHES, null).orEmpty()
-        set(v) = sp.edit().putStringSet(PREF_DAV_HASHES, v).apply()
-
-    /** 传上 OneDrive 的内容编号 → 哈希 */
-    private val cloudPuts = object : LinkedHashMap<String, String>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 20
-    }
-
-    /** 本机传上 OneDrive 的那份也删掉，不等它过期 */
-    private suspend fun cloudErase(list: List<ClipGone.Entry>) {
-        val ids = synchronized(cloudPuts) {
-            cloudPuts.filterValues { h -> list.any { it.hash == ClipGone.key(h) } }.keys.toSet().onEach { cloudPuts.remove(it) }
-        }
-        if (ids.isEmpty()) return
-        runCatching {
-            CloudDrive.list("ev").filter { it.name.removeSuffix(".ifb").substringAfterLast('_') in ids }
-                .forEach { CloudDrive.delete(it.id) }
-        }.onFailure { Timber.w(it, "clip sync: cloud erase failed") }
-    }
-
     /** 中转替本机留着的最后一条 */
     @Volatile
     private var lastRelayHash: String? = null
@@ -987,10 +931,10 @@ object ClipSync {
         val fresh = gone.add(hashes, maxOf(now, lastClipTs(), stamps.of(hashes) ?: 0L), now)
         if (fresh.isEmpty()) return
         forgetGone(fresh)
-        if (isEnabled()) scope.launch { sendGone(fresh) }
+        if (isEnabled()) scope.launch { sendGone() }
     }
 
-    /** 不再补发删掉的内容；返回里面有没有还放在网盘或中转上的 */
+    /** 不再补发删掉的内容 */
     private fun forgetGone(list: List<ClipGone.Entry>) {
         fun hit(it: HistItem) = gone.covers(contentHash(it.mime, it.data, it.file), it.ts)
         synchronized(history) {
@@ -1009,8 +953,8 @@ object ClipSync {
         "gone", "ts" to System.currentTimeMillis(), "from" to deviceId(), "name" to deviceLabel(), "gone" to gone.encode()
     )
 
-    /** 把删除的消息送出去：局域网、中转都发，都不通就放到网盘上；全都不行时等连上再说 */
-    private suspend fun sendGone(list: List<ClipGone.Entry>) {
+    /** 把删除的消息送到局域网和中继。 */
+    private suspend fun sendGone() {
         gonePending = true
         val viaRelay = scope.async { relaySendGone() }
         val s = ensureSession()
@@ -1018,13 +962,6 @@ object ClipSync {
             s, ClipMessage.of("gone", "s" to s.s, "c" to s.c, "from" to deviceId(), "gone" to gone.encode())
         )
         val relayed = viaRelay.await()
-        val onDav = list.any { e -> davHashes.any { ClipGone.key(it) == e.hash } }
-        if (hasInternet()) {
-            if (SyncPlan.oneDriveOn()) {
-                cloudErase(list)
-                if (!viaLan && !relayed) cloudPutGone()
-            } else if (onDav || (!viaLan && !relayed)) putDavBatch(null)
-        }
         Timber.i("clip sync: erased, told lan=%s relay=%s", viaLan, relayed)
         if (!keyboardVisible) scheduleIdleClose()
         if (!relayWanted()) scheduleRelayClose()
@@ -1035,6 +972,7 @@ object ClipSync {
         if (!ensureRelay() || !relay.awaitOpen()) return false
         val k = keys() ?: return false
         if (!relay.send(ClipSyncCrypto.seal(k.enc, goneMessage().encode()))) return false
+        recordRelaySync()
         gonePending = false
         lastRelayHash = null
         // 中转只留最后一条：正在用的文字补回去，晚上线的设备才拿得到（里面也带着删除的消息）
@@ -1050,22 +988,12 @@ object ClipSync {
         val keys = fresh.map { it.hash }.toSet()
         scope.launch {
             clips.eraseWhere { text, ts -> stamps.erased(hashesOf(text), ts, fresh) }
-            // 中转或网盘上本机留的那份也要盖掉
+            // 中转上本机留的那份也要盖掉
             if (lastRelayHash?.let { ClipGone.key(it) in keys } == true) {
                 relaySendGone()
                 if (!relayWanted()) scheduleRelayClose()
             }
-            if (SyncPlan.oneDriveOn()) cloudErase(fresh)
-            else if (davHashes.any { ClipGone.key(it) in keys }) putDavBatch(null)
         }
-    }
-
-    private suspend fun cloudPutGone() {
-        val keys = keys() ?: return
-        runCatching {
-            val id = hex(ClipSyncCrypto.randomBytes(8))
-            CloudDrive.upload("ev/" + eventName(System.currentTimeMillis(), deviceId(), id), ClipSyncCrypto.seal(keys.enc, goneMessage().encode()))
-        }.onFailure { Timber.w(it, "clip sync: cloud gone failed") }
     }
 
     /** 最近一次从别的设备收来的内容：「哈希|它的时间」 */
@@ -1082,7 +1010,7 @@ object ClipSync {
         if (!keyboardVisible) scheduleIdleClose()
     }
 
-    /** 发送并等待对方回执；超时视为连接已死（例如刚从 Wi-Fi 切到流量），断开以便改走网盘 */
+    /** 发送并等待回执，超时断开失效的连接。 */
     private suspend fun sendWithAck(s: Session, m: ClipMessage, id: String): Boolean {
         val ack = CompletableDeferred<Unit>()
         pendingAcks[id] = ack
@@ -1110,7 +1038,7 @@ object ClipSync {
     }
 
     /** [force]：手动同步挑中了这条，要放进剪贴板 */
-    private fun applyRemote(m: ClipMessage, via: String, force: Boolean = false) {
+    private fun applyRemote(m: ClipMessage, via: String, force: Boolean = false, viaRelay: Boolean = false) {
         if (!org.fcitx.fcitx5.android.ifboard.Features.clipboardAvailable) return
         val id = m.str("id") ?: return
         val mime = m.str("mime") ?: "text/plain"
@@ -1118,6 +1046,8 @@ object ClipSync {
         if (body.isEmpty() || body.size > MAX_LAN_ITEM) return
         if (!rememberSeen(id) && !force) return
         if (isGone(m)) return
+        if (viaRelay) recordRelaySync()
+
         if (m.op == "hist") {
             applyScreenshot(m, id, mime, via)
             return
@@ -1428,7 +1358,7 @@ object ClipSync {
     }
 
     private suspend fun relaySendOne(item: HistItem): Boolean {
-        if (item.data.size > RELAY_ITEM_MAX) return false // 留出信封开销；大内容走局域网或网盘
+        if (item.data.size > RELAY_ITEM_MAX) return false
         if (!ensureRelay() || !relay.awaitOpen()) return false
         val k = keys() ?: return false
         val m = ClipMessage.of(
@@ -1436,7 +1366,10 @@ object ClipSync {
             "file" to item.file, "gone" to gone.encode().ifEmpty { null }, body = item.data
         )
         return relay.send(ClipSyncCrypto.seal(k.enc, m.encode())).also {
-            if (it) lastRelayHash = contentHash(item.mime, item.data, item.file)
+            if (it) {
+                lastRelayHash = contentHash(item.mime, item.data, item.file)
+                recordRelaySync()
+            }
         }
     }
 
@@ -1451,13 +1384,13 @@ object ClipSync {
         if (m.op !in CLIP_OPS || collect(m, "云中转")) return
         val ts = m.long("ts")
         if (System.currentTimeMillis() - ts > FRESH_MS) return
-        if (m.op == "hist") return applyRemote(m, "云中转")
+        if (m.op == "hist") return applyRemote(m, "云中转", viaRelay = !replay)
         // 刚连上时补发的是各设备的「最后一条」：比本机剪贴板旧就不要盖掉
         if (replay && m.long("quiet") != 1L && ts <= sp.getLong(PREF_LAST_CLIP_TS, 0L)) {
             m.str("id")?.let { rememberSeen(it) }
             return
         }
-        applyRemote(m, "云中转")
+        applyRemote(m, "云中转", viaRelay = !replay)
     }
 
     private fun lastClipTs() = sp.getLong(PREF_LAST_CLIP_TS, 0L)
@@ -1492,8 +1425,6 @@ object ClipSync {
         val cached = sp.getString(PREF_PC_ADDRS, null)?.split(',')?.mapNotNull { parseAddr(it) }.orEmpty()
         val s = tryConnectAll(cached, keys)
             ?: tryConnectAll(discover(keys), keys)
-            // 广播到不了（例如手机在另一层路由器后面）：用电脑写在网盘里的地址直连
-            ?: tryConnectAll(fetchPeerAddrs(keys), keys)
         if (!isEnabled()) {
             // 找电脑的这几秒里用户关掉了同步：刚连上的也要断开
             s?.let { dropSession(it, byUser = true) }
@@ -1514,7 +1445,6 @@ object ClipSync {
         bgLanFails++
         Timber.i("clip sync: pc not reachable on this network")
         noteNoLan()
-        markAway(keys)
         null
     }
 
@@ -1561,7 +1491,6 @@ object ClipSync {
         Timber.i("clip sync: network changed (available=%s), reset lan session", available)
         lastLanFailMs = 0L
         bgLanFails = 0
-        lastAwayMark = 0L // 换了网络：若找不到电脑，立刻重新告诉电脑「我不在局域网」
         resetRelayBackoff()
         session?.let { dropSession(it, byUser = true) }
         // 中转连接绑在旧网络上，切网后多半已死：先关闭；有可用网络再重连
@@ -1570,9 +1499,7 @@ object ClipSync {
         val online = hasInternet()
         if (online && relayWanted()) ensureRelay()
         if (bgActive) bgWakeup.trySend(Unit)
-        if (keyboardVisible) scope.launch {
-            if (ensureSession() == null && online) pullDav(force = true)
-        }
+        if (keyboardVisible) scope.launch { ensureSession() }
         if (!outbox.isEmpty) scope.launch {
             delay(1_500L) // 刚换网时地址常常还没拿到
             flushOutbox()
@@ -1586,34 +1513,6 @@ object ClipSync {
         val lp = cm.getLinkProperties(n)
         "${n}|${lp?.interfaceName}|${lp?.linkAddresses?.joinToString()}"
     }.getOrNull()
-
-    /**
-     * 告诉电脑「我现在不在局域网」：电脑只有看到这个标记，才把复制内容经网盘中转，
-     * 手机在家时电脑每次复制都不必上传网盘。标记只含时间戳，同样加密。
-     */
-    private fun markAway(keys: ClipSyncKeys) {
-        if (SyncPlan.oneDriveOn()) return
-        val c = creds() ?: return
-        val now = System.currentTimeMillis()
-        if (now - lastAwayMark < AWAY_MARK_MS) return
-        lastAwayMark = now
-        awayJob = scope.launch {
-            val sealed = ClipSyncCrypto.seal(keys.enc, ClipMessage.of("away", "ts" to now, "from" to deviceId()).encode())
-            davMutex.withLock {
-                runCatching {
-                    val dav = IfboardSync.Dav(c.url, c.user, c.pass)
-                    putWithFallback(dav, c, "away-${deviceId()}.dat", sealed)
-                    Timber.i("clip sync: away mark written")
-                }.onFailure {
-                    lastAwayMark = 0L
-                    Timber.w(it, "clip sync: away mark failed")
-                }
-            }
-            // 电脑最多 20～60 秒后才看到标记并把最新内容传到网盘：键盘还开着就再取一次
-            delay(45_000)
-            if (keyboardVisible && session == null) pullDav(force = true)
-        }
-    }
 
     private fun tryConnectAll(addrs: List<InetSocketAddress>, keys: ClipSyncKeys): Session? {
         for (addr in addrs.distinctBy { it.hostString + ":" + it.port }) {
@@ -1785,7 +1684,6 @@ object ClipSync {
             if (isEnabled()) setStatus(
                 when {
                     relay.isConnected -> "已离开电脑的局域网，改经云中转同步"
-                    SyncPlan.oneDriveOn() -> "已离开电脑的局域网，改经 OneDrive 同步"
                     else -> "已断开，正在重连"
                 }
             )
@@ -1804,8 +1702,7 @@ object ClipSync {
         keys() == null -> "未配对"
         relay.isConnected -> "云中转"
         pcTooOld -> "电脑需升级"
-        lastLanFailMs > 0 && SyncPlan.oneDriveOn() -> "OneDrive"
-        lastLanFailMs > 0 -> "WebDAV"
+        lastLanFailMs > 0 -> "未连接"
         else -> "待机"
     }
 
@@ -1929,66 +1826,8 @@ object ClipSync {
         InetSocketAddress(host, port)
     }.getOrNull()
 
-    // ------------------------------------------------------------------ WebDAV fallback
-
-    private data class Creds(val url: String, val user: String, val pass: String, val dir: String)
-
-    private fun creds(): Creds? {
-        if (SyncPlan.chosen && !SyncPlan.uses(SyncPlan.Method.WebDav)) return null
-        val url = sp.getString("ifb_webdav_url", IfboardSync.DEFAULT_WEBDAV_URL).orEmpty().trim()
-            .ifEmpty { IfboardSync.DEFAULT_WEBDAV_URL }
-        val user = sp.getString("ifb_webdav_user", "").orEmpty()
-        val pass = org.fcitx.fcitx5.android.ifboard.WebDavSecret.get(sp)
-        val dir = sp.getString("ifb_webdav_dir", "Ifboard").orEmpty().trim('/').ifEmpty { "Ifboard" }
-        if (user.isBlank() || pass.isBlank()) return null
-        return Creds(url, user, pass, dir)
-    }
-
-    private fun clipDir(c: Creds) = "${c.dir}/_clipboard"
-
-    /**
-     * 写入同步文件；网盘残留锁（HTTP 423，例如上次上传被中断）导致覆盖失败时，改写备用文件名 -2 / -3。
-     * 读取方按前缀把它们视为同一组，按内容里的时间戳取最新。
-     */
-    private fun putWithFallback(dav: IfboardSync.Dav, c: Creds, name: String, data: ByteArray) {
-        val stem = name.removeSuffix(".dat")
-        var last: Throwable? = null
-        for (candidate in listOf(name, "$stem-2.dat", "$stem-3.dat")) {
-            val path = "${clipDir(c)}/$candidate"
-            val ok = runCatching { dav.put(path, data) }.recoverCatching {
-                dav.mkcol(clipDir(c))
-                dav.put(path, data)
-            }
-            if (ok.isSuccess) return
-            last = ok.exceptionOrNull()
-        }
-        throw last ?: IllegalStateException("upload failed")
-    }
-
-    private fun fetchPeerAddrs(keys: ClipSyncKeys): List<InetSocketAddress> {
-        val now = System.currentTimeMillis()
-        if (now - lastPeerFetch < PEER_REFRESH_MS) return emptyList()
-        lastPeerFetch = now
-        val c = creds() ?: return emptyList()
-        return runCatching {
-            val dav = IfboardSync.Dav(c.url, c.user, c.pass)
-            dav.list(clipDir(c)).filter { it.startsWith("peer-") && !it.endsWith("/") }.mapNotNull { name ->
-                val bytes = dav.get("${clipDir(c)}/$name") ?: return@mapNotNull null
-                val m = ClipSyncCrypto.open(keys.enc, bytes)?.let { ClipMessage.decode(it) } ?: return@mapNotNull null
-                m.takeIf { it.op == "peer" }
-            }.sortedByDescending { it.long("ts") }.flatMap { m ->
-                // 同一台电脑可能因网盘锁留有多个地址文件：按时间从新到旧尝试
-                val port = m.long("port").toInt().takeIf { it in 1..65535 } ?: TCP_PORT
-                m.str("ips").orEmpty().split(',').filter { it.isNotBlank() }.map { InetSocketAddress(it.trim(), port) }
-            }
-        }.getOrElse {
-            Timber.w(it, "clip sync: fetch peer failed")
-            emptyList()
-        }
-    }
-
-    /** 超过网盘上限的图片：逐步缩小尺寸、降低 JPEG 质量，直到不超过上限 */
-    private fun shrinkImage(data: ByteArray, limit: Int = MAX_DAV_ITEM): ByteArray? = runCatching {
+    /** 超过中继上限的图片逐步缩小尺寸、降低 JPEG 质量。 */
+    private fun shrinkImage(data: ByteArray, limit: Int): ByteArray? = runCatching {
         val src = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size) ?: return null
         try {
             for ((scale, quality) in listOf(1.0f to 90, 1.0f to 80, 0.75f to 80, 0.5f to 80, 0.35f to 75)) {
@@ -2005,112 +1844,6 @@ object ClipSync {
             src.recycle()
         }
     }.getOrNull()
-
-    private fun scheduleDavPut(item: HistItem) {
-        val c = creds() ?: return
-        val id = item.id
-        val mime = item.mime
-        val data = item.data
-        val file = item.file
-        var mimeOut = mime
-        var dataOut = data
-        if (dataOut.size > MAX_DAV_ITEM && file == null && mime.startsWith("image/")) {
-            shrinkImage(data)?.let { dataOut = it; mimeOut = "image/jpeg" }
-        }
-        if (dataOut.size > MAX_DAV_ITEM) {
-            setStatus("未找到电脑；内容超过 20 MB，未经 WebDAV 同步")
-            return
-        }
-        putDavBatch(item, HistItem(id, mimeOut, item.ts, dataOut, file, item.hist))
-    }
-
-    /** 把最近几条放到网盘上；[last] 是刚复制的那条（[out] 是它压缩过的样子），删除内容以后重写时没有 */
-    private fun putDavBatch(last: HistItem?, out: HistItem? = last) {
-        val c = creds() ?: return
-        davPutJob?.cancel()
-        davPutJob = scope.launch {
-            if (last != null) delay(1500) // 连续复制只上传最后一次
-            val keys = keys() ?: return@launch
-            // 网盘里放最近几条（从旧到新），离线期间连续复制的内容电脑都能补收
-            val cutoff = System.currentTimeMillis() - FRESH_MS
-            val recent = synchronized(history) {
-                pruneExpiredHistoryLocked(cutoff)
-                history.filter { it.id != last?.id && it.ts >= cutoff && it.data.size <= MAX_DAV_ITEM }
-            }.toMutableList()
-            // 等着上传的这会儿里可能被用户删掉了
-            if (last != null && out != null && !gone.covers(contentHash(last.mime, last.data, last.file), last.ts)) recent += out
-            while (recent.size > 1 && recent.sumOf { it.data.size.toLong() } > MAX_DAV_ITEM) recent.removeAt(0)
-            val m = ClipMessage.of(
-                "batch", "ts" to System.currentTimeMillis(), "from" to deviceId(), "n" to recent.size,
-                "gone" to gone.encode().ifEmpty { null },
-                body = ClipMessage.encodeBatch(recent.map {
-                    ClipMessage.of(
-                        it.op, "id" to it.id, "mime" to it.mime, "ts" to it.ts, "from" to deviceId(), "name" to deviceLabel(),
-                        "file" to it.file, body = it.data
-                    )
-                })
-            )
-            val sealed = ClipSyncCrypto.seal(keys.enc, m.encode())
-            davMutex.withLock {
-                runCatching {
-                    val dav = IfboardSync.Dav(c.url, c.user, c.pass)
-                    putWithFallback(dav, c, "clip-${deviceId()}.dat", sealed)
-                    Timber.i("clip sync: dav put ok, %d item(s)", recent.size)
-                    davHashes = recent.map { contentHash(it.mime, it.data, it.file) }.toSet()
-                    recent.forEach { markKnown(it) }
-                    if (last != null) {
-                        markDelivered(last)
-                        setStatus("已通过 WebDAV 同步（未找到电脑）")
-                    }
-                }.onFailure {
-                    Timber.w(it, "clip sync: dav put failed")
-                    setStatus("同步失败：${it.message ?: "网络不可用"}")
-                }
-            }
-        }
-    }
-
-    /** 从网盘取回电脑最新复制的内容（条件请求，未变化时不下载） */
-    private suspend fun pullDav(force: Boolean) {
-        if (!isEnabled()) return
-        if (SyncPlan.oneDriveOn()) {
-            cloudPoll(force)
-            return
-        }
-        val now = System.currentTimeMillis()
-        if (!force && now - lastDavPull < DAV_PULL_INTERVAL_MS) return
-        lastDavPull = now
-        val c = creds() ?: return
-        val keys = keys() ?: return
-        davMutex.withLock {
-            runCatching {
-                val dav = IfboardSync.Dav(c.url, c.user, c.pass)
-                val mine = "clip-${deviceId()}"
-                for (name in dav.list(clipDir(c))) {
-                    if (!name.startsWith("clip-") || name.endsWith("/") || name.startsWith(mine)) continue
-                    val known = davEtags[name]
-                    val (bytes, etag) = dav.getIfChanged("${clipDir(c)}/$name", known)
-                    if (etag != null) davEtags[name] = etag
-                    bytes ?: continue
-                    val m = ClipSyncCrypto.open(keys.enc, bytes)?.let { ClipMessage.decode(it) } ?: continue
-                    noteGone(m)
-                    // 兼容旧格式（单条 clip）与新格式（batch：最近几条，从旧到新）
-                    val items = when (m.op) {
-                        "batch" -> ClipMessage.decodeBatch(m.body)
-                        "clip" -> listOf(m)
-                        else -> emptyList()
-                    }
-                    for (it in items) {
-                        if (it.op !in CLIP_OPS || collect(it, "WebDAV")) continue
-                        if (now - it.long("ts") > FRESH_MS) continue // 太久以前的复制不再写进剪贴板
-                        applyRemote(it, "WebDAV")
-                        delay(150) // 逐条写入，让剪贴板历史都记下
-                    }
-                }
-            }.onFailure { Timber.w(it, "clip sync: pull failed") }
-            Timber.i("clip sync: dav pull done")
-        }
-    }
 
     // ------------------------------------------------------------------ 主动发送文件（类似 LocalSend）
     //
@@ -2160,7 +1893,6 @@ object ClipSync {
 
     private var bgJob: Job? = null
     private val bgWakeup = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
-    private var lastBgDavPull = 0L
 
     /** 局域网连续找不到电脑的次数（后台重试间隔据此翻倍） */
     @Volatile
@@ -2229,8 +1961,6 @@ object ClipSync {
     private fun noteNoLan() {
         val s = when {
             relay.isConnected -> "不在电脑的局域网，经云中转同步"
-            SyncPlan.oneDriveOn() -> "不在电脑的局域网，经 OneDrive 同步"
-            creds() != null -> "不在电脑的局域网，经 WebDAV 中转"
             else -> "不在电脑的局域网"
         }
         if (status != s) setStatus(s)
@@ -2247,7 +1977,7 @@ object ClipSync {
     /** 局域网重试间隔：30 秒起逐次翻倍，最长 5 分钟（换网络、手动操作时清零） */
     private fun lanBackoffMs(): Long = (30_000L shl bgLanFails.coerceAtMost(4)).coerceAtMost(300_000L)
 
-    /** 后台循环每轮调用：保持 / 重连局域网；连不上电脑时经 OneDrive（或网盘）取内容 */
+    /** 保持局域网和中继连接，并检查待接收文件。 */
     suspend fun backgroundTick() {
         if (!isEnabled()) return
         val online = hasInternet()
@@ -2267,26 +1997,9 @@ object ClipSync {
         // 云中转在线时靠推送 "xfer"；兜底轮询拉长到 5 分钟，离线时维持 cloudGap
         val xferGap = if (relay.isConnected) 300_000L else cloudGap
         if (online && now - lastCfXferPoll >= xferGap) cfXferPoll(force = false)
-        if (session?.alive == true) {
-            // 连着电脑时也低频看一眼 OneDrive：别的手机在外面经 OneDrive 直接发给本机的文件
-            if (online && SyncPlan.oneDriveOn() && now - lastCloudPoll > cloudGap) cloudPoll(force = false)
-            return
-        }
+        if (session?.alive == true) return
         if (lan && (bgLanFails == 0 || now - lastLanFailMs >= lanBackoffMs())) {
-            if (ensureSession() != null) {
-                bgLanFails = 0
-                return
-            }
-        }
-        if (!online) return
-        if (SyncPlan.oneDriveOn()) {
-            val oneDriveGap = if (isScreenOn) 30_000L else 300_000L
-            if (now - lastCloudPoll >= oneDriveGap) cloudPoll(force = false)
-            return
-        }
-        if (now - lastBgDavPull >= cloudGap) {
-            lastBgDavPull = now
-            pullDav(force = true)
+            if (ensureSession() != null) bgLanFails = 0
         }
     }
 
@@ -2490,7 +2203,7 @@ object ClipSync {
 
     /**
      * 分享菜单「发送到电脑」：逐个发送文件，progress(序号, 总数, 文件名, 百分比)。
-     * 连不上电脑时，小文件（合计 ≤ 20 MB）改为经网盘中转（会出现在电脑的「下载\Ifboard」与剪贴板）。
+     * 连不上电脑时，通过已配对的中继发送。
      */
     suspend fun sendFiles(uris: List<Uri>, target: String? = null, progress: (Int, Int, String, Int) -> Unit): SendResult =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -2498,22 +2211,15 @@ object ClipSync {
             lastLanFailMs = 0L // 用户主动发送：马上重新找电脑
             bgLanFails = 0
             val s = ensureSession() ?: run {
-                // 只用 Cloudflare、从没在局域网连上过电脑：先从云端的设备名片里认识电脑
                 val access = cloudAccess()
-                if (access != null && target == null && peers().none { it.hub }) {
+                    ?: return@withContext SendResult(0, uris.size, "没连上电脑，请连接同一网络或设置中继")
+                if (target == null && peers().none { it.hub }) {
                     runCatching { syncCloudCards(access, force = true) }.onFailure { Timber.w(it, "clip sync: device cards") }
                 }
-                null
-            } ?: return@withContext when {
-                cloudAccess() != null && (target ?: peers().firstOrNull { it.hub }?.id) != null ->
-                    cfSendFiles(cloudAccess()!!, uris, target ?: peers().first { it.hub }.id, progress)
-                SyncPlan.oneDriveOn() -> cloudSendFiles(uris, target ?: peers().firstOrNull { it.hub }?.id, progress)
-                cloudAccess() != null && creds() == null -> SendResult(
-                    0, uris.size,
-                    "还不认识你的电脑：请在电脑上打开 Ifboard 并连上云中转（或让手机和电脑连一次同一个 Wi-Fi），再发送"
-                )
-                target == null || peers().firstOrNull { it.id == target }?.hub == true -> fallbackDav(uris)
-                else -> SendResult(0, uris.size, "没连上电脑：发给其他手机要经电脑转发，请让手机和电脑连同一网络，或登录 OneDrive 跨网络发送")
+
+                val to = target ?: peers().firstOrNull { it.hub }?.id
+                    ?: return@withContext SendResult(0, uris.size, "还不认识你的电脑，请在电脑上打开 Ifboard 并连上中继后再发送")
+                return@withContext cfSendFiles(access, uris, to, progress)
             }
             // 目标就是电脑（或没指定）：直接收；目标是另一台手机：电脑先收下再转发
             val to = target?.takeIf { it != s.peerId && it.isNotEmpty() }
@@ -2656,41 +2362,6 @@ object ClipSync {
         }
     }
 
-    /** 连不上电脑：小文件经网盘中转（同剪贴板文件同步） */
-    private fun fallbackDav(uris: List<Uri>): SendResult {
-        if (creds() == null) return SendResult(0, uris.size, "没找到电脑：请让手机和电脑连同一网络")
-        val cr = app.contentResolver
-        val items = mutableListOf<Triple<String, String, ByteArray>>()
-        var total = 0L
-        for (uri in uris) {
-            var name: String? = null
-            runCatching {
-                cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) name = c.getString(0)
-                }
-            }
-            val bytes = runCatching {
-                cr.openInputStream(uri)?.use { input ->
-                    val out = java.io.ByteArrayOutputStream()
-                    val b = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(b)
-                        if (n < 0) break
-                        out.write(b, 0, n)
-                        if (total + out.size() > MAX_DAV_ITEM) return SendResult(
-                            0, uris.size, "没找到电脑，文件合计超过 20 MB，无法经 WebDAV 中转：请让手机和电脑连同一网络"
-                        )
-                    }
-                    out.toByteArray()
-                }
-            }.getOrNull() ?: return SendResult(0, uris.size, "无法读取文件")
-            total += bytes.size
-            items += Triple(safeFileName(name ?: uri.lastPathSegment ?: "file"), cr.getType(uri) ?: "application/octet-stream", bytes)
-        }
-        items.forEach { (n, mime, bytes) -> publish(mime, bytes, n) }
-        return SendResult(items.size, 0, "没找到电脑，已经 WebDAV 中转 ${items.size} 个文件（电脑会存到「下载\\Ifboard」并放进剪贴板）")
-    }
-
     /**
      * 传输页打开期间保持连接（电脑排队的文件马上发过来，设备表实时更新）；离开页面后照常 30 秒后断开。
      * @return 是否已连上电脑
@@ -2736,233 +2407,6 @@ object ClipSync {
         }
     }
 
-    // ------------------------------------------------------------------ OneDrive 跨网络通道（与电脑端 Cloud.cs 同格式）
-    //   ev/{时间戳14位}_{来源设备}_{编号}.ifb：加密事件 clip / file；blob/{编号}.bin：文件密文（[4 字节长度][密封块]…）
-
-    private const val CLOUD_CHUNK = 4 * 1024 * 1024
-    private val cloudSeen = java.util.Collections.synchronizedSet(HashSet<String>())
-    @Volatile
-    private var cloudPrimed = false
-    private var lastCloudPoll = 0L
-    private var lastCloudCleanup = 0L
-    private val cloudMutex = Mutex()
-
-    private fun eventName(ts: Long, from: String, id: String) = "%014d_%s_%s.ifb".format(ts, from, id)
-
-    private suspend fun cloudPutClip(item: HistItem): Boolean {
-        val keys = keys() ?: return false
-        return runCatching {
-            val m = ClipMessage.of(
-                item.op, "id" to item.id, "mime" to item.mime, "ts" to item.ts, "from" to deviceId(), "name" to myName(),
-                "file" to item.file, "gone" to gone.encode().ifEmpty { null }, body = item.data
-            )
-            CloudDrive.upload("ev/" + eventName(System.currentTimeMillis(), deviceId(), item.id), ClipSyncCrypto.seal(keys.enc, m.encode()))
-            synchronized(cloudPuts) { cloudPuts[item.id] = contentHash(item.mime, item.data, item.file) }
-            setStatus("已经 OneDrive 同步（不在电脑的局域网）")
-        }.onFailure {
-            Timber.w(it, "clip sync: cloud put failed")
-            setStatus("OneDrive 同步失败：${it.message}")
-        }.isSuccess
-    }
-
-    /** 检查 OneDrive 上别的设备写的事件（剪贴板 30 分钟内的写进剪贴板；发给本机的文件下载） */
-    private suspend fun cloudPoll(force: Boolean) {
-        if (!isEnabled()) return
-        val now = System.currentTimeMillis()
-        if (!force && now - lastCloudPoll < 4_000L) return
-        lastCloudPoll = now
-        val keys = keys() ?: return
-        if (!cloudMutex.tryLock()) return
-        try {
-            val events = runCatching { CloudDrive.list("ev") }.getOrElse {
-                Timber.w(it, "clip sync: cloud list failed")
-                if (force) setStatus("OneDrive 连接失败：${it.message}")
-                return
-            }
-            val me = deviceId()
-            for (ev in events.sortedBy { it.name }) {
-                if (!cloudSeen.add(ev.name)) continue
-                val parts = ev.name.removeSuffix(".ifb").split('_')
-                if (parts.size != 3) continue
-                val ts = parts[0].toLongOrNull() ?: continue
-                if (parts[1] == me) continue
-                // 同一条内容已经通过局域网收到：不必再下载（剪贴板事件名里带着内容编号）
-                if (synchronized(this) { seenIds.containsKey(parts[2]) } && ev.size < 16L * 1024 * 1024) continue
-                val fresh = now - ts <= if (cloudPrimed) FRESH_MS else 120_000L
-                val m = runCatching {
-                    ClipSyncCrypto.open(keys.enc, CloudDrive.download(ev.id))?.let { ClipMessage.decode(it) }
-                }.getOrElse {
-                    cloudSeen.remove(ev.name)
-                    Timber.w(it, "clip sync: cloud get failed")
-                    continue
-                } ?: continue
-                noteGone(m)
-                when {
-                    m.op in CLIP_OPS && fresh -> {
-                        if (!collect(m, "OneDrive")) applyRemote(m, "OneDrive")
-                        delay(150)
-                    }
-                    m.op == "file" && m.str("to") == me && org.fcitx.fcitx5.android.ifboard.Features.transferEnabled ->
-                        cloudReceiveFile(ev, m, keys)
-                }
-            }
-            cloudPrimed = true
-            // 只记住云端还存在的事件名，集合不会越积越大
-            val live = events.map { it.name }.toHashSet()
-            cloudSeen.retainAll(live)
-            if (now - lastCloudCleanup > 3_600_000L) {
-                lastCloudCleanup = now
-                val cutoff = now - 48L * 3_600_000L
-                events.filter { it.name.split('_').let { p -> p.size == 3 && p[1] == me && (p[0].toLongOrNull() ?: now) < cutoff } }
-                    .forEach { runCatching { CloudDrive.delete(it.id) } }
-            }
-        } finally {
-            cloudMutex.unlock()
-        }
-    }
-
-    private suspend fun cloudReceiveFile(ev: CloudDrive.Item, m: ClipMessage, keys: ClipSyncKeys) {
-        val id = m.str("id") ?: return
-        val name = safeFileName(m.str("name") ?: "file")
-        val size = m.long("size")
-        val sha = m.str("sha")?.lowercase().orEmpty()
-        val mime = m.str("mime") ?: "application/octet-stream"
-        val from = m.str("fromName") ?: "电脑"
-        val blob = safeFileName(m.str("blob") ?: return)
-        val key = "cloud-$id"
-        val dir = File(app.cacheDir, "xfer").apply { mkdirs() }
-        val enc = File(dir, "$id.cloud")
-        val part = File(dir, "$id.cloudpart")
-        activeTransfers.incrementAndGet()
-        try {
-            xferEvent(XferEvent(key, name, from, false, 0, size, XferEvent.State.Running, "经 OneDrive 下载"))
-            XferNotifier.progress(app, key.hashCode(), "正在接收 $from 的文件（OneDrive）", name, 0)
-            // 密文、明文、放进「下载」的成品，各要一份
-            if (dir.usableSpace < size * 3 + 64L * 1024 * 1024) error("手机存储空间不足")
-            val blobItem = CloudDrive.list("blob").firstOrNull { it.name == blob } ?: error("云端文件已过期")
-            CloudDrive.downloadToFile(blobItem.id, enc) { got, total ->
-                val done = if (total > 0) got * size / total else 0
-                xferEvent(XferEvent(key, name, from, false, done, size, XferEvent.State.Running, "经 OneDrive 下载"))
-                XferNotifier.progress(app, key.hashCode(), "正在接收 $from 的文件（OneDrive）", name, (done * 100 / size.coerceAtLeast(1)).toInt())
-            }
-            val md = MessageDigest.getInstance("SHA-256")
-            DataInputStreamOf(enc).use { input ->
-                part.outputStream().use { out ->
-                    while (true) {
-                        val n = try { input.readInt() } catch (_: java.io.EOFException) { break }
-                        if (n <= 28 || n > CLOUD_CHUNK + 64) error("云端文件格式错误")
-                        val buf = ByteArray(n)
-                        input.readFully(buf)
-                        val plain = ClipSyncCrypto.open(keys.enc, buf) ?: error("解密失败（钥匙不同？）")
-                        md.update(plain)
-                        out.write(plain)
-                    }
-                }
-            }
-            if (hex(md.digest()) != sha) error("校验不通过")
-            val uri = publishDownload(part, name, mime)
-            Timber.i("clip sync: cloud received file %dB", size)
-            xferEvent(XferEvent(key, name, from, false, size, size, XferEvent.State.Done, "经 OneDrive 收到，已存到 下载/Ifboard", uri))
-            XferNotifier.received(app, key.hashCode(), from, name, uri, mime)
-            runCatching { CloudDrive.delete(blobItem.id) }
-            runCatching { CloudDrive.delete(ev.id) }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Timber.w(e, "clip sync: cloud receive failed")
-            xferEvent(XferEvent(key, name, from, false, 0, size, XferEvent.State.Failed, "OneDrive 下载失败：${e.message}"))
-            XferNotifier.failed(app, key.hashCode(), "文件接收失败", "$name：${e.message}")
-            if (e is IOException) cloudSeen.remove(ev.name) // 网络问题：下次再试
-        } finally {
-            enc.delete()
-            part.delete()
-            if (activeTransfers.decrementAndGet() == 0 && !keyboardVisible) {
-                scheduleIdleClose()
-                scheduleRelayClose()
-            }
-        }
-    }
-
-    private fun DataInputStreamOf(f: File) = java.io.DataInputStream(f.inputStream().buffered(1 shl 20))
-
-    /** 连不上电脑、已登录 OneDrive：文件加密后经 OneDrive 发给目标设备（电脑或另一台手机） */
-    private suspend fun cloudSendFiles(uris: List<Uri>, target: String?, progress: (Int, Int, String, Int) -> Unit): SendResult {
-        target ?: return SendResult(0, uris.size, "还不知道要发给哪台设备：请先在同一网络下连上电脑一次")
-        val keys = keys() ?: return SendResult(0, uris.size, "需要先设置配对码（Ifboard 设置 → 剪贴板同步配对）")
-        val targetName = peers().firstOrNull { it.id == target }?.name ?: "电脑"
-        var ok = 0
-        var lastErr: String? = null
-        activeTransfers.incrementAndGet()
-        try {
-            for ((i, uri) in uris.withIndex()) {
-                val cr = app.contentResolver
-                var rawName: String? = null
-                runCatching {
-                    cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) rawName = c.getString(0) }
-                }
-                val name = safeFileName(rawName ?: uri.lastPathSegment ?: "file")
-                val mime = cr.getType(uri) ?: "application/octet-stream"
-                val id = hex(ClipSyncCrypto.randomBytes(8))
-                val key = "out-cloud-$id"
-                val enc = File(File(app.cacheDir, "xfer").apply { mkdirs() }, "$id.cloudout")
-                try {
-                    progress(i + 1, uris.size, name, 0)
-                    xferEvent(XferEvent(key, name, targetName, true, 0, 0, XferEvent.State.Running, "正在加密…"))
-                    // 分块加密到缓存，同时算原文件 SHA-256
-                    val md = MessageDigest.getInstance("SHA-256")
-                    var size = 0L
-                    (cr.openInputStream(uri) ?: error("无法读取 $name")).use { input ->
-                        java.io.DataOutputStream(enc.outputStream().buffered(1 shl 20)).use { out ->
-                            val buf = ByteArray(CLOUD_CHUNK)
-                            while (true) {
-                                var n = 0
-                                while (n < buf.size) {
-                                    val r = input.read(buf, n, buf.size - n)
-                                    if (r < 0) break
-                                    n += r
-                                }
-                                if (n <= 0) break
-                                md.update(buf, 0, n)
-                                size += n
-                                val sealed = ClipSyncCrypto.seal(keys.enc, buf.copyOf(n))
-                                out.writeInt(sealed.size)
-                                out.write(sealed)
-                                if (n < buf.size) break
-                            }
-                        }
-                    }
-                    CloudDrive.uploadFile("blob/$id.bin", enc) { done, total ->
-                        val pct = (done * 100 / total.coerceAtLeast(1)).toInt()
-                        progress(i + 1, uris.size, name, pct)
-                        xferEvent(XferEvent(key, name, targetName, true, done * size / total.coerceAtLeast(1), size, XferEvent.State.Running, "经 OneDrive 上传"))
-                    }
-                    val m = ClipMessage.of(
-                        "file", "id" to id, "name" to name, "size" to size, "sha" to hex(md.digest()), "mime" to mime,
-                        "from" to deviceId(), "fromName" to myName(), "to" to target, "blob" to "$id.bin", "ts" to System.currentTimeMillis()
-                    )
-                    CloudDrive.upload("ev/" + eventName(System.currentTimeMillis(), deviceId(), id), ClipSyncCrypto.seal(keys.enc, m.encode()))
-                    ok++
-                    xferEvent(XferEvent(key, name, targetName, true, size, size, XferEvent.State.Relayed, "已经 OneDrive 送出，对方联网后自动下载"))
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    lastErr = e.message
-                    Timber.w(e, "clip sync: cloud send failed")
-                    xferEvent(XferEvent(key, name, targetName, true, 0, 0, XferEvent.State.Failed, "OneDrive 发送失败：${e.message}"))
-                } finally {
-                    enc.delete()
-                }
-            }
-        } finally {
-            if (activeTransfers.decrementAndGet() == 0 && !keyboardVisible) {
-                scheduleIdleClose()
-                scheduleRelayClose()
-            }
-        }
-        return if (ok == uris.size) SendResult(ok, 0, "已经 OneDrive 发送 $ok 个文件给 $targetName（对方联网后自动下载）")
-        else SendResult(ok, uris.size - ok, "成功 $ok 个，失败 ${uris.size - ok} 个：${lastErr ?: "未知错误"}")
-    }
-
     // ------------------------------------------------------------------ Cloudflare 中转传文件（CloudXfer）
 
     private val cfXferBusy = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -2990,7 +2434,7 @@ object ClipSync {
                 if ((cfRetryAfter[p.xid] ?: 0L) > android.os.SystemClock.elapsedRealtime()) continue
                 if (!cfXferBusy.add(p.xid)) continue
                 try {
-                    cfReceive(x, p)
+                    cfReceive(access, x, p)
                 } finally {
                     cfXferBusy.remove(p.xid)
                 }
@@ -3000,7 +2444,7 @@ object ClipSync {
         }
     }
 
-    private suspend fun cfReceive(x: CloudXfer, p: CloudXfer.Pending) {
+    private suspend fun cfReceive(access: CloudAccess, x: CloudXfer, p: CloudXfer.Pending) {
         val m = runCatching { x.manifest(p.xid) }.getOrElse {
             Timber.w(it, "clip sync: cf manifest failed")
             return
@@ -3023,6 +2467,7 @@ object ClipSync {
             }
             val uri = publishDownload(part, name, m.mime)
             x.ack(m.xid)
+            recordRelaySync(access)
             Timber.i("clip sync: cf received file %dB", m.size)
             xferEvent(XferEvent(key, name, from, false, m.size, m.size, XferEvent.State.Done, "经云中转收到，已存到 下载/Ifboard", uri))
             XferNotifier.received(app, key.hashCode(), from, name, uri, m.mime)
@@ -3043,14 +2488,13 @@ object ClipSync {
         }
     }
 
-    /** 连不上电脑、填了中转地址：文件加密分块经云中转发给目标设备；中转放不下的回落到 OneDrive */
+    /** 连不上电脑时文件加密分块经中继发给目标设备。 */
     private suspend fun cfSendFiles(access: CloudAccess, uris: List<Uri>, target: String, progress: (Int, Int, String, Int) -> Unit): SendResult {
         val targetName = peers().firstOrNull { it.id == target }?.name ?: "电脑"
         val x = CloudXfer(access)
         val cr = app.contentResolver
         var ok = 0
         var lastErr: String? = null
-        val rejected = ArrayList<Uri>()
         activeTransfers.incrementAndGet()
         try {
             for ((i, uri) in uris.withIndex()) {
@@ -3071,9 +2515,9 @@ object ClipSync {
                         xferEvent(XferEvent(key, name, targetName, true, done, size, XferEvent.State.Running, "经云中转上传"))
                     }
                     ok++
+                    recordRelaySync(access)
                     xferEvent(XferEvent(key, name, targetName, true, total, total, XferEvent.State.Relayed, "已经云中转送出，对方联网后自动接收"))
                 } catch (e: CloudXfer.RejectedException) {
-                    rejected += uri
                     lastErr = e.message
                     xferEvent(XferEvent(key, name, targetName, true, 0, 0, XferEvent.State.Failed, "云中转：${e.message}"))
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -3089,12 +2533,6 @@ object ClipSync {
                 scheduleIdleClose()
                 scheduleRelayClose()
             }
-        }
-        if (rejected.isNotEmpty() && SyncPlan.oneDriveOn()) {
-            val r = cloudSendFiles(rejected, target, progress)
-            ok += r.ok
-            if (r.failed > 0) lastErr = r.message
-            else rejected.clear()
         }
         val failed = uris.size - ok
         return if (failed == 0) SendResult(ok, 0, "已经云中转发送 $ok 个文件给 $targetName（对方联网后自动接收）")
@@ -3142,36 +2580,42 @@ object ClipSync {
         }
     }.getOrDefault(emptyList())
 
-    private const val CARD_DIR = "Ifboard/_devices"
-    private const val PREF_CARD = "ifb_clip_card_stamp"
-    private const val CARD_REPUBLISH_MS = 7L * 24 * 60 * 60 * 1000
+    private const val CARD_DIR = SyncDevices.CARDS
     private const val CARD_READ_MS = 30L * 60 * 1000
     @Volatile
     private var lastCardReadMs = 0L
 
-    /**
-     * 在 Cloudflare 文件存储里放本机的「设备名片」（设备号、名字、是不是电脑，和其他文件一样加密），
-     * 并读回其他设备的名片补进设备表：只走云中转、从没在局域网连上过的设备靠它才知道把文件发给谁。
-     * 名片目录以下划线开头，各端的词库同步都会跳过它。
-     */
+    private val cardMutex = Mutex()
+    private var lastCardSpace: Pair<String, String>? = null
+    private var lastCardWriteMs = 0L
+
+    /** 名片单独静默上传，失败不影响同步。频繁的剪贴板和文件事件每半小时记一次。 */
+    internal fun recordRelaySync(access: CloudAccess? = cloudAccess(), force: Boolean = false) {
+        if (access == null) return
+
+        scope.launch {
+            runCatching {
+                val space = access.baseUrl to access.room
+                cardMutex.withLock {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (!force && space == lastCardSpace && now - lastCardWriteMs < CARD_READ_MS) return@withLock
+
+                    if (!org.fcitx.fcitx5.android.ifboard.Features.syncEnabled || cloudAccess() != access) return@withLock
+                    SyncDevices.record(CloudStore(access, quiet = true), access.dev, myName())
+                    lastCardSpace = space
+                    lastCardWriteMs = now
+                }
+            }.onFailure { Timber.w(it, "clip sync: device card upload failed") }
+        }
+    }
+
+    /** 云端发现的新设备补进传输页。设备管理独立读取当前房间，不使用这份局域网缓存。 */
     internal fun syncCloudCards(access: CloudAccess, force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastCardReadMs < CARD_READ_MS) return
         lastCardReadMs = now
-        val store = org.fcitx.fcitx5.android.ifboard.CloudStore(access)
-        val me = deviceId()
-        val card = kotlinx.serialization.json.buildJsonObject {
-            put("id", kotlinx.serialization.json.JsonPrimitive(me))
-            put("name", kotlinx.serialization.json.JsonPrimitive(myName()))
-            put("plat", kotlinx.serialization.json.JsonPrimitive("android"))
-            put("hub", kotlinx.serialization.json.JsonPrimitive(false))
-        }.toString()
-        val cardHash = (access.baseUrl + access.room + card).hashCode().toString()
-        val stamp = sp.getString(PREF_CARD, null)?.split('|')
-        if (stamp?.getOrNull(0) != cardHash || now - (stamp.getOrNull(1)?.toLongOrNull() ?: 0L) > CARD_REPUBLISH_MS) {
-            store.put("$CARD_DIR/$me.json", card.toByteArray(Charsets.UTF_8), "application/json")
-            sp.edit().putString(PREF_CARD, "$cardHash|$now").apply()
-        }
+        val store = CloudStore(access)
+        val me = access.dev
         val known = peers().map { it.id }.toSet()
         val found = store.list(CARD_DIR).filter { it.endsWith(".json") && it.removeSuffix(".json") != me && it.removeSuffix(".json") !in known }
             .mapNotNull { name ->
@@ -3227,7 +2671,7 @@ object ClipSync {
     }
 
     /**
-     * 手动同步（传输页按钮）：马上重连电脑，互相补发错过的内容；连不上电脑时立即检查网盘中转。
+     * 手动同步（传输页按钮）：马上重连电脑，互相补发错过的内容。
      * @return 给界面显示的结果
      */
     suspend fun syncNow(): String = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -3251,12 +2695,7 @@ object ClipSync {
                 return@withContext "已经云中转同步"
             }
         }
-        pullDav(force = true)
-        when {
-            SyncPlan.oneDriveOn() -> "没连上电脑，已检查 OneDrive"
-            creds() != null -> "没连上电脑，已检查 WebDAV 中转"
-            else -> "没连上电脑"
-        }
+        "没连上电脑或中继"
     }
 
     /** 本机的显示名：在任一设备上改过名就用新名字（电脑的设备表里带着），否则用系统设备名 */
@@ -3302,6 +2741,7 @@ object ClipSync {
         android.provider.Settings.Global.getString(app.contentResolver, "device_name")
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
+    @Synchronized
     private fun deviceId(): String = sp.getString(PREF_ID, null) ?: ("ad" + hex(ClipSyncCrypto.randomBytes(5))).also {
         sp.edit().putString(PREF_ID, it).apply()
     }

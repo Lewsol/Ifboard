@@ -17,9 +17,7 @@ public static class Paths
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ifboard");
 
     public static string SettingsFile => Path.Combine(IfboardDataDir, "settings.json");
-    public static string WebDavFile => Path.Combine(IfboardDataDir, "webdav.dat");
     public static string GrammarMetaFile => Path.Combine(IfboardDataDir, "grammar_meta.json");
-    public static string SettingsSyncStateFile => Path.Combine(IfboardDataDir, "settings_sync_state.json");
 
     public static string GrammarFile => Path.Combine(RimeUserDir, "wanxiang-lts-zh-hans.gram");
     public static string GrammarPartFile => Path.Combine(RimeUserDir, "wanxiang-lts-zh-hans.gram.part");
@@ -68,24 +66,6 @@ public static class Paths
 
     public static string? FindEngine() =>
         FindEngineDir() is { } dir ? Path.Combine(dir, EngineProcess + ".exe") : null;
-
-    /// <summary>尝试定位历史上同步目录中的旧版 webdav_config.json，方便一键导入迁移</summary>
-    public static string? FindLegacyWebDavJson()
-    {
-        var candidates = new List<string>();
-        var inst = ReadInstallationSyncDir();
-        if (!string.IsNullOrWhiteSpace(inst))
-            candidates.Add(Path.Combine(inst, "webdav_config.json"));
-
-        var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-        candidates.Add(Path.Combine(docs, "RimeSync", "webdav_config.json"));
-
-        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        candidates.Add(Path.Combine(userProfile, "OneDrive", "文档", "RimeSync", "webdav_config.json"));
-        candidates.Add(Path.Combine(userProfile, "OneDrive", "Documents", "RimeSync", "webdav_config.json"));
-
-        return candidates.FirstOrDefault(File.Exists);
-    }
 
     /// <summary>同步目录；写成相对路径时和输入引擎一样从用户文件夹算起</summary>
     public static string? ReadInstallationSyncDir() => ResolveSyncDir(ReadInstallationValue("sync_dir"), RimeUserDir);

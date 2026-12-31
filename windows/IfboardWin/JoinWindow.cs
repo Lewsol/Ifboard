@@ -32,7 +32,6 @@ internal sealed class JoinWindow : Window
         var w = new JoinWindow(owner);
         w.Loaded += (_, _) => start(w);
         w.ShowDialog();
-        if (w._login != null) SyncWizardWindow.Run(owner, directMethod: w._login);
         return w._changed;
     }
 
@@ -45,7 +44,6 @@ internal sealed class JoinWindow : Window
     private JoinSession? _session;
     private bool _changed;
     private bool _locked;
-    private string? _login;
 
     private JoinWindow(Window? owner)
     {
@@ -295,10 +293,9 @@ internal sealed class JoinWindow : Window
             return;
         }
         Page("正在加入…", "");
-        string? login;
         try
         {
-            login = await AcceptAsync(invite, ct);
+            await AcceptAsync(invite, ct);
         }
         catch (InvalidOperationException e)
         {
@@ -315,16 +312,16 @@ internal sealed class JoinWindow : Window
         catch (IOException)
         {
             s.Close();
-            Done(login, $"这台电脑已经加入同步，但和「{s.PeerName}」的连接断开了，设置没有搬过来。", "想搬设置的话，可以在那台设备上备份，再到这台恢复。");
+            Done($"这台电脑已经加入同步，但和「{s.PeerName}」的连接断开了，设置没有搬过来。", "想搬设置的话，可以在那台设备上备份，再到这台恢复。");
             return;
         }
-        await AskMoveAsync(s, login, ct);
+        await AskMoveAsync(s, ct);
     }
 
-    /// <summary>换上配对信息。返回还要在这台上登录的同步方式</summary>
-    private async Task<string?> AcceptAsync(JoinFlow.Invite i, CancellationToken ct)
+    /// <summary>验证后换上配对信息</summary>
+    private async Task AcceptAsync(JoinFlow.Invite i, CancellationToken ct)
     {
-        var method = i.Method is SyncPolicy.MethodCloudflare or SyncPolicy.MethodSelfHosted or SyncPolicy.MethodWebDav or SyncPolicy.MethodOneDrive ? i.Method : SyncPolicy.MethodLan;
+        var method = SyncPolicy.IsRelay(i.Method) ? i.Method : SyncPolicy.MethodLan;
         if (SyncPolicy.IsRelay(method))
         {
             if (i.Relay == null) throw new InvalidOperationException("那台设备没有给中转地址，什么都没有改。");
@@ -332,29 +329,21 @@ internal sealed class JoinWindow : Window
         }
         if (ClipboardSyncService.CurrentPairingCode() != i.Code) ClipboardSyncService.SetPairing(i.Code);
         var s = AppSettingsService.Load();
-        string? login = null;
         if (SyncPolicy.IsRelay(method))
         {
             if (method == SyncPolicy.MethodSelfHosted) s.SelfHostedRelayUrl = i.Relay;
             else s.RelayUrl = i.Relay;
         }
-        else if (method != SyncPolicy.MethodLan && !SyncPolicy.IsMethodConfigured(method, s, WebDavService.LoadConfig(), true, OneDriveService.Current != null))
-        {
-            login = method;
-            method = SyncPolicy.MethodLan;
-        }
         s.SyncMethod = method;
-        if (s.SyncBackup == method) s.SyncBackup = SyncPolicy.BackupNone;
         s.SyncFeatureEnabled = true;
         s.ClipboardSyncEnabled = true;
         s.SyncWizardPrompted = true;
         AppSettingsService.Save(s);
         ClipboardSyncService.Stop();
         if (Features.ConnectionNeeded(s)) await ClipboardSyncService.StartAsync(Dispatcher);
-        return login;
     }
 
-    private async Task AskMoveAsync(JoinSession s, string? login, CancellationToken ct)
+    private async Task AskMoveAsync(JoinSession s, CancellationToken ct)
     {
         var full = s.PeerPlat == "windows";
         var answer = new TaskCompletionSource<bool>();
@@ -366,7 +355,7 @@ internal sealed class JoinWindow : Window
         if (!await answer.Task.WaitAsync(ct))
         {
             await JoinFlow.ByeAsync(s);
-            Done(login, "这台电脑已经加入同步。");
+            Done("这台电脑已经加入同步。");
             return;
         }
         _panel.Children.Remove(row);
@@ -380,7 +369,7 @@ internal sealed class JoinWindow : Window
             var left = await MoveSettings.ApplyAsync(full, data, CancellationToken.None);
             WarmPaperPalette.ApplyToResources(System.Windows.Application.Current.Resources, AppSettingsService.Load());
             _locked = false;
-            Done(login, left.Count == 0 ? "设置已经搬过来了。" : $"设置已经搬过来，除了：{string.Join("、", left)}。",
+            Done(left.Count == 0 ? "设置已经搬过来了。" : $"设置已经搬过来，除了：{string.Join("、", left)}。",
                 "不满意的话，在「备份与恢复」里点「换回去」。");
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -388,9 +377,9 @@ internal sealed class JoinWindow : Window
             _locked = false;
             s.Close();
             if (e is MoveSettings.HalfwayException)
-                Done(login, $"这台电脑已经加入同步，但设置只搬了一部分：{e.Message}", "想回到搬之前的样子，在「备份与恢复」里点「换回去」。");
+                Done($"这台电脑已经加入同步，但设置只搬了一部分：{e.Message}", "想回到搬之前的样子，在「备份与恢复」里点「换回去」。");
             else
-                Done(login, $"这台电脑已经加入同步，但设置没有搬过来：{e.Message}", "可以在那台设备上备份，再到这台恢复。");
+                Done($"这台电脑已经加入同步，但设置没有搬过来：{e.Message}", "可以在那台设备上备份，再到这台恢复。");
         }
         finally
         {
@@ -398,21 +387,10 @@ internal sealed class JoinWindow : Window
         }
     }
 
-    private void Done(string? login, string text, string more = "")
+    private void Done(string text, string more = "")
     {
         Page("好了", more.Length == 0 ? text : text + "\n" + more);
-        if (login == null)
-        {
-            Buttons(("完成", true, Close));
-            return;
-        }
-        var name = SyncPolicy.MethodDisplayName(login);
-        Note($"那台设备用的是 {name}。在这台上也登录同一个账号，不在同一个 Wi-Fi 时才能同步。");
-        Buttons(("以后再说", false, Close), ($"登录 {name}", true, () =>
-        {
-            _login = login;
-            Close();
-        }));
+        Buttons(("完成", true, Close));
     }
 
     // ---------------------------------------------------------------- 二维码

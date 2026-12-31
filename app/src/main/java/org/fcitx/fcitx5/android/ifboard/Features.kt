@@ -44,7 +44,7 @@ object Features {
 
     val clipboardAvailable: Boolean get() = AppPrefs.getInstance().clipboard.clipboardListening.getValue()
 
-    val dictSyncAvailable: Boolean get() = syncEnabled && IfboardSync.configured(app)
+    val dictSyncAvailable: Boolean get() = syncEnabled && IfboardSync.configured()
 
     /** 系统分享菜单里的「Ifboard 传输」和下拉栏的「传输文件」、剪贴板磁贴跟着开关和配对状态走 */
     fun applyShareTarget() {

@@ -236,7 +236,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
             }
             Type.ClipSync -> {
                 val on = !ClipSync.isEnabled()
-                // 开启时由 ClipSync 在连接完成后提示结果（已连接电脑 / 网盘中转 / 缺少账号），避免连弹两条
+                // 开启时由 ClipSync 在连接完成后提示结果（已连接电脑 / 云中转 / 未连接），避免连弹两条
                 ClipSync.setEnabled(on)
                 notifyEntriesChanged()
                 if (!on) toast("剪贴板同步已关闭")
@@ -289,7 +289,7 @@ class QuickActionComponent : UniqueComponent<QuickActionComponent>(), Dependent,
                     androidx.preference.PreferenceManager.getDefaultSharedPreferences(appCtx).edit()
                         .putLong("ifb_webdav_last", System.currentTimeMillis()).apply()
                     val via = IfboardSync.lastVia(appCtx)
-                    toast("词库已同步（$via）：上传 ${it.uploaded} 个，合并 ${it.downloaded} 个（${it.devices.size} 台其他设备）", long = true)
+                    toast("词库已同步（$via）：上传 ${it.uploaded} 个，合并 ${it.downloaded} 个（${it.devices.size} 个其他词库目录）", long = true)
                 }.onFailure {
                     toast(it.message ?: "同步失败", long = true)
                 }

@@ -45,7 +45,6 @@ import org.fcitx.fcitx5.android.ifboard.BackgroundStart
 import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.ifboard.SyncPlan
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
-import org.fcitx.fcitx5.android.ifboard.clipsync.CloudDrive
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.ui.setup.SyncSetupActivity
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardStateMachine.BooleanKey.ClipboardDbEmpty
@@ -116,12 +115,7 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
     private fun readSyncSnapshotNoDecrypt(): ClipboardSyncBarState.Snapshot {
         val sp = defaultSp
         val paired = !sp.getString(ClipboardSyncBarState.PREF_PAIR_V3, null).isNullOrEmpty()
-        val method = ClipboardSyncBarState.inferMethodNoDecrypt(
-            savedMethodKey = sp.getString(SyncPlan.PREF_METHOD, null),
-            relayUrlFilled = !sp.getString(ClipSync.PREF_RELAY_URL, null).isNullOrBlank(),
-            webdavUserFilled = !sp.getString("ifb_webdav_user", null).isNullOrBlank(),
-            oneDriveLoggedIn = CloudDrive.isLoggedIn()
-        )
+        val method = SyncPlan.method()
         val onlinePeers = ClipSync.peers().filter { it.online }.map { it.name }
         return ClipboardSyncBarState.Snapshot(
             syncFeatureEnabled = Features.syncEnabled && Features.clipboardAvailable,
@@ -690,8 +684,6 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
             SyncPlan.PREF_METHOD,
             ClipSync.PREF_RELAY_URL,
             "ifb_clip_sync",
-            "ifb_webdav_user",
-            "ifb_od_refresh"
         )
     }
 

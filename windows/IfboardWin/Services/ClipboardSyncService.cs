@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
-using System.Net.Http;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -18,9 +17,7 @@ namespace IfboardWin.Services;
 /// <summary>
 /// 剪贴板同步（电脑端 = 服务端）：
 /// · 局域网：TCP 47321 接收手机连接（配对码认证 + ECDH 临时密钥，每次连接独立会话密钥、计数器 nonce 防重放）；
-///   UDP 47322 只应答带正确 HMAC 的发现请求。钥匙来自随机配对码（DPAPI 加密保存），与 WebDAV 账号无关。
-/// · 手机在另一层路由器后面时广播到不了：把本机局域网地址加密写进 WebDAV（peer-*.dat），手机读到后直连。
-/// · WebDAV 兜底：没有手机在线时，复制内容加密写入 clip-*.dat；轮询手机写入的内容（自适应 20~60 秒）。
+///   UDP 47322 只应答带正确 HMAC 的发现请求。跨网络收发使用选中的中继。
 /// 空闲时只有监听线程与剪贴板事件，几乎不占资源。
 /// </summary>
 public sealed partial class ClipboardSyncService : IDisposable
@@ -31,10 +28,7 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     private const int MaxFrame = 24 * 1024 * 1024;
     private const int MaxLanItem = 16 * 1024 * 1024;
-    /// <summary>经网盘中转的单条上限；超过时图片会先压缩成 JPEG 再上传</summary>
-    private const int MaxDavItem = 20 * 1024 * 1024;
     private const int MaxSessions = 8;
-    private static readonly TimeSpan RemoteFreshWindow = TimeSpan.FromMinutes(10);
 
     public static ClipboardSyncService? Current { get; private set; }
 
@@ -44,21 +38,14 @@ public sealed partial class ClipboardSyncService : IDisposable
     public string Fingerprint => _keys.Fingerprint;
 
     private readonly ClipSyncKeys _keys;
-    private readonly WebDavConfig _dav;
-    private readonly bool _davReady;
     private readonly string _deviceId;
     private readonly Dispatcher _ui;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<Session, byte> _sessions = new();
     private readonly ConcurrentDictionary<string, long> _seenIds = new();
-    private readonly Dictionary<string, DateTimeOffset> _davSeen = new();
-    private readonly SemaphoreSlim _davLock = new(1, 1);
 
     private TcpListener? _tcp;
     private UdpClient? _udp;
-    private Timer? _pollTimer;
-    private Timer? _peerTimer;
-    private HttpClient? _http;
     private ClipItem? _latest;
 
     /// <summary>最近几条内容（电脑复制的与转发的），设备重新上线时补发它错过的那些</summary>
@@ -67,7 +54,7 @@ public sealed partial class ClipboardSyncService : IDisposable
     private const int HistorySize = 5;
     /// <summary>一次复制好几个文件时整批都要留着补发，另外限制总大小，免得一直占着内存</summary>
     private const long HistoryBytes = 80L * 1024 * 1024;
-    /// <summary>经网盘补收时只接收这段时间内的内容，避免很久以前的复制写进剪贴板</summary>
+    /// <summary>补收时只接收这段时间内的内容。</summary>
     private static readonly TimeSpan CatchUpWindow = TimeSpan.FromMinutes(30);
 
     private void AddHistory(ClipItem item)
@@ -81,12 +68,6 @@ public sealed partial class ClipboardSyncService : IDisposable
                 _history.RemoveAt(0);
         }
     }
-    private DateTime _lastRemoteChangeUtc = DateTime.UtcNow;
-    /// <summary>每台手机最近一次与电脑局域网通信的时间（按设备号）</summary>
-    private readonly ConcurrentDictionary<string, DateTime> _lanContactUtc = new();
-    /// <summary>每台手机最近一次写下「不在局域网」标记的时间（按设备号，来自网盘或发送失败）</summary>
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _awayMarkUtc = new();
-    private CancellationTokenSource? _davPutCts;
     private bool _disposed;
 
     /// <summary>
@@ -152,7 +133,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         if (string.IsNullOrEmpty(blob)) return null;
         try
         {
-            var secret = WebDavService.DpapiUnprotect(Convert.FromBase64String(blob));
+            var secret = IfboardSync.DpapiUnprotect(Convert.FromBase64String(blob));
             return secret.Length == ClipSyncKeys.SecretLen ? secret : null;
         }
         catch
@@ -164,7 +145,7 @@ public sealed partial class ClipboardSyncService : IDisposable
     private static void SaveSecret(byte[] secret)
     {
         var settings = AppSettingsService.Load();
-        settings.ClipPairProtected = Convert.ToBase64String(WebDavService.DpapiProtect(secret));
+        settings.ClipPairProtected = Convert.ToBase64String(IfboardSync.DpapiProtect(secret));
         AppSettingsService.Save(settings);
     }
 
@@ -203,16 +184,20 @@ public sealed partial class ClipboardSyncService : IDisposable
         finally { CryptographicOperations.ZeroMemory(s); }
     }
 
-    /// <summary>本机设备号（与剪贴板同步、中转共用）；没有就生成</summary>
+    private static readonly object DeviceIdLock = new();
+
+    /// <summary>词库同步与剪贴板可能同时首次启动，共用一个设备号。</summary>
     public static string EnsureDeviceId()
     {
-        var settings = AppSettingsService.Load();
-        if (string.IsNullOrWhiteSpace(settings.ClipSyncDeviceId))
+        lock (DeviceIdLock)
         {
+            var settings = AppSettingsService.Load();
+            if (!string.IsNullOrWhiteSpace(settings.ClipSyncDeviceId)) return settings.ClipSyncDeviceId;
+
             settings.ClipSyncDeviceId = "pc" + Convert.ToHexString(RandomNumberGenerator.GetBytes(5)).ToLowerInvariant();
             AppSettingsService.Save(settings);
+            return settings.ClipSyncDeviceId;
         }
-        return settings.ClipSyncDeviceId!;
     }
 
     /// <summary>中转通知「别的设备写入了文件存储」（词库 / 设置）；由 App 决定何时同步</summary>
@@ -261,12 +246,9 @@ public sealed partial class ClipboardSyncService : IDisposable
         return fp;
     }
 
-    private ClipboardSyncService(ClipSyncKeys keys, WebDavConfig dav, string deviceId, Dispatcher ui)
+    private ClipboardSyncService(ClipSyncKeys keys, string deviceId, Dispatcher ui)
     {
         _keys = keys;
-        _dav = dav;
-        _davReady = !string.IsNullOrWhiteSpace(dav.Url) && !string.IsNullOrWhiteSpace(dav.User) &&
-                    !string.IsNullOrWhiteSpace(dav.Password);
         _deviceId = deviceId;
         _ui = ui;
     }
@@ -295,23 +277,17 @@ public sealed partial class ClipboardSyncService : IDisposable
             SetStatus("需要先设置配对码（下方「配对信息」）");
             return Status;
         }
-        // WebDAV 只用作不在同一网络时的中转（可不填），与加密钥匙无关
-        var dav = WebDavService.LoadConfig();
-        if (string.IsNullOrWhiteSpace(settings.ClipSyncDeviceId))
-        {
-            settings.ClipSyncDeviceId = "pc" + Convert.ToHexString(RandomNumberGenerator.GetBytes(5)).ToLowerInvariant();
-            AppSettingsService.Save(settings);
-        }
+
         var keys = ClipSyncKeys.FromSecret(secret);
         CryptographicOperations.ZeroMemory(secret);
-        var svc = new ClipboardSyncService(keys, dav, settings.ClipSyncDeviceId!, ui);
+        var svc = new ClipboardSyncService(keys, EnsureDeviceId(), ui);
         LoadOutbox();
         try
         {
             await Task.Run(svc.StartNetwork);
             Current = svc;
             SetStatus($"等待手机连接（钥匙 {keys.Fingerprint}）");
-            Log($"started id={svc._deviceId} dav={svc._davReady} fp={keys.Fingerprint}");
+            Log($"started id={svc._deviceId} fp={keys.Fingerprint}");
         }
         catch (Exception ex)
         {
@@ -338,11 +314,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         try { _tcp?.Stop(); } catch { }
         try { _udp?.Dispose(); } catch { }
         foreach (var s in _sessions.Keys) { try { s.Client.Dispose(); } catch { } }
-        _pollTimer?.Dispose();
-        _peerTimer?.Dispose();
-        StopCloud();
         StopCfXfer();
-        _http?.Dispose();
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
     }
 
@@ -633,23 +605,6 @@ public sealed partial class ClipboardSyncService : IDisposable
         });
     }
 
-    /// <summary>
-    /// 是否有手机不在局域网：某台手机写过「不在局域网」标记，且之后没再通过局域网连上。
-    /// 按设备逐台判断——一台在家连着、另一台在外面时，仍要经网盘中转给外面那台。
-    /// </summary>
-    private bool PhoneAway => _awayMarkUtc.Any(kv =>
-        kv.Value.UtcDateTime > (_lanContactUtc.TryGetValue(kv.Key, out var t) ? t : DateTime.MinValue));
-
-    /// <summary>这台设备目前是否「不在局域网」（它自己的内容不必再经网盘传回给它）</summary>
-    private bool IsAway(string deviceId) =>
-        _awayMarkUtc.TryGetValue(deviceId, out var mark) &&
-        mark.UtcDateTime > (_lanContactUtc.TryGetValue(deviceId, out var t) ? t : DateTime.MinValue);
-
-    private void TouchLan(string deviceId)
-    {
-        if (!string.IsNullOrEmpty(deviceId)) _lanContactUtc[deviceId] = DateTime.UtcNow;
-    }
-
     private async Task PublishLocalAsync(ClipItem item)
     {
         NoteClipTs(item.Ts);
@@ -657,23 +612,17 @@ public sealed partial class ClipboardSyncService : IDisposable
         var viaRelay = RelayOrKeepAsync(item);
         var sent = await SendToSessionsAsync(item, excludeDevice: null);
         var relayed = await viaRelay;
-        // 有设备不在局域网：经 OneDrive（已登录时）送过去；旧版手机写了「不在局域网」标记的仍走 WebDAV
-        // 中转已送达的设备不再经网盘重复传；只为收不到中转的设备（旧版、没填地址）走网盘
-        var cloud = CloudReady && OfflineWithoutRelay(relayed);
-        if (cloud && !await CloudPutClipAsync(item)) KeepForRetry(item);
-        if (PhoneAwayWithoutRelay(relayed))
-            ScheduleDavPut(item);
         if (sent > 0)
-            SetStatus(cloud ? $"已同步到 {sent} 台手机（局域网），其余经 OneDrive" : $"已同步到 {sent} 台手机（局域网）");
+            SetStatus($"已同步到 {sent} 台手机（局域网）");
         else if (relayed)
             SetStatus("已通过云中转同步");
-        else if (!PhoneAwayWithoutRelay(relayed) && !cloud)
+        else
             SetStatus(_relayWanted ? "云中转没连上，连上后会自动补发" : "已复制；手机弹出键盘时会通过局域网取回");
     }
 
     /// <summary>
     /// 把一条内容推给所有在线手机（可排除来源手机），每台都要回执；
-    /// 没有回执的连接断开，并把该手机记为不在局域网（之后改走网盘）。返回送达的台数。
+    /// 没有回执的连接断开。返回送达的台数。
     /// </summary>
     private async Task<int> SendToSessionsAsync(ClipItem item, string? excludeDevice)
     {
@@ -696,8 +645,6 @@ public sealed partial class ClipboardSyncService : IDisposable
             {
                 Log("lan send failed (" + (e is TimeoutException ? "no ack" : e.GetType().Name) + "), drop session");
                 try { s.Client.Dispose(); } catch { }
-                // 这台手机刚离开局域网：按「不在局域网」处理，改走网盘
-                if (!string.IsNullOrEmpty(s.DeviceId)) _awayMarkUtc[s.DeviceId] = DateTimeOffset.UtcNow;
             }
             finally
             {
@@ -856,7 +803,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         throw new IOException("too many files with the same name");
     }
 
-    private void ApplyRemoteClip(ClipMessage m, string peer, bool viaDav = false, bool viaRelay = false)
+    private void ApplyRemoteClip(ClipMessage m, string peer, bool viaRelay = false)
     {
         if (!Features.ClipSyncActive()) return;
         var id = m.Str("id");
@@ -868,7 +815,6 @@ public sealed partial class ClipboardSyncService : IDisposable
         if (Gone.Covers(HashOf(m.Str("file") != null ? "file" : mime, body), m.Long("ts"))) return; // 用户在别处删掉了
         var hist = m.Op == "hist";
         if (!hist) NoteClipTs(m.Long("ts"));
-        _lastRemoteChangeUtc = DateTime.UtcNow;
 
         // 多设备：电脑当中转站，把这台手机的内容转给其他在线手机（保留原编号、来源与设备名，各设备按编号去重）
         var from = m.Str("from") ?? "";
@@ -884,6 +830,7 @@ public sealed partial class ClipboardSyncService : IDisposable
                 SetStatus("收到文件但保存失败：" + e.Message);
             }
         }
+        if (viaRelay && (file == null || savedPath != null)) RecordRelaySync();
         if (!hist) _latest = relay;
         AddHistory(relay);
         if (file == null || savedPath != null)
@@ -892,12 +839,8 @@ public sealed partial class ClipboardSyncService : IDisposable
         {
             var n = await SendToSessionsAsync(relay, excludeDevice: from);
             if (n > 0) Log($"relayed {mime} {body.Length}B to {n} device(s)");
-            // 有手机在外面：经网盘中转。内容本来就来自网盘时，其他手机可直接读原文件，不再重复上传
-            // 经局域网或网盘收到的也转进云中转（没设中转的手机发来的内容，iPhone 等也能收到）；已在中转里的不再转
-            var relayed = viaRelay || await RelayOrKeepAsync(relay);
-            if (!viaDav && PhoneAwayWithoutRelay(relayed)) ScheduleDavPut(relay);
-            if (!viaDav && CloudReady && OfflineWithoutRelay(relayed, exclude: from) && !await CloudPutClipAsync(relay))
-                KeepForRetry(relay);
+            // 局域网收到的内容也转进云中转，避免重复转发中继自己的消息。
+            if (!viaRelay) await RelayOrKeepAsync(relay);
         });
 
         if (hist)
@@ -985,7 +928,7 @@ public sealed partial class ClipboardSyncService : IDisposable
     }
 
     /// <summary>
-    /// 手动同步（以防自动同步漏掉）：请在线手机把最近复制的内容重发一遍，同时立即检查网盘中转，
+    /// 手动同步时请在线手机把最近复制的内容重发一遍，
     /// 并把电脑最近的内容再推给在线手机。返回给界面显示的结果。
     /// </summary>
     public async Task<string> SyncNowAsync()
@@ -997,15 +940,8 @@ public sealed partial class ClipboardSyncService : IDisposable
         }
         if (_latest is { } latest && latest.From == _deviceId)
             await SendToSessionsAsync(latest, excludeDevice: null);
-        if (_http != null) await PollDavAsync();
-        if (CloudReady) KickCloud();
         var names = online.Select(x => x.PeerName).Distinct().ToList();
-        // 只说真的用上了的通道
-        var via = new List<string>();
-        if (RelayConnected) via.Add("云中转");
-        if (CloudReady) via.Add("OneDrive");
-        if (_http != null) via.Add("WebDAV");
-        var also = string.Join("、", via);
+        var also = RelayConnected ? "云中转" : "";
         return names.Count > 0
             ? $"已与 {string.Join("、", names)} 同步" + (also.Length > 0 ? $"，并检查了 {also}" : "")
             : also.Length > 0 ? $"没有手机在同一网络；已检查 {also}" : "没有手机在线";
@@ -1015,7 +951,6 @@ public sealed partial class ClipboardSyncService : IDisposable
 
     private void StartNetwork()
     {
-        StartCloud();
         _tcp = new TcpListener(IPAddress.Any, TcpPort);
         _tcp.Start();
         _ = Task.Run(AcceptLoopAsync);
@@ -1033,17 +968,11 @@ public sealed partial class ClipboardSyncService : IDisposable
         }
         catch
         {
-            // 发现服务失败不影响直连与网盘地址发布
+            // 发现服务失败不影响直连。
         }
 
-        if (_davReady)
-        {
-            _http = WebDavService.CreateClipClient(_dav);
-            NetworkChange.NetworkAddressChanged += OnNetworkChanged;
-            _peerTimer = new Timer(_ => _ = PublishPeerAsync(), null, TimeSpan.FromSeconds(2), TimeSpan.FromHours(6));
-            _pollTimer = new Timer(_ => _ = PollDavAsync(), null, TimeSpan.FromSeconds(8), Timeout.InfiniteTimeSpan);
-        }
         StartRelay();
+        if (_relayWanted) NetworkChange.NetworkAddressChanged += OnNetworkChanged;
         StartCfXfer();
     }
 
@@ -1116,7 +1045,6 @@ public sealed partial class ClipboardSyncService : IDisposable
                 if (!old.Sending && old.Incoming.IsEmpty) try { old.Client.Dispose(); } catch { }
             }
             _sessions[ss] = 0;
-            TouchLan(ss.DeviceId);
             DeviceRegistry.Upsert(ss.DeviceId, ss.PeerName, ss.Plat);
             // iOS 键盘以前单独记成一台：并入主 App 后删掉那条
             if (ss.ConnId != ss.DeviceId) DeviceRegistry.Remove(ss.ConnId);
@@ -1156,7 +1084,6 @@ public sealed partial class ClipboardSyncService : IDisposable
                 var m = await ReadMsgAsync(ss, idle.Token);
                 if (m == null) break;
                 if (m.Str("s") != ss.SNonce || m.Str("c") != ss.CNonce) break;
-                TouchLan(ss.DeviceId);
                 switch (m.Op)
                 {
                     case "clip" or "hist":
@@ -1205,7 +1132,6 @@ public sealed partial class ClipboardSyncService : IDisposable
                             await SendClipAsync(ss, it, ct);
                             await Task.Delay(60, ct);
                         }
-                        if (_http != null) _ = Task.Run(PollDavAsync);
                         break;
                     }
                     case "rename":
@@ -1416,203 +1342,7 @@ public sealed partial class ClipboardSyncService : IDisposable
         return true;
     }
 
-    // ---------------------------------------------------------------- WebDAV
-
-    private string PeerFileName => $"peer-{_deviceId}.dat";
-    private string ClipFileName => $"clip-{_deviceId}.dat";
-
-    private string? _lastPublishedIps;
-    private DateTime _lastPublishUtc = DateTime.MinValue;
-    private static readonly TimeSpan PeerMinInterval = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan PeerRefresh = TimeSpan.FromHours(6);
-
-    /// <summary>网络变化（Tailscale 重连等会频繁触发）：等 20 秒稳定后再看地址有没有真的变</summary>
-    /// <summary>超过网盘上限的图片：逐步降低尺寸与 JPEG 质量，直到不超过上限</summary>
-    private static ClipItem? ShrinkImageForDav(ClipItem item)
-    {
-        try
-        {
-            using var src = Drawing.Image.FromStream(new MemoryStream(item.Data));
-            var jpeg = Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == Drawing.Imaging.ImageFormat.Jpeg.Guid);
-            foreach (var (scale, quality) in new[] { (1.0, 90L), (1.0, 80L), (0.75, 80L), (0.5, 80L), (0.35, 75L) })
-            {
-                var w = Math.Max(1, (int)(src.Width * scale));
-                var h = Math.Max(1, (int)(src.Height * scale));
-                using var bmp = new Drawing.Bitmap(w, h);
-                using (var g = Drawing.Graphics.FromImage(bmp))
-                {
-                    g.InterpolationMode = Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(src, 0, 0, w, h);
-                }
-                using var ms = new MemoryStream();
-                using var ep = new Drawing.Imaging.EncoderParameters(1);
-                ep.Param[0] = new Drawing.Imaging.EncoderParameter(Drawing.Imaging.Encoder.Quality, quality);
-                bmp.Save(ms, jpeg, ep);
-                if (ms.Length <= MaxDavItem)
-                    return item with { Mime = "image/jpeg", Data = ms.ToArray() };
-            }
-        }
-        catch
-        {
-            // 解码失败：按原样处理
-        }
-        return null;
-    }
-
-    private void OnNetworkChanged(object? sender, EventArgs e)
-    {
-        _peerTimer?.Change(TimeSpan.FromSeconds(20), PeerRefresh);
-        _ = NudgeRelayAsync();
-    }
-
-    /// <summary>把本机局域网地址加密写进网盘，供在另一层路由器后面、收不到广播的手机直连</summary>
-    private async Task PublishPeerAsync()
-    {
-        if (_http == null || _cts.IsCancellationRequested) return;
-        try
-        {
-            var ips = string.Join(",", LocalIPv4().Select(i => i.ToString()).Distinct().OrderBy(x => x, StringComparer.Ordinal));
-            if (ips.Length == 0) return;
-            var now = DateTime.UtcNow;
-            // 地址没变且发布还不到 6 小时：不重复写网盘
-            if (ips == _lastPublishedIps && now - _lastPublishUtc < PeerRefresh) return;
-            // 地址变了但离上次发布不到 2 分钟（网络抖动）：延到 2 分钟后再发，合并连续变化
-            if (now - _lastPublishUtc < PeerMinInterval)
-            {
-                _peerTimer?.Change(_lastPublishUtc + PeerMinInterval - now, PeerRefresh);
-                return;
-            }
-            var msg = ClipMessage.Of("peer",
-                [new("ips", ips), new("port", TcpPort), new("from", _deviceId), new("name", DeviceName), new("ts", NowMs())]);
-            await _davLock.WaitAsync(_cts.Token);
-            string written;
-            try { written = await WebDavService.ClipPutWithLockFallbackAsync(_http, _dav, PeerFileName, ClipSyncCrypto.Seal(_keys.Enc, msg.Encode()), _cts.Token); }
-            finally { _davLock.Release(); }
-            _lastPublishedIps = ips;
-            _lastPublishUtc = DateTime.UtcNow;
-            Log($"peer published ({ips.Split(',').Length} addr) -> {written}");
-        }
-        catch (Exception e)
-        {
-            Log("peer publish failed " + Err(e));
-            // 开机时网络可能还没就绪：1 分钟后重试，而不是等 6 小时
-            if (!_cts.IsCancellationRequested)
-                try { _peerTimer?.Change(TimeSpan.FromMinutes(1), TimeSpan.FromHours(6)); } catch { }
-        }
-    }
-
-    /// <summary>把最近几条放到网盘上；item 是刚复制的那条，删除内容以后重写时为 null</summary>
-    private void ScheduleDavPut(ClipItem? item)
-    {
-        if (_http == null) return;
-        if (item != null && item.Data.Length > MaxDavItem && item.File == null && item.Mime.StartsWith("image/", StringComparison.Ordinal))
-            item = ShrinkImageForDav(item) ?? item;
-        if (item != null && item.Data.Length > MaxDavItem)
-        {
-            Log($"dav put skipped: {item.Mime} {item.Data.Length}B over limit");
-            SetStatus("手机不在局域网，内容超过 20 MB，未经 WebDAV 同步");
-            return;
-        }
-        _davPutCts?.Cancel();
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
-        _davPutCts = cts;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                if (item != null) await Task.Delay(1500, cts.Token); // 连续复制只上传最后一次
-                // 网盘里放最近几条（从旧到新），在外面的设备能补收错过的内容
-                List<ClipItem> recent;
-                lock (_historyLock) recent = _history.Where(h => h.Id != item?.Id).ToList();
-                if (item != null && !IsGone(item)) recent.Add(item); // 等着上传的这会儿里可能被用户删掉了
-                var cutoff = NowMs() - (long)CatchUpWindow.TotalMilliseconds;
-                recent = recent.Where(h => h.Ts >= cutoff || h.Id == item?.Id).ToList();
-                while (recent.Count > 1 && recent.Sum(h => h.Data.Length) > MaxDavItem) recent.RemoveAt(0);
-                var msg = ClipMessage.Of("batch", [new("ts", NowMs()), new("from", _deviceId), new("n", recent.Count), new("gone", GoneHeader())],
-                    ClipMessage.EncodeBatch(recent.Select(h => ClipMessage.Of(h.Op,
-                        ItemHead(h),
-                        h.Data))));
-                await _davLock.WaitAsync(cts.Token);
-                try { await WebDavService.ClipPutWithLockFallbackAsync(_http, _dav, ClipFileName, ClipSyncCrypto.Seal(_keys.Enc, msg.Encode()), cts.Token); }
-                finally { _davLock.Release(); }
-                _davHashes = recent.Select(HashOf).ToArray();
-                if (item != null) SetStatus("已通过 WebDAV 同步（手机不在局域网）");
-                Log($"dav put {recent.Count} item(s)");
-            }
-            catch (Exception e) when (e is not OperationCanceledException)
-            {
-                Log("dav put failed " + Err(e));
-            }
-            catch
-            {
-                // 取消或网络失败
-            }
-        });
-    }
-
-    /// <summary>没有手机在线时轮询网盘：最近有变化 20 秒一次，否则 60 秒一次</summary>
-    private async Task PollDavAsync()
-    {
-        if (_http == null || _cts.IsCancellationRequested) return;
-        try
-        {
-            // 即使有局域网连接也照常检查：手机切网后旧连接可能看似还在，内容已改走网盘
-            // 只开着文件传输时没有剪贴板内容要取，不碰网盘
-            if (Features.ClipSyncActive())
-            {
-                var list = await WebDavService.ClipListAsync(_http, _dav, _cts.Token);
-                var wasAway = PhoneAway;
-                foreach (var (name, modified, size) in list)
-                {
-                    if (name.StartsWith("away-", StringComparison.Ordinal))
-                    {
-                        // away-<设备号>.dat 或网盘锁备用名 away-<设备号>-2.dat
-                        var dev = name["away-".Length..];
-                        dev = dev.EndsWith(".dat", StringComparison.Ordinal) ? dev[..^4] : dev;
-                        var dash = dev.IndexOf('-');
-                        if (dash > 0) dev = dev[..dash];
-                        if (!_awayMarkUtc.TryGetValue(dev, out var old) || modified > old) _awayMarkUtc[dev] = modified;
-                        continue;
-                    }
-                    if (!name.StartsWith("clip-", StringComparison.Ordinal) ||
-                        name.StartsWith($"clip-{_deviceId}", StringComparison.Ordinal)) continue;
-                    if (size > MaxDavItem + 1024) continue;
-                    if (_davSeen.TryGetValue(name, out var seen) && modified <= seen) continue;
-                    var first = !_davSeen.ContainsKey(name);
-                    _davSeen[name] = modified;
-                    var bytes = await WebDavService.ClipGetAsync(_http, _dav, name, _cts.Token);
-                    var plain = bytes == null ? null : ClipSyncCrypto.Open(_keys.Enc, bytes);
-                    var m = plain == null ? null : ClipMessage.Decode(plain);
-                    if (m == null) continue;
-                    NoteGone(m);
-                    // 兼容旧格式（单条 clip）与新格式（batch：最近几条，从旧到新）
-                    var items = m.Op == "batch" ? ClipMessage.DecodeBatch(m.Body) : m.Op is "clip" or "hist" ? [m] : [];
-                    foreach (var it in items.Where(x => x.Op is "clip" or "hist"))
-                    {
-                        // 只补收 30 分钟内的内容，避免把很久以前的复制写进剪贴板
-                        if (NowMs() - it.Long("ts") > (long)CatchUpWindow.TotalMilliseconds) continue;
-                        ApplyRemoteClip(it, (it.Str("name") ?? "手机") + "（WebDAV）", viaDav: true);
-                        await Task.Delay(80, _cts.Token);
-                    }
-                }
-                // 有手机刚离开局域网：把最新内容（电脑或其他手机复制的）补传一份到网盘，外面的手机也能取到
-                if (!wasAway && PhoneAway && _latest is { } latest && !IsAway(latest.From))
-                    ScheduleDavPut(latest);
-            }
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            Log("dav poll failed " + Err(e));
-        }
-        finally
-        {
-            if (!_cts.IsCancellationRequested)
-            {
-                var recent = DateTime.UtcNow - _lastRemoteChangeUtc < RemoteFreshWindow || PhoneAway;
-                try { _pollTimer?.Change(TimeSpan.FromSeconds(recent ? 20 : 60), Timeout.InfiniteTimeSpan); } catch { }
-            }
-        }
-    }
+    private void OnNetworkChanged(object? sender, EventArgs e) => _ = NudgeRelayAsync();
 
     // ---------------------------------------------------------------- helpers
 

@@ -13,7 +13,7 @@ class BackupSecretsTest {
     private fun unhex(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     private val payload = BackupSecrets.Payload(
-        pair = "UEFJUi1TRUNSRVQ=", webdav = "应用密码", prefs = mapOf("ifb_od_refresh" to "TOKEN"), keys = mapOf("ai_key" to "sk-测试")
+        pair = "UEFJUi1TRUNSRVQ=", prefs = mapOf("ifb_self_hosted_url" to "TOKEN"), keys = mapOf("ai_key" to "sk-测试")
     )
 
     @Test

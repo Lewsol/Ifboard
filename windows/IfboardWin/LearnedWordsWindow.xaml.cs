@@ -77,8 +77,8 @@ public partial class LearnedWordsWindow : Window
             return;
         }
 
-        var syncRoot = WebDavService.GetSyncRoot();
-        var deviceId = WebDavService.ResolveDeviceId(syncRoot);
+        var syncRoot = IfboardSync.GetSyncRoot();
+        var deviceId = IfboardSync.ResolveDeviceId(syncRoot);
         var ownDir = ChineseUserDictService.OwnDir(syncRoot, deviceId);
 
         var loaded = await Task.Run(() => LoadRows(zh, syncRoot, ownDir));
@@ -179,8 +179,8 @@ public partial class LearnedWordsWindow : Window
             bool ok;
             if (zh)
             {
-                var syncRoot = WebDavService.GetSyncRoot();
-                var deviceId = WebDavService.ResolveDeviceId(syncRoot);
+                var syncRoot = IfboardSync.GetSyncRoot();
+                var deviceId = IfboardSync.ResolveDeviceId(syncRoot);
                 await App.OperationGate.WaitAsync();
                 try
                 {
@@ -254,7 +254,7 @@ public partial class LearnedWordsWindow : Window
 
         try
         {
-            LearnedWordsService.ClearAllLearned(Paths.RimeUserDir, WebDavService.GetSyncRoot());
+            LearnedWordsService.ClearAllLearned(Paths.RimeUserDir, IfboardSync.GetSyncRoot());
             _all.Clear();
             ApplyFilter();
         }

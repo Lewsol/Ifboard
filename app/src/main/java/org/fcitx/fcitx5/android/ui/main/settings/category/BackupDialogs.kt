@@ -51,7 +51,7 @@ object BackupDialogs {
     }
 
     /**
-     * 备份前问要不要带上密码这些，默认不带。[onReady] 拿到的是已经加密好的，null 是不带。
+     * 备份前问要不要带上配对信息和接口密钥，默认不带。[onReady] 拿到的是已经加密好的，null 是不带。
      * 这台手机上一样都没有时不用问
      */
     fun askSecrets(ctx: Context, scope: LifecycleCoroutineScope, onReady: (ByteArray?) -> Unit) {
@@ -61,13 +61,13 @@ object BackupDialogs {
             val p = WarmPaperUi.palette(ctx)
             val box = column(ctx)
             val check = CheckBox(ctx).apply {
-                text = "带上密码、配对、登录和接口密钥"
+                text = "带上配对信息和接口密钥"
                 setTextColor(p.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
                 buttonTintList = ColorStateList.valueOf(p.brand)
             }
             box.addView(check)
-            box.note("换手机时不用再配对、登录和填密钥。会用你设的密码加密；忘了密码，就只有这部分恢复不了。")
+            box.note("换手机时不用重新配对或填写密钥。忘了备份密码，只有这部分恢复不了。")
             val fields = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(0, WarmPaperUi.dp(ctx, 8f), 0, 0)
@@ -123,7 +123,7 @@ object BackupDialogs {
         onCancel: () -> Unit, onDone: (BackupSecrets.Payload?) -> Unit
     ) {
         val box = column(ctx)
-        box.note("这份备份里有密码、配对、登录和接口密钥。输入备份时设的密码，就会换成备份里的。\n\n忘了可以跳过，这部分留这台手机现在的，其他照常恢复。")
+        box.note("这份备份里有配对信息和接口密钥。输入备份时设的密码，就会换成备份里的。\n\n忘了可以跳过，这部分留这台手机现在的，其他照常恢复。")
         val edit = box.password("备份密码")
         val dialog = AlertDialog.Builder(ctx)
             .setTitle("输入备份密码")

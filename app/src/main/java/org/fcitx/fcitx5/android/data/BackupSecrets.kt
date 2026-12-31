@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 备份里的密码、配对、登录和接口密钥。用备份密码加密，格式和电脑版的 BackupSecrets.cs 一样。
+ * Ifboard: 备份里的配对信息和接口密钥。用备份密码加密，格式和电脑版的 BackupSecrets.cs 一样。
  */
 package org.fcitx.fcitx5.android.data
 
@@ -9,7 +9,6 @@ import androidx.preference.PreferenceManager
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.fcitx.fcitx5.android.ifboard.SecretStore
-import org.fcitx.fcitx5.android.ifboard.WebDavSecret
 import org.fcitx.fcitx5.android.ifboard.clipsync.PairingStore
 import java.nio.ByteBuffer
 import java.security.SecureRandom
@@ -41,15 +40,14 @@ object BackupSecrets {
         val platform: String = "android",
         /** 配对码，Base64 */
         val pair: String? = null,
-        val webdav: String? = null,
-        /** 设置文件里只属于本机的那几项：登录、自建中转的地址 */
+        /** 本机自建中继的地址 */
         val prefs: Map<String, String> = emptyMap(),
         /** 自己填的接口密钥 */
         val keys: Map<String, String> = emptyMap()
     ) {
-        val isEmpty get() = pair == null && webdav == null && prefs.isEmpty() && keys.isEmpty()
+        val isEmpty get() = pair == null && prefs.isEmpty() && keys.isEmpty()
         /** 只填过接口密钥、没设置过同步时，恢复不该动对方的配对和同步 */
-        val hasSync get() = pair != null || webdav != null || prefs.isNotEmpty()
+        val hasSync get() = pair != null || prefs.keys.any { it in PrefsBackup.secretKeys }
 
         // 不让内容跑进日志
         override fun toString() = "BackupSecrets.Payload"
@@ -61,7 +59,6 @@ object BackupSecrets {
         val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
         return Payload(
             pair = PairingStore.load(sp)?.let { Base64.getEncoder().encodeToString(it) },
-            webdav = WebDavSecret.get(sp).ifEmpty { null },
             prefs = PrefsBackup.secretKeys.mapNotNull { k -> sp.getString(k, null)?.takeIf { it.isNotEmpty() }?.let { k to it } }.toMap(),
             keys = SecretStore.names(ctx).associateWith { SecretStore.get(ctx, it) }.filterValues { it.isNotEmpty() }
         )
@@ -74,7 +71,6 @@ object BackupSecrets {
         val sync = if (!p.hasSync) null else buildMap<String, String> {
             putAll(p.prefs.filterKeys { it in PrefsBackup.secretKeys })
             p.pair?.let { put(PairingStore.PREF, PairingStore.wrap(Base64.getDecoder().decode(it))) }
-            p.webdav?.let { put(WebDavSecret.ENC_KEY, WebDavSecret.wrap(it)) }
         }
         return Local(sync, p.keys.mapValues { SecretStore.wrap(it.value) })
     }

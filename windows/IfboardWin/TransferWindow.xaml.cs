@@ -235,9 +235,7 @@ public partial class TransferWindow : Window
                 ? "对方在线，文件马上发出。"
                 : ClipboardSyncService.RelayXferReady
                     ? "对方不在局域网：文件经云中转加密发出，对方联网后自动接收。"
-                : ClipboardSyncService.CloudReady
-                    ? "对方不在局域网：文件经 OneDrive 加密发出，对方联网后自动下载。"
-                    : "对方离线：文件先排队，等它连上电脑时自动发过去（已传的部分会续传）。配好 Cloudflare 云中转或登录 OneDrive 后可跨网络发送。";
+                    : "对方离线，文件已排队。对方连上电脑时会自动发送，也可以配置云中转跨网络发送。";
         }
         UpdateStaged();
     }
@@ -351,37 +349,10 @@ public partial class TransferWindow : Window
     {
         if (Selected is not { } r || ClipboardSyncService.Current is not { } svc) return;
         var current = r.Name.Replace("（本机）", "");
-        var name = Prompt("给设备改名", $"新名字会同步到所有设备。留空则恢复默认名字。", current);
+        var name = SyncDevicesWindow.PromptDeviceName(this, "更改局域网传输列表中的名字。留空恢复默认名字。", current);
         if (name == null) return;
         svc.RenameDevice(r.Id, name);
         RefreshDevices();
-    }
-
-    /// <summary>简单的单行输入框；取消返回 null</summary>
-    private string? Prompt(string title, string hint, string initial)
-    {
-        var box = new TextBox { Text = initial, Margin = new Thickness(0, 10, 0, 14), MinWidth = 300, Padding = new Thickness(8, 6, 8, 6) };
-        if (TryFindResource("WarmTextBoxStyle") is Style tbStyle) box.Style = tbStyle;
-        var ok = new Button { Content = "确定", IsDefault = true, MinWidth = 80 };
-        var cancel = new Button { Content = "取消", IsCancel = true, MinWidth = 80, Margin = new Thickness(10, 0, 0, 0) };
-        if (TryFindResource("BrandButtonStyle") is Style b1) ok.Style = b1;
-        if (TryFindResource("GhostButtonStyle") is Style b2) cancel.Style = b2;
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        buttons.Children.Add(ok);
-        buttons.Children.Add(cancel);
-        var panel = new StackPanel { Margin = new Thickness(20) };
-        panel.Children.Add(new TextBlock { Text = hint, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("WpTextSecondaryBrush") });
-        panel.Children.Add(box);
-        panel.Children.Add(buttons);
-        var dlg = new Window
-        {
-            Title = title, Owner = this, Content = panel, SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = (Brush)FindResource("WpCanvasBrush"), Foreground = (Brush)FindResource("WpTextBrush"), ShowInTaskbar = false
-        };
-        ok.Click += (_, _) => dlg.DialogResult = true;
-        dlg.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
-        return dlg.ShowDialog() == true ? box.Text : null;
     }
 
     private void ForgetMenuItem_Click(object sender, RoutedEventArgs e)

@@ -171,7 +171,6 @@ public partial class App : System.Windows.Application
         Dispatcher.BeginInvoke(() => ConfigureJumpList(AppSettingsService.Load()), DispatcherPriority.ApplicationIdle);
         _ = Task.Run(() => Features.SyncSendToShortcut(settings));
         InitializeTrayIcon();
-        OneDriveService.LoadSaved();
         TransferWindow.HookEvents();
         SyncClipboardFeatureRuntime(settings);
         // 文件收发的托盘通知；点通知在资源管理器里选中收到的文件
@@ -631,7 +630,7 @@ public partial class App : System.Windows.Application
         }
         if (args.Any(a => string.Equals(a, "--sync", StringComparison.OrdinalIgnoreCase)))
         {
-            _ = RunTrayWebDavSyncAsync();
+            _ = RunTraySyncAsync();
             return;
         }
         if (args.Any(a => string.Equals(a, "--theme-accent", StringComparison.OrdinalIgnoreCase)))
@@ -956,7 +955,7 @@ public partial class App : System.Windows.Application
         if (Features.ClipPanelAvailable(settings))
             AddFeatureItem(MakeItem("剪贴板面板" + HotkeySuffix(Hotkeys.Clip, settings), ShowClipPanel));
         if (Features.DictSyncAvailable(settings))
-            AddFeatureItem(MakeItem("立即同步词库与设置", () => _ = RunTrayWebDavSyncAsync(), isEnabled: !busy));
+            AddFeatureItem(MakeItem("立即同步词库与设置", () => _ = RunTraySyncAsync(), isEnabled: !busy));
         if (Features.ClipSyncAvailable(settings))
         {
             AddFeatureItem(MakeItem(
@@ -1084,7 +1083,7 @@ public partial class App : System.Windows.Application
             var settings = AppSettingsService.Load();
             if (!settings.AutoCheckUpdate) return;
 
-            var release = await WebDavService.CheckAppReleaseAsync();
+            var release = await IfboardSync.CheckAppReleaseAsync();
             if (release == null) return;
 
             ShowBalloon(5000, "发现 Ifboard Windows 新版本", release.Summary + "，点击查看更新", WinForms.ToolTipIcon.Info, () =>
@@ -1107,14 +1106,11 @@ public partial class App : System.Windows.Application
     {
         if (_isExplicitExit || Environment.TickCount64 < _autoSyncRetryAtTick) return;
         var settings = AppSettingsService.Load();
-        if (!Features.SyncEnabled(settings)) return;
-
-        var cfg = WebDavService.LoadConfig();
-        if (!WebDavService.IsAnySyncConfigured(cfg, settings))
+        if (!Features.DictSyncAvailable(settings))
             return;
 
         var appVersion = typeof(App).Assembly.GetName().Version?.ToString() ?? "";
-        var lastSyncMs = Math.Max(settings.LastSyncUnixMs, cfg.LastSyncUnixMs);
+        var lastSyncMs = settings.LastSyncUnixMs;
         var isMetered = settings.AutoSyncWifiOnly && SyncPolicy.IsMeteredNetwork();
         if (!SyncPolicy.ShouldAutoSync(settings, lastSyncMs, DateTimeOffset.Now, isMetered, appVersion))
             return;
@@ -1127,7 +1123,7 @@ public partial class App : System.Windows.Application
 
         try
         {
-            await WebDavService.SyncUserDbAsync(cfg);
+            await IfboardSync.SyncUserDbAsync();
             await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshExternalState());
         }
         catch
@@ -1174,7 +1170,7 @@ public partial class App : System.Windows.Application
                 {
                     _lastNotifySyncUtc = DateTime.UtcNow;
                     using var quiet = CloudStore.Quiet();
-                    await WebDavService.SyncUserDbAsync(WebDavService.LoadConfig());
+                    await IfboardSync.SyncUserDbAsync();
                     await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshExternalState());
                 }
                 catch
@@ -1223,8 +1219,8 @@ public partial class App : System.Windows.Application
 
     private void OnLightFileChanged(string? name)
     {
-        if (name == null || !WebDavService.LightFiles.Contains(name)) return;
-        if (DateTime.UtcNow < WebDavService.LightFilesIgnoreUntilUtc) return;
+        if (name == null || !IfboardSync.LightFiles.Contains(name)) return;
+        if (DateTime.UtcNow < IfboardSync.LightFilesIgnoreUntilUtc) return;
         var s = AppSettingsService.Load();
         if (_isExplicitExit || !Features.SyncEnabled(s) || !s.AutoSyncDaily || s.PendingRestoreSyncChoice) return;
         // 记事本或编辑器保存可能连发几次事件：合并成一次
@@ -1244,14 +1240,14 @@ public partial class App : System.Windows.Application
                 if (_isExplicitExit || !await OperationGate.WaitAsync(0)) return;
                 try
                 {
-                    WebDavService.LightFilesIgnoreUntilUtc = DateTime.MaxValue;
-                    var res = await WebDavService.SyncLightAsync(cts.Token);
+                    IfboardSync.LightFilesIgnoreUntilUtc = DateTime.MaxValue;
+                    var res = await IfboardSync.SyncLightAsync(cts.Token);
                     if (res != null && res.Downloaded > 0)
                         await Dispatcher.InvokeAsync(() => _mainWindow?.RefreshExternalState());
                 }
                 finally
                 {
-                    WebDavService.LightFilesIgnoreUntilUtc = DateTime.UtcNow.AddSeconds(3);
+                    IfboardSync.LightFilesIgnoreUntilUtc = DateTime.UtcNow.AddSeconds(3);
                     OperationGate.Release();
                 }
             }
@@ -1263,7 +1259,7 @@ public partial class App : System.Windows.Application
         });
     }
 
-    private async Task RunTrayWebDavSyncAsync()
+    private async Task RunTraySyncAsync()
     {
         var settings = AppSettingsService.Load();
         if (!Features.SyncEnabled(settings))
@@ -1286,15 +1282,14 @@ public partial class App : System.Windows.Application
 
         try
         {
-            var cfg = WebDavService.LoadConfig();
-            if (!WebDavService.IsAnySyncConfigured(cfg, settings))
+            if (!Features.DictSyncAvailable(settings))
             {
                 ShowBalloon(3000, "Ifboard", "尚未配置云同步方式，请在控制中心完成设置。", WinForms.ToolTipIcon.Info);
                 await Dispatcher.InvokeAsync(ShowMainWindow);
                 return;
             }
 
-            var res = await WebDavService.SyncUserDbAsync(cfg);
+            var res = await IfboardSync.SyncUserDbAsync();
             var settingsPart = (res.SettingsUploaded > 0 || res.SettingsDownloaded > 0)
                 ? $"；设置上传 {res.SettingsUploaded} 项，拉取 {res.SettingsDownloaded} 项"
                 : "";
@@ -1490,7 +1485,7 @@ public partial class App : System.Windows.Application
     private async Task StartClipboardSyncThenTrimAsync()
     {
         await ClipboardSyncService.StartAsync(Dispatcher);
-        // 同步服务在启动裁剪之后才建立（密钥推导、网络与网盘连接），这里再裁剪一次，保持托盘常驻占用低
+        // 同步服务在启动裁剪之后才建立（密钥推导、局域网与中继连接），这里再裁剪一次，保持托盘常驻占用低
         ScheduleTrayTrim(aggressive: true, delayMs: 15000);
     }
 

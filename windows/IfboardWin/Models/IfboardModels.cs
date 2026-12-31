@@ -28,18 +28,6 @@ public enum LayoutDensity
     Standard
 }
 
-public sealed class WebDavConfig
-{
-    public const string KoofrUrl = "https://app.koofr.net/dav/Koofr";
-    public const string JianguoyunUrl = "https://dav.jianguoyun.com/dav/";
-
-    public string Url { get; set; } = KoofrUrl;
-    public string User { get; set; } = "";
-    public string Password { get; set; } = "";
-    public string Dir { get; set; } = "Ifboard";
-    public long LastSyncUnixMs { get; set; }
-}
-
 public sealed record SyncResult(
     int Uploaded,
     int Downloaded,
@@ -48,12 +36,7 @@ public sealed record SyncResult(
     int SettingsUploaded = 0,
     int SettingsDownloaded = 0,
     bool CompletionsSynced = false,
-    string Via = "WebDAV"
-);
-
-public sealed record ProfileTransferResult(
-    int FileCount,
-    string Summary
+    string Via = ""
 );
 
 /// <summary>能选的语法模型。同一时间只装一个，都放在引擎认的那个文件名下，方案配置和设置同步不用跟着变</summary>
@@ -125,10 +108,8 @@ public sealed class AppSettings
     public bool SyncFeatureEnabled { get; set; } = true;
     /// <summary>剪贴板总开关（clipboard_enable），默认开启；关掉后面板、快捷键、托盘与同步入口都消失</summary>
     public bool ClipboardFeatureEnabled { get; set; } = true;
-    /// <summary>主同步方式（ifb_sync_method）：cloudflare / webdav / onedrive / lan；空值表示老用户按现状推断</summary>
+    /// <summary>同步方式为 cloudflare、selfhosted 或 lan，空值表示老用户按现状推断。</summary>
     public string? SyncMethod { get; set; }
-    /// <summary>备用同步方式（ifb_sync_backup）：none / webdav / onedrive；空值表示老用户按现状推断</summary>
-    public string? SyncBackup { get; set; }
     /// <summary>导入备份后置为 true：第一次同步前询问「以备份为准 / 以云端为准（推荐）」，同步后清零</summary>
     public bool PendingRestoreSyncChoice { get; set; } = false;
 
@@ -148,10 +129,8 @@ public sealed class AppSettings
     public bool FirstGuidePending { get; set; } = false;
     /// <summary>是否已向新用户提示过同步设置向导（老用户或关闭过一次后不再重复弹）</summary>
     public bool SyncWizardPrompted { get; set; } = false;
-    /// <summary>上一次词库/设置同步实际走的通道（Cloudflare / WebDAV / OneDrive / 备用 WebDAV / 备用 OneDrive）</summary>
+    /// <summary>上一次词库与设置同步使用的中继。</summary>
     public string? LastSyncVia { get; set; }
-    /// <summary>上一次顺带或回落同步到备用通道的时间戳（Unix 毫秒）</summary>
-    public long LastBackupUnixMs { get; set; }
     public string? ClipSyncDeviceId { get; set; }
     /// <summary>剪贴板同步配对码（DPAPI 加密，仅当前 Windows 用户可解开）；未配对为空</summary>
     public string? ClipPairProtected { get; set; }
@@ -159,8 +138,6 @@ public sealed class AppSettings
     public string? RelayUrl { get; set; }
     /// <summary>自建中继的地址包含实例访问密钥，只保存在本机。</summary>
     public string? SelfHostedRelayUrl { get; set; }
-    /// <summary>自己注册的 OneDrive 应用 ID（留空用内置的）</summary>
-    public string? OneDriveClientId { get; set; }
 
     /// <summary>控制中心背景色晕缓慢流动（关闭后静止，更省电）</summary>
     public bool AnimatedBackground { get; set; } = true;

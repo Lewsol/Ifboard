@@ -16,12 +16,12 @@ public static class BackupPasswordWindow
     public sealed record BackupOptions(bool IncludeSecrets, string? Password);
 
     /// <summary>
-    /// 备份前询问是否加密带上配对、同步密码与登录信息。
+    /// 备份前询问是否加密带上配对信息。
     /// 返回 null 表示用户取消（不执行任何备份操作）。
     /// </summary>
     public static BackupOptions? AskBackupOptions(Window? owner, string title = "备份选项")
     {
-        // 没配对也没登录过，没什么好问的
+        // 没有配对信息，没什么好问的
         if (BackupSecrets.CollectFromMachine(AppSettingsService.Load()).IsEmpty) return new BackupOptions(false, null);
         BackupOptions? result = null;
         var dlg = CreateDialogWindow(owner, title, width: 460);
@@ -50,7 +50,7 @@ public static class BackupPasswordWindow
         {
             Content = new TextBlock
             {
-                Text = "带上配对、同步密码和登录",
+                Text = "带上配对信息",
                 FontSize = 14,
                 FontWeight = FontWeights.Medium,
                 Foreground = (Brush)dlg.FindResource("WpTextBrush"),
@@ -64,7 +64,7 @@ public static class BackupPasswordWindow
 
         cardPanel.Children.Add(new TextBlock
         {
-            Text = "换电脑后不用重新配对和登录。会用下面的密码加密，忘了密码就只能重新登录。",
+            Text = "换电脑后不用重新配对。会用下面的密码加密，忘了密码就只能重新配对。",
             Style = (Style)dlg.FindResource("HintTextStyle"),
             Margin = new Thickness(0, 6, 0, 0)
         });
@@ -215,7 +215,7 @@ public static class BackupPasswordWindow
         });
         root.Children.Add(new TextBlock
         {
-            Text = "这份备份带着配对、同步密码和登录。输入备份时设的密码，就会换成备份里的；跳过则保留这台电脑现在的。",
+            Text = "这份备份带着配对信息。输入备份时设的密码，就会换成备份里的；跳过则保留这台电脑现在的。",
             Style = (Style)dlg.FindResource("HintTextStyle"),
             Margin = new Thickness(0, 0, 0, 14)
         });

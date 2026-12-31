@@ -54,7 +54,6 @@ import org.fcitx.fcitx5.android.ifboard.MoveSettings
 import org.fcitx.fcitx5.android.ifboard.SyncPlan
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipRelay
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
-import org.fcitx.fcitx5.android.ifboard.clipsync.CloudDrive
 import org.fcitx.fcitx5.android.ifboard.clipsync.JoinFlow
 import org.fcitx.fcitx5.android.ifboard.clipsync.JoinLink
 import org.fcitx.fcitx5.android.ifboard.clipsync.JoinSession
@@ -327,7 +326,7 @@ class JoinActivity : AppCompatActivity() {
         ui.card(column, "核对数字  ${s.code}", "两边显示的数字应该一样。")
         val invite = JoinFlow.awaitInvite(s) ?: return s.close().also { failed("那台设备没有允许加入") }
         page("正在加入…", "")
-        val login = try {
+        try {
             accept(invite)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -341,13 +340,12 @@ class JoinActivity : AppCompatActivity() {
         } catch (e: IOException) {
             Timber.w(e, "lost after joining")
             s.close()
-            return done(login, "这台已经加入同步，但和「${s.peerName}」的连接断开了，设置没有搬过来。", "想搬设置的话，可以在那台设备上备份，再到这台恢复。")
+            return done("这台已经加入同步，但和「${s.peerName}」的连接断开了，设置没有搬过来。", "想搬设置的话，可以在那台设备上备份，再到这台恢复。")
         }
-        askMove(s, login)
+        askMove(s)
     }
 
-    /** 换上配对信息。返回还要在这台上登录的同步方式 */
-    private suspend fun accept(i: JoinFlow.Invite): SyncPlan.Method? {
+    private suspend fun accept(i: JoinFlow.Invite) {
         val method = SyncPlan.Method.of(i.method) ?: SyncPlan.Method.Lan
         if (method.isRelay) {
             val relay = checkNotNull(i.relay) { "那台设备没有给中转地址，什么都没有改" }
@@ -356,15 +354,13 @@ class JoinActivity : AppCompatActivity() {
             sp.edit { putString(if (method == SyncPlan.Method.SelfHosted) ClipSync.PREF_SELF_HOSTED_URL else ClipSync.PREF_RELAY_URL, relay) }
         }
         if (ClipSync.pairingCode() != i.code) ClipSync.setPairingCode(i.code)
-        val ready = loggedIn(method)
-        SyncPlan.setMethod(if (ready) method else SyncPlan.Method.Lan)
+        SyncPlan.setMethod(method)
         if (!Features.syncEnabled) Features.setSyncEnabled(true)
         ClipSync.onRelayConfigChanged()
         ClipSync.setEnabled(true)
-        return method.takeIf { !ready }
     }
 
-    private suspend fun askMove(s: JoinSession, login: SyncPlan.Method?) {
+    private suspend fun askMove(s: JoinSession) {
         val full = s.peerPlat == "android"
         val answer = CompletableDeferred<Boolean>()
         page(
@@ -380,7 +376,7 @@ class JoinActivity : AppCompatActivity() {
         val no = ui.button(column, "不用", primary = false) { answer.complete(false) }
         if (!answer.await()) {
             JoinFlow.bye(s)
-            return done(login, "这台已经加入同步。")
+            return done("这台已经加入同步。")
         }
         yes.visibility = View.GONE
         no.visibility = View.GONE
@@ -394,26 +390,23 @@ class JoinActivity : AppCompatActivity() {
             ui.show(st, "正在换上，请不要关掉…")
             locked = true
             if (full) {
-                // 换完要重新打开应用，这一页就没了：先记下，打开以后再提醒
-                login?.let { loginFile(this).writeText(it.key) }
                 return replaceAll(file)
             }
             // 开始换了就要做完，不能因为这一页被系统重建而停在一半
             val left = withContext(NonCancellable) { MoveSettings.apply(this@JoinActivity, file) }
             done(
-                login, if (left.isEmpty()) "设置已经搬过来了。" else "设置已经搬过来，除了：${left.joinToString("、")}。",
+                if (left.isEmpty()) "设置已经搬过来了。" else "设置已经搬过来，除了：${left.joinToString("、")}。",
                 "不满意的话，在「备份与恢复」里点「换回恢复之前的样子」。"
             )
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Timber.w(e, "move settings failed")
-            loginFile(this).delete() // 下面当场就提醒了
             s.close()
             if (e is MoveSettings.Halfway) done(
-                login, "这台已经加入同步，但设置只搬了一部分：${e.message}。",
+                "这台已经加入同步，但设置只搬了一部分：${e.message}。",
                 "想回到搬之前的样子，在「备份与恢复」里点「换回恢复之前的样子」。"
             )
-            else done(login, "这台已经加入同步，但设置没有搬过来：${e.message ?: "出错了"}。", "可以在那台设备上备份，再到这台恢复。")
+            else done("这台已经加入同步，但设置没有搬过来：${e.message ?: "出错了"}。", "可以在那台设备上备份，再到这台恢复。")
         } finally {
             locked = false
             file.delete()
@@ -447,17 +440,9 @@ class JoinActivity : AppCompatActivity() {
         AppUtil.exit()
     }
 
-    private fun done(login: SyncPlan.Method?, text: String, more: String = "") {
-        loginFile(this).delete() // 下面就有登录按钮，不用再提醒
+    private fun done(text: String, more: String = "") {
         page("好了", listOf(text, more).filter { it.isNotEmpty() }.joinToString("\n"))
-        if (login != null) {
-            ui.label(column, loginHint(login))
-            ui.button(column, "登录 ${login.label}", primary = true) {
-                startActivity(loginIntent(this, login))
-                finish()
-            }
-        }
-        ui.button(column, if (login != null) "以后再说" else "完成", primary = login == null) { finish() }
+        ui.button(column, "完成", primary = true) { finish() }
     }
 
     // ---------------------------------------------------------------- 小工具
@@ -520,29 +505,6 @@ class JoinActivity : AppCompatActivity() {
         private const val EXPIRED = "这个二维码已经过期。请在那台设备上点「换一个码」"
         private const val UNREACHABLE = "连不上那台设备。可能是二维码已经用过或过期，也可能两台设备不在同一个 Wi-Fi。" +
             "有的 Wi-Fi（酒店、公司、访客网络）不让设备互相连接，这时请改用粘贴配对信息"
-
-        private fun loggedIn(m: SyncPlan.Method) = when (m) {
-            SyncPlan.Method.WebDav -> SyncPlan.webdavFilled()
-            SyncPlan.Method.OneDrive -> CloudDrive.isLoggedIn()
-            else -> true
-        }
-
-        fun loginHint(m: SyncPlan.Method) = "那台设备用的是 ${m.label}。在这台上也登录同一个账号，不在同一个 Wi-Fi 时才能同步。"
-
-        fun loginIntent(ctx: Context, m: SyncPlan.Method): Intent =
-            SyncSetupActivity.intent(ctx, if (m == SyncPlan.Method.OneDrive) SyncSetupActivity.OPEN_ONEDRIVE else SyncSetupActivity.OPEN_WEBDAV)
-
-        /** 设置会整份换掉，所以不记在设置里 */
-        private fun loginFile(ctx: Context) = File(ctx.filesDir, "join_login.txt")
-
-        /** 整份搬完设置、重新打开应用以后，还要在这台上登录的同步方式。只说一次 */
-        fun takeLogin(ctx: Context): SyncPlan.Method? {
-            val f = loginFile(ctx)
-            if (!f.isFile) return null
-            val m = runCatching { SyncPlan.Method.of(f.readText().trim()) }.getOrNull()
-            f.delete()
-            return m?.takeIf { !loggedIn(it) }
-        }
 
         fun scan(ctx: Context) = Intent(ctx, JoinActivity::class.java)
 

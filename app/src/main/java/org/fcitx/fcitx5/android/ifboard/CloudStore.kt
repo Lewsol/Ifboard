@@ -190,7 +190,7 @@ internal class CloudStore(
 
     override fun mkcol(path: String) {}
 
-    /** 直接子项；文件夹以 "/" 结尾（与 WebDAV 的 list 一致） */
+    /** 直接子项；文件夹以 "/" 结尾 */
     override fun list(path: String): List<String> {
         val dir = normPath(path)
         val prefix = if (dir.isEmpty()) "" else "$dir/"

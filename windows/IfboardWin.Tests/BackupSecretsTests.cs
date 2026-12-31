@@ -149,8 +149,8 @@ public class BackupSecretsTests
     [Fact]
     public void NothingToAskWhenSyncWasNeverSetUp()
     {
-        Assert.True(BackupSecrets.BuildPayload(new AppSettings(), null, new WebDavConfig(), null).IsEmpty);
-        Assert.False(BackupSecrets.BuildPayload(new AppSettings(), "2345-6789-ABCD-EFGH-JKLM-NPQR", null, null).IsEmpty);
+        Assert.True(BackupSecrets.BuildPayload(new AppSettings(), null).IsEmpty);
+        Assert.False(BackupSecrets.BuildPayload(new AppSettings(), "2345-6789-ABCD-EFGH-JKLM-NPQR").IsEmpty);
     }
 
     [Fact]
@@ -208,8 +208,6 @@ public class BackupSecretsTests
             const string backupPwd = "my-backup-pass-2026";
             const string pairCode = "ABCD-EFGH-JKLM-NPQR-STVW-XYZ2";
             const string selfRelay = "https://relay.example.org/ifboard/secret-instance-key-123456";
-            const string davPass = "dav-super-secret-pass";
-            const string odToken = "{\"cid\":\"custom-cid-001\",\"rt\":\"refresh-token-xyz-987\",\"acct\":\"user@example.com\"}";
             const string srcDeviceId = "pc-unique-src-id-777";
 
             var settings = new AppSettings
@@ -218,29 +216,19 @@ public class BackupSecretsTests
                 ClipSyncDeviceId = srcDeviceId,
                 ClipPairProtected = "DPAPI-MUST-NOT-LEAK",
                 SyncMethod = SyncPolicy.MethodSelfHosted,
-                SyncBackup = SyncPolicy.BackupWebDav,
                 RelayUrl = "https://worker.example.workers.dev",
                 SelfHostedRelayUrl = selfRelay,
-                OneDriveClientId = "custom-cid-001"
-            };
-            var dav = new WebDavConfig
-            {
-                Url = "https://dav.example.com/dav",
-                User = "alice@example.com",
-                Password = davPass,
-                Dir = "IfboardCustom",
-                LastSyncUnixMs = 123456789L
             };
 
-            var payload = BackupSecrets.BuildPayload(settings, pairCode, dav, odToken);
+            var payload = BackupSecrets.BuildPayload(settings, pairCode);
             var (zipBytes, summary) = BackupService.CreateBackupZipBytes(
                 rime, null, "dev-src", settings, "SrcPC", new DateTime(2026, 12, 28, 21, 5, 0),
                 secrets: payload, secretsPassword: backupPwd);
 
             Assert.True(summary.HasSecrets);
 
-            // 直接在 zip 原始字节里搜不到配对码、密码、令牌与设备号
-            string[] mustNotAppear = [pairCode, backupPwd, davPass, "refresh-token-xyz-987", "secret-instance-key-123456", "DPAPI-MUST-NOT-LEAK", srcDeviceId];
+            // 直接在 zip 原始字节里搜不到配对码、密码与设备号
+            string[] mustNotAppear = [pairCode, backupPwd, "secret-instance-key-123456", "DPAPI-MUST-NOT-LEAK", srcDeviceId];
             foreach (var secret in mustNotAppear)
                 Assert.False(ContainsUtf8(zipBytes, secret), $"ZIP 原始字节中不应出现敏感内容：{secret}");
 
@@ -286,15 +274,7 @@ public class BackupSecretsTests
             Assert.Equal(pairCode, parsed.Pair);
             Assert.Equal(selfRelay, parsed.SelfHostedRelayUrl);
             Assert.Equal(SyncPolicy.MethodSelfHosted, parsed.SyncMethod);
-            Assert.Equal(SyncPolicy.BackupWebDav, parsed.SyncBackup);
             Assert.Equal("https://worker.example.workers.dev", parsed.RelayUrl);
-            Assert.Equal("custom-cid-001", parsed.OneDriveClientId);
-            Assert.Equal(odToken, parsed.OneDrive);
-            Assert.NotNull(parsed.WebDav);
-            Assert.Equal("https://dav.example.com/dav", parsed.WebDav!.Url);
-            Assert.Equal("alice@example.com", parsed.WebDav.User);
-            Assert.Equal(davPass, parsed.WebDav.Password);
-            Assert.Equal("IfboardCustom", parsed.WebDav.Dir);
         }
         finally
         {
@@ -305,7 +285,7 @@ public class BackupSecretsTests
     [Fact]
     public void OmittedOptionalFieldsAreNotWrittenToSecretsJson()
     {
-        var payload = BackupSecrets.BuildPayload(new AppSettings(), pairingCode: null, webDav: new WebDavConfig(), oneDriveTokenJson: null);
+        var payload = BackupSecrets.BuildPayload(new AppSettings(), pairingCode: null);
         var json = Encoding.UTF8.GetString(BackupSecrets.SerializePayload(payload));
 
         using var doc = JsonDocument.Parse(json);
@@ -334,27 +314,16 @@ public class BackupSecretsTests
             const string backupPwd = "restore-pass-888";
             const string backupPair = "2345-6789-ABCD-EFGH-JKLM-NPQR";
             const string backupSelfRelay = "https://from-a.example.org/ifboard/key-from-a";
-            const string backupOd = "{\"cid\":\"cid-a\",\"rt\":\"rt-from-a\",\"acct\":\"a@example.com\"}";
 
             var settingsA = new AppSettings
             {
                 FontPoint = 19,
                 ClipSyncDeviceId = "pc-device-A",
                 SyncMethod = SyncPolicy.MethodSelfHosted,
-                SyncBackup = SyncPolicy.BackupOneDrive,
                 RelayUrl = "https://relay-a.workers.dev",
                 SelfHostedRelayUrl = backupSelfRelay,
-                OneDriveClientId = "cid-a"
             };
-            var davA = new WebDavConfig
-            {
-                Url = "https://dav-a.example.com/dav",
-                User = "user-a",
-                Password = "pass-a",
-                Dir = "IfboardA",
-                LastSyncUnixMs = 987654321L
-            };
-            var payloadA = BackupSecrets.BuildPayload(settingsA, backupPair, davA, backupOd);
+            var payloadA = BackupSecrets.BuildPayload(settingsA, backupPair);
             var (zipBytes, _) = BackupService.CreateBackupZipBytes(
                 rimeA, null, "dev-A", settingsA, "PC-A",
                 secrets: payloadA, secretsPassword: backupPwd);
@@ -367,38 +336,28 @@ public class BackupSecretsTests
                 FontPoint = 12,
                 ClipSyncDeviceId = "pc-local-B",
                 ClipPairProtected = "DPAPI-LOCAL-B",
-                SyncMethod = SyncPolicy.MethodWebDav,
-                SyncBackup = SyncPolicy.BackupNone,
+                SyncMethod = SyncPolicy.MethodLan,
                 RelayUrl = "https://local-b.workers.dev",
                 SelfHostedRelayUrl = "https://local-b.example.org/ifboard/key-b",
-                OneDriveClientId = "cid-local-b"
             };
             AppSettings? savedSkip = null;
             string? pairCalledSkip = null;
-            WebDavConfig? davCalledSkip = null;
-            string? odCalledSkip = null;
 
             var skipRes = await BackupService.ImportBackupZipBytesAsync(
                 zipBytes, rimeSkip, dataSkip, null, localB1,
                 s => savedSkip = s,
                 restoredSecrets: null,
-                savePairing: p => pairCalledSkip = p,
-                saveWebDav: d => davCalledSkip = d,
-                saveOneDrive: o => odCalledSkip = o);
+                savePairing: p => pairCalledSkip = p);
 
             Assert.False(skipRes.SecretsRestored);
             Assert.NotNull(savedSkip);
             Assert.Equal(19, savedSkip!.FontPoint);
             Assert.Equal("pc-local-B", savedSkip.ClipSyncDeviceId);
             Assert.Equal("DPAPI-LOCAL-B", savedSkip.ClipPairProtected);
-            Assert.Equal(SyncPolicy.MethodWebDav, savedSkip.SyncMethod);
-            Assert.Equal(SyncPolicy.BackupNone, savedSkip.SyncBackup);
+            Assert.Equal(SyncPolicy.MethodLan, savedSkip.SyncMethod);
             Assert.Equal("https://local-b.workers.dev", savedSkip.RelayUrl);
             Assert.Equal("https://local-b.example.org/ifboard/key-b", savedSkip.SelfHostedRelayUrl);
-            Assert.Equal("cid-local-b", savedSkip.OneDriveClientId);
             Assert.Null(pairCalledSkip);
-            Assert.Null(davCalledSkip);
-            Assert.Null(odCalledSkip);
 
             // 场景 2：输入密码解开后恢复——换成备份里的配对与同步方式，但设备号仍是本机的
             var secretsBlob = BackupSecrets.TryReadSecretsBlob(zipBytes);
@@ -414,24 +373,18 @@ public class BackupSecretsTests
                 FontPoint = 12,
                 ClipSyncDeviceId = "pc-local-B",
                 ClipPairProtected = "DPAPI-LOCAL-B",
-                SyncMethod = SyncPolicy.MethodWebDav,
-                SyncBackup = SyncPolicy.BackupNone,
+                SyncMethod = SyncPolicy.MethodLan,
                 RelayUrl = "https://local-b.workers.dev",
                 SelfHostedRelayUrl = "https://local-b.example.org/ifboard/key-b",
-                OneDriveClientId = "cid-local-b"
             };
             AppSettings? savedApply = null;
             string? pairCalledApply = null;
-            WebDavConfig? davCalledApply = null;
-            string? odCalledApply = null;
 
             var applyRes = await BackupService.ImportBackupZipBytesAsync(
                 zipBytes, rimeApply, dataApply, null, localB2,
                 s => savedApply = s,
                 restoredSecrets: decryptedPayload,
-                savePairing: p => pairCalledApply = p,
-                saveWebDav: d => davCalledApply = d,
-                saveOneDrive: o => odCalledApply = o);
+                savePairing: p => pairCalledApply = p);
 
             Assert.True(applyRes.SecretsRestored);
             Assert.NotNull(savedApply);
@@ -440,19 +393,9 @@ public class BackupSecretsTests
             Assert.Equal("pc-local-B", savedApply.ClipSyncDeviceId);
             // 同步方式换成了备份里的
             Assert.Equal(SyncPolicy.MethodSelfHosted, savedApply.SyncMethod);
-            Assert.Equal(SyncPolicy.BackupOneDrive, savedApply.SyncBackup);
             Assert.Equal("https://relay-a.workers.dev", savedApply.RelayUrl);
             Assert.Equal(backupSelfRelay, savedApply.SelfHostedRelayUrl);
-            Assert.Equal("cid-a", savedApply.OneDriveClientId);
-            // 配对、WebDAV、OneDrive 均已交给保存回调重新落盘，且 WebDAV 同步时间戳已清零
             Assert.Equal(backupPair, pairCalledApply);
-            Assert.NotNull(davCalledApply);
-            Assert.Equal("https://dav-a.example.com/dav", davCalledApply!.Url);
-            Assert.Equal("user-a", davCalledApply.User);
-            Assert.Equal("pass-a", davCalledApply.Password);
-            Assert.Equal("IfboardA", davCalledApply.Dir);
-            Assert.Equal(0, davCalledApply.LastSyncUnixMs);
-            Assert.Equal(backupOd, odCalledApply);
         }
         finally
         {
@@ -467,21 +410,17 @@ public class BackupSecretsTests
         finally { Directory.Delete(tmp, recursive: true); }
     }
 
-    /// <summary>备份里没有的登录也清掉，和安卓一样整组换</summary>
+    /// <summary>备份中没有配对时清除本机旧配对</summary>
     [Fact]
-    public Task MissingLoginsAreClearedAsAGroup() => WithDirsAsync(async (rime, data) =>
+    public Task MissingPairingClearsLocalPairing() => WithDirsAsync(async (rime, data) =>
     {
-        var from = new AppSettings { FontPoint = 19, SyncMethod = SyncPolicy.MethodWebDav };
-        var payload = BackupSecrets.BuildPayload(from, null, null, null);
+        var from = new AppSettings { FontPoint = 19, SyncMethod = SyncPolicy.MethodLan };
+        var payload = BackupSecrets.BuildPayload(from, null);
         var (zip, _) = BackupService.CreateBackupZipBytes(rime, null, "dev-A", from, "PC-A");
         AppSettings? saved = null;
-        var dav = new List<WebDavConfig?>();
-        var od = new List<string?>();
         await BackupService.ImportBackupZipBytesAsync(zip, rime, data, null, new AppSettings { ClipPairProtected = "LOCAL" },
-            s => saved = s, restoredSecrets: payload, saveWebDav: dav.Add, saveOneDrive: od.Add);
+            s => saved = s, restoredSecrets: payload);
         Assert.Null(saved!.ClipPairProtected);
-        Assert.Null(Assert.Single(dav));
-        Assert.Null(Assert.Single(od));
     });
 
     /// <summary>没换成的恢复不能冲掉上一份「换回」</summary>
@@ -489,7 +428,7 @@ public class BackupSecretsTests
     public Task UndoIsOnlyKeptWhenSomethingIsReplaced() => WithDirsAsync(async (rime, data) =>
     {
         var kept = 0;
-        var payload = BackupSecrets.BuildPayload(new AppSettings(), "x", null, null);
+        var payload = BackupSecrets.BuildPayload(new AppSettings(), "x");
         await Assert.ThrowsAnyAsync<Exception>(() => BackupService.ImportBackupZipBytesAsync([1, 2, 3], rime, data, null, new AppSettings(),
             _ => { }, restoredSecrets: payload, beforeSecrets: () => kept++));
         Assert.Equal(0, kept);

@@ -11,14 +11,14 @@ namespace IfboardWin;
 
 /// <summary>
 /// 同步设置向导（规格 A）：
-/// · 支持主同步方式：Cloudflare 云中转 / 自建中继服务器 / WebDAV / OneDrive / 仅局域网；
+/// · 支持 Cloudflare 云中转、自建中继服务器和仅局域网。
 /// · 换方式绝不删除其他方式已经填好的配置；点进去看一眼直接关闭什么都不变；
 /// · 只有「测试并保存成功 / 部署成功 / 确认保存」时才写入 ifb_sync_method；
 /// · Cloudflare 令牌仅留存内存，部署结束或关窗立即清空。
 /// </summary>
 public sealed class SyncWizardWindow : Window
 {
-    private enum Step { Role, JoinInvite, ChooseMethod, ConfigCloudflare, ConfigSelfHosted, SelfHostedKey, ConfigWebDav, ConfigOneDrive, Backup, Done }
+    private enum Step { Role, JoinInvite, ChooseMethod, ConfigCloudflare, ConfigSelfHosted, SelfHostedKey, Done }
 
     /// <summary>打开同步设置向导；如果用户实际保存了改动返回 true</summary>
     public static bool Run(Window? owner, bool startAtMethodSelect = false, string? directMethod = null)
@@ -38,7 +38,6 @@ public sealed class SyncWizardWindow : Window
     private PasswordBox? _activeTokenBox;
     private string? _verifiedServer;
     private bool _changed;
-    private string _selectedPrimary = SyncPolicy.MethodCloudflare;
     private IReadOnlyList<RelayDeployer.Account>? _pendingAccounts;
     private ComboBox? _accountCombo;
 
@@ -98,16 +97,10 @@ public sealed class SyncWizardWindow : Window
             ClearTokenBox();
         };
 
-        _selectedPrimary = SyncPolicy.ResolvePrimaryMethod();
-
         if (directMethod == SyncPolicy.MethodCloudflare)
             ShowStep(Step.ConfigCloudflare);
         else if (directMethod == SyncPolicy.MethodSelfHosted)
             ShowStep(Step.ConfigSelfHosted);
-        else if (directMethod == SyncPolicy.MethodWebDav)
-            ShowStep(Step.ConfigWebDav);
-        else if (directMethod == SyncPolicy.MethodOneDrive)
-            ShowStep(Step.ConfigOneDrive);
         else if (startAtMethodSelect)
             ShowStep(Step.ChooseMethod);
         else
@@ -135,14 +128,11 @@ public sealed class SyncWizardWindow : Window
     {
         var s = AppSettingsService.Load();
         s.SyncMethod = method;
-        if (s.SyncBackup == method)
-            s.SyncBackup = SyncPolicy.BackupNone;
         extraMutate?.Invoke(s);
         AppSettingsService.Save(s);
 
-        // 保存后立即断开旧连接。即使在备用页关窗，主窗口也会按新配置启动同步。
+        // 保存后立即断开旧连接，主窗口会按新配置启动同步。
         ClipboardSyncService.Stop();
-        _selectedPrimary = method;
         _changed = true;
     }
 
@@ -160,7 +150,7 @@ public sealed class SyncWizardWindow : Window
             case Step.ChooseMethod: BuildChooseMethodStep(); break;
             case Step.ConfigCloudflare: BuildCloudflareStep(); break;
             case Step.ConfigSelfHosted:
-                _stepBadge.Text = "主同步 · 自建中继服务器";
+                _stepBadge.Text = "同步方式 · 自建中继服务器";
                 _titleText.Text = "连接自建中继服务器";
                 _subtitleText.Text = "只填服务器域名，例如 relay.example.com。默认使用 HTTPS，验证通过后再填写访问密钥。";
                 AddRelayAddress(selfHosted: true);
@@ -168,9 +158,6 @@ public sealed class SyncWizardWindow : Window
                 AddFooterButton("取消", primary: false, isCancel: true, onClick: Close);
                 break;
             case Step.SelfHostedKey: BuildSelfHostedKeyStep(_verifiedServer!); break;
-            case Step.ConfigWebDav: BuildWebDavStep(); break;
-            case Step.ConfigOneDrive: BuildOneDriveStep(); break;
-            case Step.Backup: BuildBackupStep(); break;
             case Step.Done: BuildDoneStep(); break;
         }
     }
@@ -185,7 +172,7 @@ public sealed class SyncWizardWindow : Window
 
         _body.Children.Add(MakeChoiceCard(
             "选择或更换同步方式",
-            "在 Cloudflare 云中转、自建中继服务器、WebDAV、OneDrive 或仅局域网之间选择。换方式不会删除其他方式已经填好的账号或地址。",
+            "在 Cloudflare 云中转、自建中继服务器 或仅局域网之间选择。换方式不会删除其他方式已经填好的地址。",
             "选择方式",
             primary: true,
             onClick: () => ShowStep(Step.ChooseMethod)));
@@ -262,7 +249,7 @@ public sealed class SyncWizardWindow : Window
             {
                 var method = SyncInvite.IsSelfHosted(parsed.Relay) ? SyncPolicy.MethodSelfHosted : SyncPolicy.MethodCloudflare;
                 CommitPrimaryMethod(method, s => SyncPolicy.SelectRelay(s, parsed.Relay));
-                ShowStep(Step.Backup);
+                ShowStep(Step.Done);
             }
             else
             {
@@ -281,26 +268,23 @@ public sealed class SyncWizardWindow : Window
         Close();
     }
 
-    // ---------------------------------------------------------------- 第 2 步：主同步方式
+    // ---------------------------------------------------------------- 第 2 步：同步方式
 
     private void BuildChooseMethodStep()
     {
         var current = SyncPolicy.ResolvePrimaryMethod();
         var s = AppSettingsService.Load();
-        var dav = WebDavService.LoadConfig();
         var isPaired = ClipboardSyncService.IsPaired;
-        var odReady = OneDriveService.Current != null;
 
-        _stepBadge.Text = "第 2 步 · 选择主同步方式";
-        _titleText.Text = "选择一种主同步方式";
-        _subtitleText.Text = $"当前使用：{SyncPolicy.MethodDisplayName(current)}。更换方式会保留其他方式已经填好的账号和地址，随时可以切回。";
+        _stepBadge.Text = "第 2 步 · 选择同步方式";
+        _titleText.Text = "选择一种同步方式";
+        _subtitleText.Text = $"当前使用：{SyncPolicy.MethodDisplayName(current)}。更换方式会保留其他方式已经填好的地址，随时可以切回。";
 
         string StatusTag(string method)
         {
             var isCur = method == current;
-            var configured = method == SyncPolicy.MethodLan
-                ? isPaired
-                : SyncPolicy.IsMethodConfigured(method, s, dav, isPaired, odReady);
+            var configured = isPaired && (method == SyncPolicy.MethodLan ||
+                ClipboardSyncService.NormalizeRelayUrl(method == SyncPolicy.MethodSelfHosted ? s.SelfHostedRelayUrl : s.RelayUrl) != null);
             if (isCur && configured) return "（当前使用 · 已配好）";
             if (isCur) return "（当前使用）";
             if (configured) return "（已有配置，可直接切换）";
@@ -322,20 +306,6 @@ public sealed class SyncWizardWindow : Window
             onClick: () => ShowStep(Step.ConfigSelfHosted)));
 
         _body.Children.Add(MakeChoiceCard(
-            "WebDAV" + StatusTag(SyncPolicy.MethodWebDav),
-            "Koofr、坚果云、自己搭的 Nextcloud / 群晖等，用自己的 WebDAV 服务器同步词库、设置与备份。",
-            "配置 WebDAV",
-            primary: current == SyncPolicy.MethodWebDav,
-            onClick: () => ShowStep(Step.ConfigWebDav)));
-
-        _body.Children.Add(MakeChoiceCard(
-            "OneDrive" + StatusTag(SyncPolicy.MethodOneDrive),
-            "登录微软账号，词库和设置存在 OneDrive 专属应用目录（Ifboard/），不碰你的其他文件。",
-            "配置 OneDrive",
-            primary: current == SyncPolicy.MethodOneDrive,
-            onClick: () => ShowStep(Step.ConfigOneDrive)));
-
-        _body.Children.Add(MakeChoiceCard(
             "仅局域网" + StatusTag(SyncPolicy.MethodLan),
             "不上传任何数据到云端，只在同一个 Wi-Fi / 局域网内加密互通剪贴板与文件。",
             "使用仅局域网",
@@ -344,7 +314,7 @@ public sealed class SyncWizardWindow : Window
             {
                 EnsurePairedOnCommit();
                 CommitPrimaryMethod(SyncPolicy.MethodLan);
-                ShowStep(Step.Backup);
+                ShowStep(Step.Done);
             }));
 
         AddFooterButton("上一步", primary: false, isCancel: false, onClick: () => ShowStep(Step.Role));
@@ -355,9 +325,9 @@ public sealed class SyncWizardWindow : Window
 
     private void BuildCloudflareStep()
     {
-        _stepBadge.Text = "主同步 · Cloudflare 云中转";
+        _stepBadge.Text = "同步方式 · Cloudflare 云中转";
         _titleText.Text = "配置 Cloudflare 云中转";
-        _subtitleText.Text = "部署成功或确认使用已有地址后，才会将主同步切换为 Cloudflare；此时取消不会改变任何设置。";
+        _subtitleText.Text = "部署成功或确认使用已有地址后才会切换到 Cloudflare。现在取消不会改变任何设置。";
 
         var deployCard = MakeCard();
         var dCol = new StackPanel();
@@ -502,7 +472,7 @@ public sealed class SyncWizardWindow : Window
                     skipWaitBtn.Click -= onSkip;
                 }
 
-                ShowStep(Step.Backup);
+                ShowStep(Step.Done);
             }
             catch (OperationCanceledException)
             {
@@ -598,7 +568,7 @@ public sealed class SyncWizardWindow : Window
 
                 EnsurePairedOnCommit();
                 CommitPrimaryMethod(SyncPolicy.MethodCloudflare, s => SyncPolicy.SelectRelay(s, normalizedHttps));
-                ShowStep(Step.Backup);
+                ShowStep(Step.Done);
             }
             catch (OperationCanceledException)
             {
@@ -622,7 +592,7 @@ public sealed class SyncWizardWindow : Window
 
     private void BuildSelfHostedKeyStep(string server)
     {
-        _stepBadge.Text = "主同步 · 自建中继服务器";
+        _stepBadge.Text = "同步方式 · 自建中继服务器";
         _titleText.Text = "填写访问密钥";
         _subtitleText.Text = $"已验证 {server}。请输入服务器上的 IFBOARD_KEY 值，密钥验证通过后才会保存。";
 
@@ -669,7 +639,7 @@ public sealed class SyncWizardWindow : Window
 
                 EnsurePairedOnCommit();
                 CommitPrimaryMethod(SyncPolicy.MethodSelfHosted, s => SyncPolicy.SelectRelay(s, url));
-                ShowStep(Step.Backup);
+                ShowStep(Step.Done);
             }
             catch (OperationCanceledException) { }
             finally
@@ -680,305 +650,14 @@ public sealed class SyncWizardWindow : Window
         Dispatcher.BeginInvoke(() => box.Focus());
     }
 
-    // ---------------------------------------------------------------- 配置：WebDAV
-
-    private void BuildWebDavStep()
-    {
-        _stepBadge.Text = "主同步 · WebDAV";
-        _titleText.Text = "配置 WebDAV 同步";
-        _subtitleText.Text = "Koofr、坚果云、自己搭的 Nextcloud / 群晖等。测试通过并保存后才会切换主同步，已有的 Cloudflare 和 OneDrive 配置都会保留。";
-
-        var cfg = WebDavService.LoadConfig();
-        var (card, readConfig, status) = BuildWebDavFormCard(cfg, "WizMainDavProv");
-        _body.Children.Add(card);
-
-        AddFooterButton("上一步", primary: false, isCancel: false, onClick: () => ShowStep(Step.ChooseMethod));
-        AddFooterButton("取消", primary: false, isCancel: true, onClick: Close);
-        var saveBtn = AddFooterButton("测试并保存", primary: true, isCancel: false, onClick: () => { });
-        saveBtn.Click += async (_, _) =>
-        {
-            var next = readConfig();
-            var urlCheck = SyncPolicy.ValidateWebDavUrl(next.Url);
-            if (!urlCheck.IsValid)
-            {
-                status.Text = urlCheck.ErrorMessage ?? "WebDAV 服务器地址无效。";
-                status.Foreground = (Brush)FindResource("WpErrorBrush");
-                status.Visibility = Visibility.Visible;
-                return;
-            }
-
-            saveBtn.IsEnabled = false;
-            status.Text = "正在测试 WebDAV 连接…";
-            status.Foreground = (Brush)FindResource("WpTextSecondaryBrush");
-            status.Visibility = Visibility.Visible;
-            _opCts?.Cancel();
-            _opCts = new CancellationTokenSource();
-            try
-            {
-                await WebDavService.TestConnectionAsync(next, _opCts.Token);
-                WebDavService.SaveConfig(next);
-                CommitPrimaryMethod(SyncPolicy.MethodWebDav);
-                ShowStep(Step.Backup);
-            }
-            catch (OperationCanceledException)
-            {
-                status.Text = "已取消测试。";
-            }
-            catch (Exception ex)
-            {
-                status.Text = "连接失败：" + ex.Message;
-                status.Foreground = (Brush)FindResource("WpErrorBrush");
-            }
-            finally
-            {
-                saveBtn.IsEnabled = true;
-            }
-        };
-    }
-
-    // ---------------------------------------------------------------- 配置：OneDrive
-
-    private void BuildOneDriveStep()
-    {
-        _stepBadge.Text = "主同步 · OneDrive";
-        _titleText.Text = "配置 OneDrive 同步";
-        _subtitleText.Text = "词库、设置和备份会保存在 OneDrive 应用文件夹下的 Ifboard/ 目录中，不碰你的其他文件。测试通过并保存后才会切换主同步。";
-
-        var card = MakeCard();
-        var col = new StackPanel();
-        var od = OneDriveService.Current;
-        var acctText = MakeSectionHeading(od != null ? $"当前已登录：{od.Account}" : "尚未登录微软账号");
-        var hint = MakeHint("点「登录 OneDrive」后按提示在浏览器输入验证码即可。其他设备登录同一个微软账号即可互通。");
-        var status = MakeHint("");
-        status.Visibility = Visibility.Collapsed;
-
-        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 4) };
-        var loginBtn = MakeButton(od != null ? "重新登录 / 切换账号" : "登录 OneDrive", primary: od == null);
-        btnRow.Children.Add(loginBtn);
-
-        col.Children.Add(acctText);
-        col.Children.Add(hint);
-        col.Children.Add(btnRow);
-        col.Children.Add(status);
-        card.Child = col;
-        _body.Children.Add(card);
-
-        var saveBtn = AddFooterButton("测试并保存", primary: true, isCancel: false, onClick: () => { });
-        saveBtn.IsEnabled = OneDriveService.Current != null;
-
-        loginBtn.Click += (_, _) =>
-        {
-            if (OneDriveService.Current != null)
-                OneDriveService.Logout();
-            OneDriveLoginWindow.Run(this);
-            var cur = OneDriveService.Current;
-            acctText.Text = cur != null ? $"当前已登录：{cur.Account}" : "尚未登录微软账号";
-            loginBtn.Content = cur != null ? "重新登录 / 切换账号" : "登录 OneDrive";
-            saveBtn.IsEnabled = cur != null;
-            if (cur != null)
-            {
-                status.Text = "登录成功，点击下方「测试并保存」即可启用 OneDrive 主同步。";
-                status.Foreground = (Brush)FindResource("WpSageBrush");
-                status.Visibility = Visibility.Visible;
-            }
-        };
-
-        saveBtn.Click += async (_, _) =>
-        {
-            saveBtn.IsEnabled = false;
-            status.Text = "正在测试 OneDrive 应用目录读写…";
-            status.Foreground = (Brush)FindResource("WpTextSecondaryBrush");
-            status.Visibility = Visibility.Visible;
-            _opCts?.Cancel();
-            _opCts = new CancellationTokenSource();
-            try
-            {
-                await WebDavService.TestOneDriveSyncAsync(_opCts.Token);
-                CommitPrimaryMethod(SyncPolicy.MethodOneDrive);
-                ShowStep(Step.Backup);
-            }
-            catch (OperationCanceledException)
-            {
-                status.Text = "已取消测试。";
-            }
-            catch (Exception ex)
-            {
-                status.Text = "测试失败：" + ex.Message;
-                status.Foreground = (Brush)FindResource("WpErrorBrush");
-            }
-            finally
-            {
-                saveBtn.IsEnabled = OneDriveService.Current != null;
-            }
-        };
-
-        _footer.Children.Clear();
-        AddFooterButton("上一步", primary: false, isCancel: false, onClick: () => ShowStep(Step.ChooseMethod));
-        AddFooterButton("取消", primary: false, isCancel: true, onClick: Close);
-        _footer.Children.Add(saveBtn);
-    }
-
-    // ---------------------------------------------------------------- 第 3 步：备用同步（可选）
-
-    private void BuildBackupStep()
-    {
-        var primary = SyncPolicy.ResolvePrimaryMethod();
-        var currentBackup = SyncPolicy.ResolveBackupMethod();
-        _stepBadge.Text = "第 3 步 · 备用同步（可选）";
-        _titleText.Text = "配置备用同步（可跳过）";
-        _subtitleText.Text = $"当前主同步是「{SyncPolicy.MethodDisplayName(primary)}」。你可以额外选一个备用通道：主同步连不上时自动改走备用，平时每 7 天顺带同步一次。";
-
-        var segCard = MakeCard();
-        var segCol = new StackPanel();
-        segCol.Children.Add(MakeFieldLabel("选择备用方式"));
-        var segHost = new Border { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 6) };
-        if (TryFindResource("SegmentHostStyle") is Style shs) segHost.Style = shs;
-        var segPanel = new StackPanel { Orientation = Orientation.Horizontal };
-        var rNone = MakeSegRadio("不使用", "WizBackupMode");
-        var rDav = MakeSegRadio("WebDAV", "WizBackupMode");
-        var rOd = MakeSegRadio("OneDrive", "WizBackupMode");
-        segPanel.Children.Add(rNone);
-        if (primary != SyncPolicy.MethodWebDav) segPanel.Children.Add(rDav);
-        if (primary != SyncPolicy.MethodOneDrive) segPanel.Children.Add(rOd);
-        segHost.Child = segPanel;
-        segCol.Children.Add(segHost);
-        segCard.Child = segCol;
-        _body.Children.Add(segCard);
-
-        var cfg = WebDavService.LoadConfig();
-        var (davCard, readDav, davStatus) = BuildWebDavFormCard(cfg, "WizBakDavProv");
-        _body.Children.Add(davCard);
-
-        var odCard = MakeCard();
-        var odCol = new StackPanel();
-        var odLabel = MakeSectionHeading(OneDriveService.Current != null ? $"已登录：{OneDriveService.Current.Account}" : "尚未登录 OneDrive");
-        var odBtn = MakeButton(OneDriveService.Current != null ? "切换账号" : "登录 OneDrive", primary: false);
-        odBtn.HorizontalAlignment = HorizontalAlignment.Left;
-        odBtn.Margin = new Thickness(0, 8, 0, 0);
-        var odStatus = MakeHint("");
-        odStatus.Visibility = Visibility.Collapsed;
-        odBtn.Click += (_, _) =>
-        {
-            if (OneDriveService.Current != null) OneDriveService.Logout();
-            OneDriveLoginWindow.Run(this);
-            odLabel.Text = OneDriveService.Current != null ? $"已登录：{OneDriveService.Current.Account}" : "尚未登录 OneDrive";
-        };
-        odCol.Children.Add(odLabel);
-        odCol.Children.Add(MakeHint("备用同步会存到 OneDrive 应用目录下的 Ifboard/ 文件夹。"));
-        odCol.Children.Add(odBtn);
-        odCol.Children.Add(odStatus);
-        odCard.Child = odCol;
-        _body.Children.Add(odCard);
-
-        void UpdateVisibility()
-        {
-            davCard.Visibility = rDav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            odCard.Visibility = rOd.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        }
-        rNone.Checked += (_, _) => UpdateVisibility();
-        rDav.Checked += (_, _) => UpdateVisibility();
-        rOd.Checked += (_, _) => UpdateVisibility();
-
-        if (currentBackup == SyncPolicy.BackupWebDav && primary != SyncPolicy.MethodWebDav) rDav.IsChecked = true;
-        else if (currentBackup == SyncPolicy.BackupOneDrive && primary != SyncPolicy.MethodOneDrive) rOd.IsChecked = true;
-        else rNone.IsChecked = true;
-        UpdateVisibility();
-
-        AddFooterButton("跳过", primary: false, isCancel: false, onClick: () => ShowStep(Step.Done));
-        var saveBtn = AddFooterButton("保存并继续", primary: true, isCancel: false, onClick: () => { });
-        saveBtn.Click += async (_, _) =>
-        {
-            if (rNone.IsChecked == true)
-            {
-                var s = AppSettingsService.Load();
-                if (s.SyncBackup != SyncPolicy.BackupNone)
-                {
-                    s.SyncBackup = SyncPolicy.BackupNone;
-                    AppSettingsService.Save(s);
-                    _changed = true;
-                }
-                ShowStep(Step.Done);
-                return;
-            }
-
-            saveBtn.IsEnabled = false;
-            _opCts?.Cancel();
-            _opCts = new CancellationTokenSource();
-            try
-            {
-                if (rDav.IsChecked == true)
-                {
-                    var next = readDav();
-                    var urlCheck = SyncPolicy.ValidateWebDavUrl(next.Url);
-                    if (!urlCheck.IsValid)
-                    {
-                        davStatus.Text = urlCheck.ErrorMessage ?? "WebDAV 地址无效。";
-                        davStatus.Foreground = (Brush)FindResource("WpErrorBrush");
-                        davStatus.Visibility = Visibility.Visible;
-                        return;
-                    }
-                    davStatus.Text = "正在测试 WebDAV 连接…";
-                    davStatus.Foreground = (Brush)FindResource("WpTextSecondaryBrush");
-                    davStatus.Visibility = Visibility.Visible;
-                    await WebDavService.TestConnectionAsync(next, _opCts.Token);
-                    WebDavService.SaveConfig(next);
-                    var s = AppSettingsService.Load();
-                    s.SyncBackup = SyncPolicy.BackupWebDav;
-                    AppSettingsService.Save(s);
-                    _changed = true;
-                    ShowStep(Step.Done);
-                }
-                else if (rOd.IsChecked == true)
-                {
-                    if (OneDriveService.Current == null)
-                    {
-                        odStatus.Text = "请先登录 OneDrive 账号。";
-                        odStatus.Foreground = (Brush)FindResource("WpErrorBrush");
-                        odStatus.Visibility = Visibility.Visible;
-                        return;
-                    }
-                    odStatus.Text = "正在测试 OneDrive 连接…";
-                    odStatus.Foreground = (Brush)FindResource("WpTextSecondaryBrush");
-                    odStatus.Visibility = Visibility.Visible;
-                    await WebDavService.TestOneDriveSyncAsync(_opCts.Token);
-                    var s = AppSettingsService.Load();
-                    s.SyncBackup = SyncPolicy.BackupOneDrive;
-                    AppSettingsService.Save(s);
-                    _changed = true;
-                    ShowStep(Step.Done);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                var targetStatus = rDav.IsChecked == true ? davStatus : odStatus;
-                targetStatus.Text = "测试失败：" + ex.Message;
-                targetStatus.Foreground = (Brush)FindResource("WpErrorBrush");
-                targetStatus.Visibility = Visibility.Visible;
-            }
-            finally
-            {
-                saveBtn.IsEnabled = true;
-            }
-        };
-    }
-
-    // ---------------------------------------------------------------- 第 4 步：完成
-
     private void BuildDoneStep()
     {
-        _stepBadge.Text = "第 4 步 · 完成";
+        _stepBadge.Text = "第 3 步 · 完成";
         _titleText.Text = "同步已准备就绪";
 
         var settings = AppSettingsService.Load();
         var primary = SyncPolicy.ResolvePrimaryMethod(settings);
-        var backup = SyncPolicy.ResolveBackupMethod(settings);
-
-        _subtitleText.Text = backup == SyncPolicy.BackupNone
-            ? $"主同步：{SyncPolicy.MethodDisplayName(primary)}。其他方式的已有配置均已保留。"
-            : $"主同步：{SyncPolicy.MethodDisplayName(primary)} · 备用同步：{SyncPolicy.BackupDisplayName(backup)}。";
+        _subtitleText.Text = $"当前使用{SyncPolicy.MethodDisplayName(primary)}。";
 
         var code = ClipboardSyncService.CurrentPairingCode();
         var fp = ClipboardSyncService.PairingFingerprint();
@@ -1064,115 +743,6 @@ public sealed class SyncWizardWindow : Window
         });
     }
 
-    // ---------------------------------------------------------------- WebDAV 表单复用
-
-    private (Border Card, Func<WebDavConfig> ReadConfig, TextBlock Status) BuildWebDavFormCard(WebDavConfig cfg, string radioGroup)
-    {
-        var card = MakeCard();
-        var col = new StackPanel();
-
-        var segHost = new Border { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 10) };
-        if (TryFindResource("SegmentHostStyle") is Style shs) segHost.Style = shs;
-        var segPanel = new StackPanel { Orientation = Orientation.Horizontal };
-        var rKoofr = MakeSegRadio("Koofr", radioGroup);
-        var rJgy = MakeSegRadio("坚果云", radioGroup);
-        var rCustom = MakeSegRadio("自定义", radioGroup);
-        segPanel.Children.Add(rKoofr);
-        segPanel.Children.Add(rJgy);
-        segPanel.Children.Add(rCustom);
-        segHost.Child = segPanel;
-        col.Children.Add(MakeFieldLabel("WebDAV 服务商（Koofr、坚果云、Nextcloud / 群晖等）"));
-        col.Children.Add(segHost);
-
-        var urlBox = MakeTextBox(cfg.Url, mono: true);
-        var dirBox = MakeTextBox(string.IsNullOrWhiteSpace(cfg.Dir) ? "Ifboard" : cfg.Dir, mono: false);
-        var userBox = MakeTextBox(cfg.User, mono: false);
-        var passBox = new PasswordBox { Password = cfg.Password };
-        if (TryFindResource("WarmPasswordBoxStyle") is Style pbs) passBox.Style = pbs;
-
-        var httpWarn = MakeHint("提示：使用 http:// 时密码会明文传输，仅建议在可信的家庭/局域网内使用。", isError: true);
-        httpWarn.Visibility = Visibility.Collapsed;
-
-        void UpdateUrlWarning()
-        {
-            var check = SyncPolicy.ValidateWebDavUrl(urlBox.Text);
-            if (check.IsPlaintextLanWarning)
-            {
-                httpWarn.Text = "提醒：当前为局域网 http:// 地址，账号与密码会明文传输，建议尽量改用 https://。";
-                httpWarn.Foreground = (Brush)FindResource("WpAmberBrush");
-                httpWarn.Visibility = Visibility.Visible;
-            }
-            else if (!check.IsValid && !string.IsNullOrWhiteSpace(urlBox.Text))
-            {
-                httpWarn.Text = check.ErrorMessage ?? "";
-                httpWarn.Foreground = (Brush)FindResource("WpErrorBrush");
-                httpWarn.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                httpWarn.Visibility = Visibility.Collapsed;
-            }
-        }
-
-        var trimmed = (cfg.Url ?? "").Trim().TrimEnd('/');
-        if (trimmed.Equals(WebDavConfig.KoofrUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)) rKoofr.IsChecked = true;
-        else if (trimmed.Equals(WebDavConfig.JianguoyunUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)) rJgy.IsChecked = true;
-        else rCustom.IsChecked = true;
-
-        var syncing = false;
-        rKoofr.Checked += (_, _) => { if (!syncing) { syncing = true; urlBox.Text = WebDavConfig.KoofrUrl; syncing = false; UpdateUrlWarning(); } };
-        rJgy.Checked += (_, _) => { if (!syncing) { syncing = true; urlBox.Text = WebDavConfig.JianguoyunUrl; syncing = false; UpdateUrlWarning(); } };
-        urlBox.TextChanged += (_, _) =>
-        {
-            if (syncing) return;
-            syncing = true;
-            var u = urlBox.Text.Trim().TrimEnd('/');
-            if (u.Equals(WebDavConfig.KoofrUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)) rKoofr.IsChecked = true;
-            else if (u.Equals(WebDavConfig.JianguoyunUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)) rJgy.IsChecked = true;
-            else rCustom.IsChecked = true;
-            syncing = false;
-            UpdateUrlWarning();
-        };
-        UpdateUrlWarning();
-
-        var row1 = new Grid { Margin = new Thickness(0, 4, 0, 8) };
-        row1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-        row1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
-        var pUrl = new StackPanel(); pUrl.Children.Add(MakeFieldLabel("服务器地址")); pUrl.Children.Add(urlBox);
-        var pDir = new StackPanel(); pDir.Children.Add(MakeFieldLabel("文件夹名")); pDir.Children.Add(dirBox);
-        Grid.SetColumn(pUrl, 0); Grid.SetColumn(pDir, 2);
-        row1.Children.Add(pUrl); row1.Children.Add(pDir);
-        col.Children.Add(row1);
-        col.Children.Add(httpWarn);
-
-        var row2 = new Grid { Margin = new Thickness(0, 4, 0, 8) };
-        row2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-        row2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var pUser = new StackPanel(); pUser.Children.Add(MakeFieldLabel("账号（邮箱或用户名）")); pUser.Children.Add(userBox);
-        var pPass = new StackPanel(); pPass.Children.Add(MakeFieldLabel("密码 / 应用专用密码")); pPass.Children.Add(passBox);
-        Grid.SetColumn(pUser, 0); Grid.SetColumn(pPass, 2);
-        row2.Children.Add(pUser); row2.Children.Add(pPass);
-        col.Children.Add(row2);
-
-        var status = MakeHint("");
-        status.Visibility = Visibility.Collapsed;
-        col.Children.Add(status);
-        card.Child = col;
-
-        WebDavConfig Read() => new()
-        {
-            Url = urlBox.Text.Trim(),
-            Dir = string.IsNullOrWhiteSpace(dirBox.Text) ? "Ifboard" : dirBox.Text.Trim(),
-            User = userBox.Text.Trim(),
-            Password = passBox.Password,
-            LastSyncUnixMs = cfg.LastSyncUnixMs
-        };
-
-        return (card, Read, status);
-    }
-
     // ---------------------------------------------------------------- UI 构造辅助
 
     private Border MakeCard() => new()
@@ -1243,13 +813,6 @@ public sealed class SyncWizardWindow : Window
             box.FontSize = 12.5;
         }
         return box;
-    }
-
-    private RadioButton MakeSegRadio(string content, string group)
-    {
-        var r = new RadioButton { Content = content, GroupName = group };
-        if (TryFindResource("SegmentRadioStyle") is Style s) r.Style = s;
-        return r;
     }
 
     private Button MakeButton(string text, bool primary)

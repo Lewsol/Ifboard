@@ -23,7 +23,6 @@ import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
 import org.fcitx.fcitx5.android.ifboard.CloudStore
 import org.fcitx.fcitx5.android.ifboard.Features
-import org.fcitx.fcitx5.android.ifboard.IfboardSync
 import timber.log.Timber
 import java.io.File
 
@@ -163,24 +162,24 @@ object PinSync {
     suspend fun cloud() = cloudLock.withLock {
         if (!on) return@withLock
         val key = ClipSync.pinKey() ?: return@withLock
-        val (base, store) = IfboardSync.primaryStore(app, notice = "pins") ?: return@withLock
+        val access = ClipSync.cloudAccess() ?: return@withLock
+        val store = CloudStore(access, notice = "pins")
         lastCheckMs = System.currentTimeMillis()
         runCatching {
-            val path = "$base/_pins/pins.dat"
+            val path = "Ifboard/_pins/pins.dat"
             val seen = sp.getString(PREF_SEEN, null)
             // Cloudflare 的列表里就带着内容摘要：两边都没变就不用下载
-            val sha = (store as? CloudStore)?.entry(path)?.sha256
+            val sha = store.entry(path)?.sha256
             if (sha != null && seen == "${digest()}|$sha") return@runCatching
             val remote = store.getWithMeta(path)?.let { PinDoc.decode(ClipSyncCrypto.open(key, it.bytes)) }
             val merged = if (remote != null) merge(remote) else lock.withLock { current() }
             if (remote?.digest != merged.digest && (remote != null || merged.items.isNotEmpty())) {
-                store.mkcol(base)
-                store.mkcol("$base/_pins")
                 store.put(path, ClipSyncCrypto.seal(key, merged.encode()))
                 Timber.i("pin sync: uploaded, %d pinned", merged.live.size)
             }
-            val now = (store as? CloudStore)?.entry(path)?.sha256.orEmpty()
+            val now = store.entry(path)?.sha256.orEmpty()
             sp.edit().putString(PREF_SEEN, "${merged.digest}|$now").apply()
+            if (remote != null || merged.items.isNotEmpty()) ClipSync.recordRelaySync(access)
         }.onFailure { Timber.w(it, "pin sync: cloud failed") }
     }
 }

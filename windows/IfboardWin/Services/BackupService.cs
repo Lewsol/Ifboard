@@ -11,10 +11,10 @@ namespace IfboardWin.Services;
 /// <summary>
 /// 本地与云端备份恢复服务（遵循三端共同规格 D）：
 /// · 备份包绝不含：本机设备号、同步进度记录、可重新下载的大模型与大词库；
-/// · 默认不含配对密钥、WebDAV 密码与 OneDrive 令牌；用户明确勾选并设密码后，会加密存入 secrets.bin；
+/// · 默认不含配对密钥，用户勾选并设密码后加密存入 secrets.bin。
 /// · 导入时始终保留本机设备号；未解开 secrets.bin 时保留本机密钥、凭据与同步方式配置；
 /// · 导入后清空本机同步进度并置 PendingRestoreSyncChoice = true，首次同步前询问「以云端为准（推荐） / 以备份为准」；
-/// · 云端备份存到当前主同步的 _backups/windows-&lt;设备名简称&gt;-&lt;yyyyMMdd-HHmm&gt;.zip，每台设备最多留 3 份，超 20 MB 提示改用本地备份。
+/// · 云端备份存到当前中继的 _backups/windows-&lt;设备名简称&gt;-&lt;yyyyMMdd-HHmm&gt;.zip，每台设备最多留 3 份，超 15 MB 提示改用本地备份。
 /// </summary>
 public static class BackupService
 {
@@ -22,15 +22,14 @@ public static class BackupService
 
     public const string CloudBackupDir = "_backups";
     public const int MaxCloudBackupsPerDevice = 3;
-    public const long MaxCloudBackupBytes = 20L * 1024 * 1024;
     /// <summary>Cloudflare 中转单个文件最多 16 MB，留一点给加密和包头</summary>
-    public const long MaxCloudflareBackupBytes = 15L * 1024 * 1024;
+    public const long MaxCloudBackupBytes = 15L * 1024 * 1024;
     public const string PlatformTag = "windows";
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
-    public sealed class BackupTooLargeException(long actualBytes, long limitBytes = MaxCloudBackupBytes)
-        : InvalidOperationException($"备份包大小约 {actualBytes / 1024d / 1024d:F1} MB，超过云端备份 {limitBytes / 1024 / 1024} MB 上限，请改用「导出到本地文件」。")
+    public sealed class BackupTooLargeException(long actualBytes)
+        : InvalidOperationException($"备份包大小约 {actualBytes / 1024d / 1024d:F1} MB，超过云端备份 {MaxCloudBackupBytes / 1024 / 1024} MB 上限，请改用「导出到本地文件」。")
     {
         public long ActualBytes { get; } = actualBytes;
     }
@@ -39,7 +38,7 @@ public static class BackupService
     {
         /// <summary>自己导入的词库太大，没放进这份云端备份</summary>
         public bool DictsLeftOut { get; init; }
-        /// <summary>备份包中是否包含加密的配对、同步密码与登录信息（secrets.bin）</summary>
+        /// <summary>备份包中是否包含加密的配对信息（secrets.bin）</summary>
         public bool HasSecrets { get; init; }
     }
 
@@ -87,7 +86,6 @@ public static class BackupService
         copy.ClipPairProtected = null;
         copy.SelfHostedRelayUrl = null;
         copy.LastSyncVia = null;
-        copy.LastBackupUnixMs = 0;
         copy.LastSyncUnixMs = 0;
         copy.LastSyncAppVersion = null;
         copy.PendingRestoreSyncChoice = false;
@@ -104,16 +102,13 @@ public static class BackupService
         merged.ClipSyncDeviceId = localCurrent.ClipSyncDeviceId;
         merged.ClipPairProtected = localCurrent.ClipPairProtected;
         merged.SyncMethod = localCurrent.SyncMethod;
-        merged.SyncBackup = localCurrent.SyncBackup;
         merged.RelayUrl = localCurrent.RelayUrl;
         merged.SelfHostedRelayUrl = localCurrent.SelfHostedRelayUrl;
-        merged.OneDriveClientId = localCurrent.OneDriveClientId;
         merged.SyncWizardPrompted = localCurrent.SyncWizardPrompted;
         merged.FirstGuidePending = localCurrent.FirstGuidePending;
 
         // 清空同步进度并标记：导入后第一次同步前须询问用户
         merged.LastSyncVia = null;
-        merged.LastBackupUnixMs = 0;
         merged.LastSyncUnixMs = 0;
         merged.LastSyncAppVersion = null;
         merged.PendingRestoreSyncChoice = true;
@@ -307,8 +302,6 @@ public static class BackupService
         CancellationToken ct = default,
         BackupSecretsPayload? restoredSecrets = null,
         Action<string>? savePairing = null,
-        Action<WebDavConfig?>? saveWebDav = null,
-        Action<string?>? saveOneDrive = null,
         Action? beforeSecrets = null)
     {
         if (restoredSecrets != null && restoredSecrets.Platform != PlatformTag) throw new InvalidOperationException(NotForComputer);
@@ -433,7 +426,6 @@ public static class BackupService
             {
                 // 即使备份包里没有 app/settings.json（例如手机端导出的备份），也要标记导入后首次同步询问
                 localSettings.LastSyncVia = null;
-                localSettings.LastBackupUnixMs = 0;
                 localSettings.LastSyncUnixMs = 0;
                 localSettings.PendingRestoreSyncChoice = true;
                 if (restoredSecrets != null)
@@ -444,27 +436,12 @@ public static class BackupService
             if (restoredSecrets != null)
             {
                 // 凭据必须在 settings 落盘之后再写入，避免被 saveSettings 盖回旧密文；且通过现有保存函数重新以本机 DPAPI 加密。
-                // 整组换成备份里的：备份里没有的也清掉（传 null），不然两台设备的登录会混着用
                 if (!string.IsNullOrWhiteSpace(restoredSecrets.Pair))
                     savePairing?.Invoke(restoredSecrets.Pair);
-                if (restoredSecrets.WebDav != null)
-                {
-                    var davCopy = new WebDavConfig
-                    {
-                        Url = restoredSecrets.WebDav.Url,
-                        User = restoredSecrets.WebDav.User,
-                        Password = restoredSecrets.WebDav.Password,
-                        Dir = restoredSecrets.WebDav.Dir,
-                        LastSyncUnixMs = 0
-                    };
-                    saveWebDav?.Invoke(davCopy);
-                }
-                else saveWebDav?.Invoke(null);
-                saveOneDrive?.Invoke(string.IsNullOrWhiteSpace(restoredSecrets.OneDrive) ? null : restoredSecrets.OneDrive);
             }
 
             // 清空本机全部同步进度记录
-            WebDavService.ClearSyncProgress(dataDir);
+            IfboardSync.ClearSyncProgress(dataDir);
 
             if (runRimeSyncAndDeploy != null)
                 await runRimeSyncAndDeploy(ct);
@@ -489,15 +466,15 @@ public static class BackupService
         string? secretsPassword = null)
     {
         progress?.Report("正在导出本机词库快照…");
-        var syncRoot = WebDavService.GetSyncRoot();
+        var syncRoot = IfboardSync.GetSyncRoot();
         Directory.CreateDirectory(syncRoot);
         try { await RimeProcessService.SyncAsync(); } catch { }
-        var deviceId = WebDavService.ResolveDeviceId(syncRoot);
+        var deviceId = IfboardSync.ResolveDeviceId(syncRoot);
 
         var settings = AppSettingsService.Load();
         var secrets = string.IsNullOrEmpty(secretsPassword) ? null : BackupSecrets.CollectFromMachine(settings);
         progress?.Report(secrets != null
-            ? "正在打包配置与词库（配对与登录已加密，已排除设备号）…"
+            ? "正在打包配置与词库（配对信息已加密，已排除设备号）…"
             : "正在打包配置与词库（已自动排除密钥与设备号）…");
         var (zipBytes, summary) = await Task.Run(() => CreateBackupZipBytes(
             Paths.RimeUserDir, syncRoot, deviceId, settings,
@@ -537,9 +514,8 @@ public static class BackupService
         string? deviceName = null,
         CancellationToken ct = default)
     {
-        var limit = store is CloudStore ? MaxCloudflareBackupBytes : MaxCloudBackupBytes;
-        if (zipBytes.Length > limit)
-            throw new BackupTooLargeException(zipBytes.Length, limit);
+        if (zipBytes.Length > MaxCloudBackupBytes)
+            throw new BackupTooLargeException(zipBytes.Length);
 
         await store.EnsureDirAsync(CloudBackupDir, ct);
         await store.PutAsync($"{CloudBackupDir}/{summary.FileName}", zipBytes, "application/zip", ct);
@@ -604,26 +580,25 @@ public static class BackupService
         if (!settings.SyncFeatureEnabled)
             throw new InvalidOperationException("同步总开关已关闭，无法备份到云端。");
 
-        var cfg = WebDavService.LoadConfig();
-        var opened = await WebDavService.OpenPrimaryStoreAsync(settings, cfg, ct)
-            ?? throw new InvalidOperationException("当前主同步不支持或尚未配好云端存储，请改用「导出到本地文件」或先配置云同步。");
+        var opened = CloudStore.TryCreate()
+            ?? throw new InvalidOperationException("请先配置中继并配对，或改用「导出到本地文件」。");
 
-        using (opened.Cleanup)
+        using (opened)
         {
             progress?.Report("正在导出本机词库快照…");
-            var syncRoot = WebDavService.GetSyncRoot();
+            var syncRoot = IfboardSync.GetSyncRoot();
             Directory.CreateDirectory(syncRoot);
             try { await RimeProcessService.SyncAsync(); } catch { }
-            var deviceId = WebDavService.ResolveDeviceId(syncRoot);
+            var deviceId = IfboardSync.ResolveDeviceId(syncRoot);
 
             var secrets = string.IsNullOrEmpty(secretsPassword) ? null : BackupSecrets.CollectFromMachine(settings);
             progress?.Report(secrets != null
-                ? "正在打包备份（配对与登录已加密，已排除设备号）…"
+                ? "正在打包备份（配对信息已加密，已排除设备号）…"
                 : "正在打包备份（已自动排除密钥与设备号）…");
             var (zipBytes, summary) = await Task.Run(() => CreateBackupZipBytes(
                 Paths.RimeUserDir, syncRoot, deviceId, settings,
                 dictsDir: UserDictService.Dir, secrets: secrets, secretsPassword: secretsPassword), ct);
-            if (zipBytes.Length > (opened.Store is CloudStore ? MaxCloudflareBackupBytes : MaxCloudBackupBytes) &&
+            if (zipBytes.Length > MaxCloudBackupBytes &&
                 summary.IncludedFiles.Any(f => f.StartsWith("dicts/", StringComparison.Ordinal)))
             {
                 (zipBytes, summary) = await Task.Run(() => CreateBackupZipBytes(
@@ -632,7 +607,7 @@ public static class BackupService
                 summary = summary with { DictsLeftOut = true };
             }
             progress?.Report($"正在上传到 {opened.Label}（_backups/{summary.FileName}）…");
-            await UploadBackupToStoreAsync(opened.Store, zipBytes, summary, Environment.MachineName, ct);
+            await UploadBackupToStoreAsync(opened, zipBytes, summary, Environment.MachineName, ct);
             return (summary, opened.Label);
         }
     }
@@ -643,13 +618,12 @@ public static class BackupService
         if (!settings.SyncFeatureEnabled)
             throw new InvalidOperationException("同步总开关已关闭。");
 
-        var cfg = WebDavService.LoadConfig();
-        var opened = await WebDavService.OpenPrimaryStoreAsync(settings, cfg, ct)
-            ?? throw new InvalidOperationException("当前主同步不支持或尚未配好云端存储。");
+        var opened = CloudStore.TryCreate()
+            ?? throw new InvalidOperationException("请先配置中继并配对。");
 
-        using (opened.Cleanup)
+        using (opened)
         {
-            var items = await ListCloudBackupsFromStoreAsync(opened.Store, ct);
+            var items = await ListCloudBackupsFromStoreAsync(opened, ct);
             return (items, opened.Label);
         }
     }
@@ -660,16 +634,14 @@ public static class BackupService
         CancellationToken ct = default,
         Func<byte[], RestoreSecretsDecision>? onSecrets = null)
     {
-        var settings = AppSettingsService.Load();
-        var cfg = WebDavService.LoadConfig();
-        var opened = await WebDavService.OpenPrimaryStoreAsync(settings, cfg, ct)
-            ?? throw new InvalidOperationException("当前主同步不支持或尚未配好云端存储。");
+        var opened = CloudStore.TryCreate()
+            ?? throw new InvalidOperationException("请先配置中继并配对。");
 
         byte[] zipBytes;
-        using (opened.Cleanup)
+        using (opened)
         {
             progress?.Report($"正在从 {opened.Label} 下载 {fileName}…");
-            var blob = await opened.Store.GetWithMetaAsync($"{CloudBackupDir}/{fileName}", ct)
+            var blob = await opened.GetWithMetaAsync($"{CloudBackupDir}/{fileName}", ct)
                 ?? throw new FileNotFoundException($"云端找不到备份文件 {fileName}");
             zipBytes = blob.Bytes;
         }
@@ -692,7 +664,7 @@ public static class BackupService
         BackupSecretsPayload? restoredSecrets = null)
     {
         progress?.Report("正在恢复配置并清空旧同步进度…");
-        var syncRoot = WebDavService.GetSyncRoot();
+        var syncRoot = IfboardSync.GetSyncRoot();
         Directory.CreateDirectory(syncRoot);
         var localSettings = AppSettingsService.Load();
         var undo = restoredSecrets != null ? BackupSecrets.CaptureUndo() : null;
@@ -703,17 +675,7 @@ public static class BackupService
             Paths.IfboardDataDir,
             syncRoot,
             localSettings,
-            saved =>
-            {
-                AppSettingsService.Save(saved);
-                // 顺手清零 WebDavConfig.LastSyncUnixMs，确保不会误以为刚同步过
-                var dav = WebDavService.LoadConfig();
-                if (dav.LastSyncUnixMs != 0)
-                {
-                    dav.LastSyncUnixMs = 0;
-                    WebDavService.SaveConfig(dav);
-                }
-            },
+            AppSettingsService.Save,
             async token =>
             {
                 progress?.Report("正在整合皮肤、词频并重新部署…");
@@ -727,15 +689,6 @@ public static class BackupService
             ct,
             restoredSecrets: restoredSecrets,
             savePairing: pair => ClipboardSyncService.SetPairing(pair),
-            saveWebDav: cfg =>
-            {
-                if (cfg != null) WebDavService.SaveConfig(cfg);
-                else File.Delete(Paths.WebDavFile);
-            },
-            saveOneDrive: json =>
-            {
-                if (json == null || !OneDriveService.ImportTokenJson(json)) OneDriveService.Logout();
-            },
             beforeSecrets: () => BackupSecrets.SaveUndo(undo!));
     }
 }

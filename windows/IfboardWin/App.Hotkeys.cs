@@ -141,7 +141,7 @@ public partial class App
                 case Hotkeys.Pin1: _ = PastePinnedAsync(target, 0); break;
                 case Hotkeys.Pin2: _ = PastePinnedAsync(target, 1); break;
                 case Hotkeys.Pin3: _ = PastePinnedAsync(target, 2); break;
-                case Hotkeys.Sync: _ = RunTrayWebDavSyncAsync(); break;
+                case Hotkeys.Sync: _ = RunTraySyncAsync(); break;
                 case Hotkeys.ClipSync: _ = ToggleClipboardSyncAsync(); break;
                 case Hotkeys.Main: ShowMainWindow(); break;
                 case Hotkeys.Deploy: _ = SafeDeployFromTrayAsync(); break;

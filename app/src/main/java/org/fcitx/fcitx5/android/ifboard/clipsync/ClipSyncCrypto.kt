@@ -22,7 +22,7 @@ import javax.crypto.spec.SecretKeySpec
  * v3（1.3.7 起）：钥匙来自**随机配对码**，与 WebDAV 账号彻底无关——服务商拿不到，也无法暴力破解。
  *   P    = 15 字节随机数（120 位），界面上显示为 24 位 Crockford Base32 配对码
  *   root = HMAC(key = "ifboard-pair-v3", P)
- *   enc  = HMAC(root, "cloud")  网盘 / OneDrive 中转内容的 AES-256-GCM 密钥
+ *   enc  = HMAC(root, "cloud")  剪贴板中继内容的 AES-256-GCM 密钥
  *   disc = HMAC(root, "disc")   局域网发现的请求 / 回应校验
  *   auth = HMAC(root, "auth")   局域网握手认证（ECDH 临时密钥 + 认证 → 每次连接独立的会话密钥，前向保密）
  *   room = HMAC(root, "room")   Cloudflare 中转的房间号（十六进制）；中转只看得到它，反推不出其他钥匙

@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 同步设置向导。先选主同步，再选要不要备用；只有连通之后才真正换过去，中途退出什么都不变。
+ * Ifboard: 同步设置向导。验证中继连通后再切换。
  */
 package org.fcitx.fcitx5.android.ui.setup
 
@@ -14,7 +14,6 @@ import android.os.Bundle
 import android.os.PersistableBundle
 import android.text.InputType
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -46,10 +45,8 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.ifboard.Features
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
 import org.fcitx.fcitx5.android.ifboard.SyncPlan
-import org.fcitx.fcitx5.android.ifboard.WebDavSecret
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipRelay
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
-import org.fcitx.fcitx5.android.ifboard.clipsync.CloudDrive
 import org.fcitx.fcitx5.android.ifboard.clipsync.JoinTicket
 import org.fcitx.fcitx5.android.ifboard.clipsync.RelayDeployer
 import org.fcitx.fcitx5.android.ifboard.clipsync.SyncInvite
@@ -60,7 +57,7 @@ import kotlin.coroutines.resume
 
 class SyncSetupActivity : AppCompatActivity() {
 
-    internal enum class Step { Start, Join, Method, Cloudflare, Address, SelfHosted, SelfHostedKey, WebDav, OneDrive, Backup, BackupWebDav, BackupOneDrive, Done }
+    internal enum class Step { Start, Join, Method, Cloudflare, Address, SelfHosted, SelfHostedKey, Done }
 
     private lateinit var stack: ArrayList<Step>
     private lateinit var ui: GuideUi
@@ -134,12 +131,9 @@ class SyncSetupActivity : AppCompatActivity() {
         stack = restoreSteps(savedInstanceState?.getStringArrayList(STATE).orEmpty())
         if (stack.isEmpty()) stack += when (intent.getStringExtra(EXTRA_OPEN)) {
             OPEN_METHOD -> Step.Method
-            OPEN_BACKUP -> Step.Backup
             OPEN_INVITE -> Step.Done
             OPEN_JOIN -> Step.Join
             OPEN_ADDRESS -> if (SyncPlan.method() == SyncPlan.Method.SelfHosted) Step.SelfHosted else Step.Address
-            OPEN_WEBDAV -> Step.WebDav
-            OPEN_ONEDRIVE -> Step.OneDrive
             else -> Step.Start
         }
         render()
@@ -167,10 +161,10 @@ class SyncSetupActivity : AppCompatActivity() {
     }
 
     /** 从设置页进来只改一项的，改完就回去 */
-    private val quick get() = intent.getStringExtra(EXTRA_OPEN) in listOf(OPEN_BACKUP, OPEN_ADDRESS, OPEN_WEBDAV, OPEN_ONEDRIVE)
+    private val quick get() = intent.getStringExtra(EXTRA_OPEN) == OPEN_ADDRESS
 
     private fun go(step: Step) {
-        if (quick && (step == Step.Backup || step == Step.Done)) {
+        if (quick && step == Step.Done) {
             toast("已保存")
             return finish()
         }
@@ -188,11 +182,6 @@ class SyncSetupActivity : AppCompatActivity() {
             Step.Cloudflare -> cloudflare()
             Step.Address, Step.SelfHosted -> address(stack.last() == Step.SelfHosted)
             Step.SelfHostedKey -> selfHostedKey(requireNotNull(verifiedServer))
-            Step.WebDav -> webDav(backup = false)
-            Step.OneDrive -> oneDrive(backup = false)
-            Step.Backup -> backup()
-            Step.BackupWebDav -> webDav(backup = true)
-            Step.BackupOneDrive -> oneDrive(backup = true)
             Step.Done -> done()
         }
     }
@@ -243,7 +232,7 @@ class SyncSetupActivity : AppCompatActivity() {
                     check(up) { "连不上配对信息里的中转地址，什么都没有改。检查网络后再试一次" }
                     pendingCode = info.code
                     use(if (SyncInvite.isSelfHosted(relay)) SyncPlan.Method.SelfHosted else SyncPlan.Method.Cloudflare, relay)
-                    go(Step.Backup)
+                    go(Step.Done)
                 } else if (ClipSync.isPaired() && intent.getStringExtra(EXTRA_OPEN) == OPEN_JOIN) {
                     // 从设置页进来只换配对码的，同步方式不用再选一遍
                     val fp = ClipSync.setPairingCode(info.code)
@@ -259,7 +248,7 @@ class SyncSetupActivity : AppCompatActivity() {
 
     private fun method() {
         val now = SyncPlan.method().takeIf { ClipSync.isPaired() }
-        ui.heading(column, "用什么来同步？", "这是主同步方式，以后可以换。连通之后才会换过去。")
+        ui.heading(column, "用什么来同步？", "以后可以换。中继连通后才会切换。")
         fun option(m: SyncPlan.Method, title: String, note: String, onClick: () -> Unit) {
             val card = ui.card(column, if (m == now) "$title · 正在用" else title, note, onClick)
             if (m == now) ui.select(card, true)
@@ -275,15 +264,6 @@ class SyncSetupActivity : AppCompatActivity() {
             SyncPlan.Method.SelfHosted, "自建中继服务器",
             "使用自己部署的 Ifboard 中继，跨网络同步剪贴板、词库、设置和文件"
         ) { go(Step.SelfHosted) }
-        option(
-            SyncPlan.Method.OneDrive, "OneDrive",
-            "有微软账号就能用，登录一下就好。只能看到 Ifboard 自己的文件夹，剪贴板大约 20 秒到"
-        ) { go(Step.OneDrive) }
-        option(
-            SyncPlan.Method.WebDav, "WebDAV",
-            "Koofr、坚果云，或者你自己搭的 Nextcloud、群晖。" +
-                "中国大陆的网络常常打不开 Cloudflare 的免费地址，可以选这个配坚果云"
-        ) { go(Step.WebDav) }
         option(
             SyncPlan.Method.Lan, "只在同一个 Wi-Fi 里用",
             "不用注册任何账号。剪贴板和文件能互通，词库不同步"
@@ -333,7 +313,7 @@ class SyncSetupActivity : AppCompatActivity() {
             waiting = probe
             probe.join()
             if (probe.isCancelled || !probe.await()) toast("中转已经部署好，新地址可能要几分钟才生效", long = true)
-            go(Step.Backup)
+            go(Step.Done)
         }
     }
 
@@ -389,7 +369,7 @@ class SyncSetupActivity : AppCompatActivity() {
                     go(Step.SelfHostedKey)
                 } else {
                     use(SyncPlan.Method.Cloudflare, url)
-                    go(Step.Backup)
+                    go(Step.Done)
                 }
             }
         }
@@ -419,192 +399,27 @@ class SyncSetupActivity : AppCompatActivity() {
 
                 edit.text.clear()
                 use(SyncPlan.Method.SelfHosted, url)
-                go(Step.Backup)
+                go(Step.Done)
             }
-        }
-    }
-
-    private fun backup() {
-        val main = SyncPlan.method()
-        ui.heading(
-            column, "再加一个备用？",
-            "主同步（${main.label}）" + (if (main == SyncPlan.Method.Lan) "不存词库和设置，加一个备用就能把它们也存下来。" else
-                "已经可以用了。加一个备用，哪天主同步连不上时会自动改走它，平时每周也会存一份。") + "可以不加。"
-        )
-        val now = SyncPlan.backup()
-        fun option(m: SyncPlan.Method, note: String, step: Step) {
-            if (m == main) return
-            val card = ui.card(column, if (m == now) "${m.label} · 正在用" else m.label, note) { go(step) }
-            if (m == now) ui.select(card, true)
-        }
-        option(SyncPlan.Method.OneDrive, "有微软账号就能用，登录一下就好", Step.BackupOneDrive)
-        option(SyncPlan.Method.WebDav, "Koofr、坚果云，或者自己搭的服务器", Step.BackupWebDav)
-        ui.button(column, if (now == null) "不用备用" else "保持现在这样", primary = true) { go(Step.Done) }
-        if (now != null) ui.button(column, "不再用备用", primary = false) {
-            SyncPlan.setBackup(null)
-            go(Step.Done)
-        }
-    }
-
-    private enum class Dav { Koofr, Nut, Custom }
-
-    private fun webDav(backup: Boolean) {
-        ui.heading(
-            column, if (backup) "备用：WebDAV" else "连接 WebDAV",
-            "WebDAV 是很多网盘和私人服务器都支持的通用接口。数据会放进一个叫 Ifboard 的文件夹。"
-        )
-        val savedUrl = sp.getString("ifb_webdav_url", null)?.trim().orEmpty()
-        var kind = when {
-            savedUrl.isEmpty() || "koofr" in savedUrl -> Dav.Koofr
-            "jianguoyun" in savedUrl -> Dav.Nut
-            else -> Dav.Custom
-        }
-        val cards = HashMap<Dav, GuideUi.Card>()
-        lateinit var custom: LinearLayout
-        lateinit var guide: TextView
-        lateinit var site: TextView
-        fun choose(k: Dav) {
-            kind = k
-            cards.forEach { (key, card) -> ui.select(card, key == k) }
-            custom.visibility = if (k == Dav.Custom) View.VISIBLE else View.GONE
-            site.visibility = if (k == Dav.Custom) View.GONE else View.VISIBLE
-            guide.text = when (k) {
-                Dav.Koofr -> "打开网页后依次点：Preferences、Password、App passwords，新建一个，把生成的密码填到下面。"
-                Dav.Nut -> "打开网页后依次点：账户信息、安全选项、第三方应用管理、添加应用，把生成的密码填到下面。"
-                Dav.Custom -> "例如 Nextcloud：https://你的域名/remote.php/dav/files/用户名/；群晖要先装 WebDAV Server 套件。" +
-                    "开了两步验证的，通常要另外生成一个应用专用密码。"
-            }
-        }
-        cards[Dav.Koofr] = ui.card(column, "Koofr", "欧洲的网盘，免费 10 GB") { choose(Dav.Koofr) }
-        cards[Dav.Nut] = ui.card(column, "坚果云", "中国大陆用起来快，免费版每月有流量限制") { choose(Dav.Nut) }
-        cards[Dav.Custom] = ui.card(column, "自定义", "Nextcloud、群晖、自己搭的服务器，或者别家支持 WebDAV 的网盘") { choose(Dav.Custom) }
-        guide = ui.label(column, "")
-        site = ui.button(column, "打开网页", primary = false) {
-            open(if (kind == Dav.Nut) "https://www.jianguoyun.com/" else "https://app.koofr.net/")
-        }
-        custom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(custom, LinearLayout.LayoutParams(-1, -2))
-        val address = ui.edit(custom, "服务器地址，https:// 开头", savedUrl.takeIf { kind == Dav.Custom }.orEmpty())
-        val folder = ui.edit(custom, "文件夹（不填就是 Ifboard）", sp.getString("ifb_webdav_dir", null)?.takeIf { it != "Ifboard" }.orEmpty())
-        choose(kind)
-        val user = ui.edit(column, "账号，一般是登录邮箱", sp.getString("ifb_webdav_user", "").orEmpty())
-        val saved = IfboardSync.backupConfigured(this)
-        val pass = ui.edit(column, if (saved) "密码（不改就留空）" else "应用专用密码（一般不是登录密码）", secret = true)
-        val status = ui.status(column)
-        ui.button(column, "测试并保存", primary = true) {
-            val u = user.text.toString().trim()
-            val p = pass.text.toString().trim().ifEmpty { WebDavSecret.get(sp) }
-            val url = when (kind) {
-                Dav.Koofr -> IfboardSync.URL_KOOFR
-                Dav.Nut -> IfboardSync.URL_JIANGUOYUN
-                Dav.Custom -> address.text.toString().trim().let { if (it.isEmpty() || "://" in it) it else "https://$it" }
-            }
-            val dir = if (kind == Dav.Custom) folder.text.toString().trim().trim('/').ifEmpty { "Ifboard" }
-            else sp.getString("ifb_webdav_dir", null)?.takeIf { it.isNotBlank() } ?: "Ifboard"
-            val problem = when {
-                url.isEmpty() -> "请填写服务器地址"
-                else -> IfboardSync.webdavUrlProblem(url)
-            }
-            if (problem != null) {
-                ui.show(status, problem, error = true)
-            } else if (u.isEmpty() || p.isEmpty()) {
-                ui.show(status, "请填写账号和密码", error = true)
-            } else run(status) {
-                if (url.startsWith("http://", ignoreCase = true) && !confirmPlain()) {
-                    ui.show(status, "没有保存")
-                    return@run
-                }
-                ui.show(status, "正在连接…")
-                IfboardSync.testConnection(url, u, p, dir)
-                sp.edit {
-                    putString("ifb_webdav_url", url)
-                    putString("ifb_webdav_user", u)
-                    putString("ifb_webdav_dir", dir)
-                }
-                WebDavSecret.set(sp, p)
-                finishMethod(SyncPlan.Method.WebDav, backup)
-            }
-        }
-    }
-
-    private suspend fun confirmPlain(): Boolean = suspendCancellableCoroutine { c ->
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("这个地址没有加密")
-            .setMessage("http 会把账号和密码原样发出去，同一个网络里的人可能看到。只在你自己家里的网络用。")
-            .setPositiveButton("仍然使用") { _, _ -> c.resume(true) }
-            .setNegativeButton("取消") { _, _ -> c.resume(false) }
-            .setOnCancelListener { c.resume(false) }
-            .create()
-        c.invokeOnCancellation { runOnUiThread { runCatching { dialog.dismiss() } } }
-        dialog.showWarm()
-    }
-
-    private fun oneDrive(backup: Boolean) {
-        ui.heading(
-            column, if (backup) "备用：OneDrive" else "连接 OneDrive",
-            "内容放在 OneDrive 的「应用」文件夹里，Ifboard 看不到你的其他文件。"
-        )
-        val logged = CloudDrive.isLoggedIn()
-        val status: TextView
-        if (logged) {
-            ui.card(column, "已经登录", CloudDrive.account() ?: "微软账号")
-            status = ui.status(column)
-            ui.button(column, "使用这个账号", primary = true) {
-                run(status) {
-                    ui.show(status, "正在连接…")
-                    withContext(Dispatchers.IO) { CloudDrive.children("Ifboard") }
-                    finishMethod(SyncPlan.Method.OneDrive, backup)
-                }
-            }
-        } else {
-            ui.label(column, "点下面的按钮会打开微软的网页，验证码已经替你复制好，粘贴进去再登录。完成后回到这里。")
-            status = ui.status(column)
-        }
-        ui.button(column, if (logged) "换一个账号" else "登录微软账号", primary = !logged) {
-            run(status) {
-                ui.show(status, "正在申请验证码…")
-                val code = withContext(Dispatchers.IO) { CloudDrive.beginLogin() }
-                clipboard.setPrimaryClip(ClipData.newPlainText("OneDrive", code.userCode))
-                ui.show(status, "验证码 ${code.userCode}（已复制），等你在网页上登录…（按返回可以取消）")
-                open(code.uri)
-                CloudDrive.completeLogin(code)
-                finishMethod(SyncPlan.Method.OneDrive, backup)
-            }
-        }
-    }
-
-    /** 已经连通：换到这种方式并走下一步 */
-    private fun finishMethod(m: SyncPlan.Method, backup: Boolean) {
-        if (backup) {
-            SyncPlan.setBackup(m)
-            go(Step.Done)
-        } else {
-            use(m)
-            go(Step.Backup)
         }
     }
 
     private fun done() {
         val main = SyncPlan.method()
-        val backup = SyncPlan.backup()
-        ui.heading(
-            column, "设置好了",
-            "主同步：${main.label}\n备用：${backup?.label ?: "没有设置"}"
-        )
+        ui.heading(column, "设置好了", "同步方式：${main.label}")
         ClipSync.pairingCode()?.let { code ->
             val invite = SyncInvite.format(code, ClipSync.relayUrl()?.let { ClipRelay.web(it) })
             ui.label(column, "再加一台设备")
             ui.card(column, "显示二维码", "新手机扫一下就能加入，扫完还能把设置搬过去") { startActivity(JoinActivity.show(this, gives = true)) }
             ui.card(column, "扫一扫", "新电脑、新手机上也能显示二维码，用这台来扫") { startActivity(JoinActivity.scan(this)) }
-            ui.label(column, "扫不了的，在新设备上打开 Ifboard 的同步设置向导，选「我已经在别的设备上设置过」，粘贴下面的配对信息。" +
-                if (main == SyncPlan.Method.WebDav || main == SyncPlan.Method.OneDrive) "然后在那台设备上也选 ${main.label}，登录同一个账号。" else "")
+            ui.label(column, "扫不了的，在新设备上打开 Ifboard 的同步设置向导，选「我已经在别的设备上设置过」，粘贴下面的配对信息。")
             ui.card(column, "配对信息", invite)
             ui.button(column, "复制配对信息", primary = true) { copySecret(this, invite) }
             ui.label(column, "拿到它的人能看到你同步的内容，只发给自己的设备。")
         }
         ui.label(column, "要同步什么")
         ui.toggle(column, "剪贴板", "复制的文字和图片互通", ClipSync.isEnabled()) { ClipSync.setEnabled(it) }
-        if (IfboardSync.configured(this)) {
+        if (IfboardSync.configured()) {
             ui.toggle(column, "自动同步词库和设置", "默认每天一次，时间和次数可以在「同步与传输」里改", sp.getBoolean("ifb_auto_sync_daily", true)) {
                 sp.edit { putBoolean("ifb_auto_sync_daily", it) }
             }
@@ -641,7 +456,7 @@ class SyncSetupActivity : AppCompatActivity() {
         if (!ClipSync.isPaired()) ClipSync.generatePairing()
     }
 
-    /** 换到 [m]。别的方式填过的地址、账号和登录都不动 */
+    /** 切换方式时保留另一种中继的地址。 */
     private fun use(m: SyncPlan.Method, relay: String? = null) {
         pendingCode?.let { ClipSync.setPairingCode(it) }
         pendingCode = null
@@ -688,21 +503,18 @@ class SyncSetupActivity : AppCompatActivity() {
         private const val STATE = "steps"
         const val EXTRA_OPEN = "open"
         const val OPEN_METHOD = "method"
-        const val OPEN_BACKUP = "backup"
         const val OPEN_INVITE = "invite"
         const val OPEN_JOIN = "join"
         const val OPEN_ADDRESS = "address"
-        const val OPEN_WEBDAV = "webdav"
-        const val OPEN_ONEDRIVE = "onedrive"
 
         internal fun restoreSteps(saved: List<String>): ArrayList<Step> {
-            // 域名验证结果只保存在内存中，从备用页返回时也要跳过密钥页。
-            val steps = saved.mapTo(ArrayList()) { Step.valueOf(it) }
+            // 域名验证结果只保存在内存中，恢复时跳过密钥页和旧版已移除的页面。
+            val steps = saved.mapNotNullTo(ArrayList()) { key -> Step.entries.firstOrNull { it.name == key } }
             steps.remove(Step.SelfHostedKey)
 
             // 配对码不写进系统的页面存档，配对尚未完成时回到粘贴那一步。
             val join = steps.indexOf(Step.Join)
-            if (join >= 0 && steps.last() in listOf(Step.Method, Step.Cloudflare, Step.Address, Step.SelfHosted, Step.WebDav, Step.OneDrive)) {
+            if (join >= 0 && steps.last() in listOf(Step.Method, Step.Cloudflare, Step.Address, Step.SelfHosted)) {
                 steps.subList(join + 1, steps.size).clear()
             }
 

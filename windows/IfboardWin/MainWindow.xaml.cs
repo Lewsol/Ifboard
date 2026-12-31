@@ -21,16 +21,12 @@ public partial class MainWindow : Window
 
     private AppSettings _settings = new();
     private RimePreferences _rimePrefs = new();
-    private WebDavConfig _webDav = new();
     private GrammarRemoteInfo? _cachedRemoteGrammar;
     private CancellationTokenSource? _grammarDownloadCts;
     private bool _grammarBannerDismissed;
     private bool _pendingAutoDownloadGrammar;
 
     private bool _isBindingUi;
-    private bool _isSyncingProvider;
-    private bool _isSyncingBakProvider;
-    private bool _passwordVisible;
     private bool _isOperationBusy;
     private int _fontPoint = 12;
     private string _selectedPrimarySchema = RimeSchemaCatalog.RimeIce;
@@ -138,7 +134,6 @@ public partial class MainWindow : Window
         {
             _settings = AppSettingsService.Load();
             _rimePrefs = RimeConfigService.LoadPreferences();
-            _webDav = WebDavService.LoadConfig();
             SetRowAvailable(UndoLoginRow, BackupSecrets.CanUndo);
 
             WarmPaperPalette.ApplyToResources(System.Windows.Application.Current.Resources, _settings);
@@ -170,25 +165,9 @@ public partial class MainWindow : Window
             if (!AutoSyncTimesBox.IsKeyboardFocused) AutoSyncTimesBox.Text = _settings.AutoSyncTimes ?? "";
             AutoSyncWifiOnlyCheck.IsChecked = _settings.AutoSyncWifiOnly;
 
-            // WebDAV（主表单与备用表单同步填充）
-            DavUrlBox.Text = _webDav.Url;
-            DavDirBox.Text = _webDav.Dir;
-            DavUserBox.Text = _webDav.User;
-            DavPassBox.Password = _webDav.Password;
-            DavPassVisibleBox.Text = _webDav.Password;
-            SyncProviderRadioFromUrl(_webDav.Url);
-            UpdateWebDavUrlWarning(_webDav.Url, DavUrlWarningText);
-
-            BakDavUrlBox.Text = _webDav.Url;
-            BakDavDirBox.Text = _webDav.Dir;
-            BakDavUserBox.Text = _webDav.User;
-            BakDavPassBox.Password = _webDav.Password;
-            SyncBakProviderRadioFromUrl(_webDav.Url);
-            UpdateWebDavUrlWarning(_webDav.Url, BakDavWarnText);
-
-            var lastSyncMs = Math.Max(_settings.LastSyncUnixMs, _webDav.LastSyncUnixMs);
+            var lastSyncMs = _settings.LastSyncUnixMs;
             LastSyncText.Text = lastSyncMs > 0
-                ? $"上次同步 {DateTimeOffset.FromUnixTimeMilliseconds(lastSyncMs).LocalDateTime:MM-dd HH:mm} · {WebDavService.LastSyncVia(_settings)}"
+                ? $"上次同步 {DateTimeOffset.FromUnixTimeMilliseconds(lastSyncMs).LocalDateTime:MM-dd HH:mm} · {_settings.LastSyncVia}"
                 : "尚未同步";
             DailyAutoSyncCheck.IsChecked = _settings.AutoSyncDaily;
             FileTransferEnabledCheck.IsChecked = _settings.FileTransferEnabled;
@@ -198,10 +177,6 @@ public partial class MainWindow : Window
             Host?.ApplyHotkeys(_settings); // 导入备份、同步下来的设置也从这里进来
             RefreshHotkeyUi();
             AutoCheckUpdateCheck.IsChecked = _settings.AutoCheckUpdate;
-
-            var hasSavedPass = !string.IsNullOrWhiteSpace(_webDav.User) && !string.IsNullOrWhiteSpace(_webDav.Password);
-            var showLegacy = !hasSavedPass && WebDavService.TryReadLegacyConfig() != null;
-            LegacyImportBanner.Visibility = showLegacy ? Visibility.Visible : Visibility.Collapsed;
 
             // 输入方案（五类折叠分组）
             _selectedPrimarySchema = _rimePrefs.PrimarySchema;
@@ -652,10 +627,6 @@ public partial class MainWindow : Window
         QuickDeployBtn.IsEnabled = enabled;
         ImportSchemaBtn.IsEnabled = enabled;
         SyncNowBtn.IsEnabled = enabled;
-        TestDavBtn.IsEnabled = enabled;
-        TestOneDriveBtn.IsEnabled = enabled;
-        BakDavSaveBtn.IsEnabled = enabled;
-        BakOneDriveTestBtn.IsEnabled = enabled;
         ExportLocalBackupBtn.IsEnabled = enabled;
         ImportLocalBackupBtn.IsEnabled = enabled;
         BackupCloudBtn.IsEnabled = enabled;
@@ -1772,278 +1743,6 @@ public partial class MainWindow : Window
         ShowToast(s.SyncFeatureEnabled ? "已开启同步功能" : "已关闭同步功能（配置已保留）");
     }
 
-    private void UpdateWebDavUrlWarning(string? url, TextBlock warnText)
-    {
-        var check = SyncPolicy.ValidateWebDavUrl(url);
-        if (check.IsPlaintextLanWarning)
-        {
-            warnText.Text = "提醒：局域网 http:// 地址会以明文传输账号密码，请仅在可信局域网内使用，建议改用 https://。";
-            warnText.SetResourceReference(TextBlock.ForegroundProperty, "WpAmberBrush");
-            warnText.Visibility = Visibility.Visible;
-        }
-        else if (!check.IsValid && !string.IsNullOrWhiteSpace(url))
-        {
-            warnText.Text = check.ErrorMessage ?? "";
-            warnText.SetResourceReference(TextBlock.ForegroundProperty, "WpErrorBrush");
-            warnText.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            warnText.Visibility = Visibility.Collapsed;
-        }
-    }
-
-    private void SyncProviderRadioFromUrl(string url)
-    {
-        _isSyncingProvider = true;
-        try
-        {
-            var trimmed = url.Trim().TrimEnd('/');
-            if (trimmed.Equals(WebDavConfig.KoofrUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
-                ProviderKoofrRadio.IsChecked = true;
-            else if (trimmed.Equals(WebDavConfig.JianguoyunUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
-                ProviderJgyRadio.IsChecked = true;
-            else
-                ProviderCustomRadio.IsChecked = true;
-        }
-        finally
-        {
-            _isSyncingProvider = false;
-        }
-    }
-
-    private void ProviderRadio_Checked(object sender, RoutedEventArgs e)
-    {
-        if (_isBindingUi || _isSyncingProvider || !IsLoaded) return;
-        _isSyncingProvider = true;
-        try
-        {
-            if (ProviderKoofrRadio.IsChecked == true)
-                DavUrlBox.Text = WebDavConfig.KoofrUrl;
-            else if (ProviderJgyRadio.IsChecked == true)
-                DavUrlBox.Text = WebDavConfig.JianguoyunUrl;
-        }
-        finally
-        {
-            _isSyncingProvider = false;
-        }
-        UpdateWebDavUrlWarning(DavUrlBox.Text, DavUrlWarningText);
-    }
-
-    private void DavField_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_isBindingUi || _isSyncingProvider || !IsLoaded) return;
-        SyncProviderRadioFromUrl(DavUrlBox.Text);
-        UpdateWebDavUrlWarning(DavUrlBox.Text, DavUrlWarningText);
-    }
-
-    private void SyncBakProviderRadioFromUrl(string url)
-    {
-        _isSyncingBakProvider = true;
-        try
-        {
-            var trimmed = url.Trim().TrimEnd('/');
-            if (trimmed.Equals(WebDavConfig.KoofrUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
-                BakDavKoofrRadio.IsChecked = true;
-            else if (trimmed.Equals(WebDavConfig.JianguoyunUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
-                BakDavJgyRadio.IsChecked = true;
-            else
-                BakDavCustomRadio.IsChecked = true;
-        }
-        finally
-        {
-            _isSyncingBakProvider = false;
-        }
-    }
-
-    private void BakDavProvider_Checked(object sender, RoutedEventArgs e)
-    {
-        if (_isBindingUi || _isSyncingBakProvider || !IsLoaded) return;
-        _isSyncingBakProvider = true;
-        try
-        {
-            if (BakDavKoofrRadio.IsChecked == true)
-                BakDavUrlBox.Text = WebDavConfig.KoofrUrl;
-            else if (BakDavJgyRadio.IsChecked == true)
-                BakDavUrlBox.Text = WebDavConfig.JianguoyunUrl;
-        }
-        finally
-        {
-            _isSyncingBakProvider = false;
-        }
-        UpdateWebDavUrlWarning(BakDavUrlBox.Text, BakDavWarnText);
-    }
-
-    private void BakDavUrlBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_isBindingUi || _isSyncingBakProvider || !IsLoaded) return;
-        SyncBakProviderRadioFromUrl(BakDavUrlBox.Text);
-        UpdateWebDavUrlWarning(BakDavUrlBox.Text, BakDavWarnText);
-    }
-
-    private void BackupMethodRadio_Checked(object sender, RoutedEventArgs e)
-    {
-        if (_isBindingUi || !IsLoaded) return;
-        var chosen = BackupWebDavRadio.IsChecked == true ? SyncPolicy.BackupWebDav
-            : BackupOneDriveRadio.IsChecked == true ? SyncPolicy.BackupOneDrive
-            : SyncPolicy.BackupNone;
-
-        var s = AppSettingsService.Load();
-        s.SyncBackup = chosen;
-        AppSettingsService.Save(s);
-        _settings.SyncBackup = chosen;
-        RefreshSyncFeatureUi();
-        (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
-        ShowToast(chosen == SyncPolicy.BackupNone ? "已关闭备用同步" : $"备用同步已设为 {SyncPolicy.BackupDisplayName(chosen)}");
-    }
-
-    private async void SaveBackupWebDav_Click(object sender, RoutedEventArgs e)
-    {
-        await RunExclusiveAsync(async () =>
-        {
-            try
-            {
-                var cfg = new WebDavConfig
-                {
-                    Url = BakDavUrlBox.Text.Trim(),
-                    Dir = string.IsNullOrWhiteSpace(BakDavDirBox.Text) ? "Ifboard" : BakDavDirBox.Text.Trim(),
-                    User = BakDavUserBox.Text.Trim(),
-                    Password = BakDavPassBox.Password,
-                    LastSyncUnixMs = _webDav.LastSyncUnixMs
-                };
-                var urlCheck = SyncPolicy.ValidateWebDavUrl(cfg.Url);
-                if (!urlCheck.IsValid)
-                    throw new InvalidOperationException(urlCheck.ErrorMessage);
-
-                SetStatus("正在测试备用 WebDAV 连接…", isBusy: true, progressPercent: -1);
-                var msg = await WebDavService.TestConnectionAsync(cfg);
-                WebDavService.SaveConfig(cfg);
-                _webDav = cfg;
-
-                var s = AppSettingsService.Load();
-                s.SyncBackup = SyncPolicy.BackupWebDav;
-                AppSettingsService.Save(s);
-                _settings = s;
-
-                LoadAllStateIntoUi();
-                (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
-                SetStatus(msg, detail: DateTime.Now.ToString("HH:mm:ss"));
-                ShowToast("备用 WebDAV 已保存并测试通过");
-            }
-            catch (Exception ex)
-            {
-                SetStatus($"备用 WebDAV 测试失败：{ex.Message}", isError: true);
-                ShowToast("连接失败", isError: true);
-            }
-        });
-    }
-
-    private void TogglePassword_Click(object sender, RoutedEventArgs e)
-    {
-        _passwordVisible = !_passwordVisible;
-        if (_passwordVisible)
-        {
-            DavPassVisibleBox.Text = DavPassBox.Password;
-            DavPassBox.Visibility = Visibility.Collapsed;
-            DavPassVisibleBox.Visibility = Visibility.Visible;
-            TogglePassBtn.Content = "隐藏";
-        }
-        else
-        {
-            DavPassBox.Password = DavPassVisibleBox.Text;
-            DavPassVisibleBox.Visibility = Visibility.Collapsed;
-            DavPassBox.Visibility = Visibility.Visible;
-            TogglePassBtn.Content = "显示";
-        }
-    }
-
-    private WebDavConfig CollectWebDavFromUi()
-    {
-        _webDav.Url = DavUrlBox.Text.Trim();
-        _webDav.Dir = string.IsNullOrWhiteSpace(DavDirBox.Text) ? "Ifboard" : DavDirBox.Text.Trim();
-        _webDav.User = DavUserBox.Text.Trim();
-        _webDav.Password = _passwordVisible ? DavPassVisibleBox.Text : DavPassBox.Password;
-        return _webDav;
-    }
-
-    private void ImportLegacyWebDav_Click(object sender, RoutedEventArgs e)
-    {
-        var legacy = WebDavService.TryReadLegacyConfig();
-        if (legacy == null)
-        {
-            ShowToast("没有找到可用的旧配置", isError: true);
-            return;
-        }
-
-        _isBindingUi = true;
-        try
-        {
-            DavUrlBox.Text = legacy.Url;
-            DavDirBox.Text = legacy.Dir;
-            DavUserBox.Text = legacy.User;
-            DavPassBox.Password = legacy.Password;
-            DavPassVisibleBox.Text = legacy.Password;
-            SyncProviderRadioFromUrl(legacy.Url);
-            WebDavService.SaveConfig(legacy);
-            _webDav = legacy;
-            LegacyImportBanner.Visibility = Visibility.Collapsed;
-            RefreshSyncFeatureUi();
-            (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
-            ShowToast("已填入并加密保存");
-        }
-        finally
-        {
-            _isBindingUi = false;
-        }
-    }
-
-    private async void TestWebDav_Click(object sender, RoutedEventArgs e)
-    {
-        await RunExclusiveAsync(async () =>
-        {
-            try
-            {
-                var cfg = CollectWebDavFromUi();
-                var urlCheck = SyncPolicy.ValidateWebDavUrl(cfg.Url);
-                if (!urlCheck.IsValid)
-                    throw new InvalidOperationException(urlCheck.ErrorMessage);
-                SetStatus("正在连接 WebDAV…", isBusy: true, progressPercent: -1);
-                var msg = await WebDavService.TestConnectionAsync(cfg);
-                WebDavService.SaveConfig(cfg);
-                RefreshSyncFeatureUi();
-                (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
-                SetStatus(msg, detail: DateTime.Now.ToString("HH:mm:ss"));
-                ShowToast("已保存，WebDAV 连接正常");
-            }
-            catch (Exception ex)
-            {
-                SetStatus($"WebDAV 连接失败：{ex.Message}", isError: true);
-                ShowToast("连接失败", isError: true);
-            }
-        });
-    }
-
-    private async void TestOneDrive_Click(object sender, RoutedEventArgs e)
-    {
-        await RunExclusiveAsync(async () =>
-        {
-            try
-            {
-                SetStatus("正在测试 OneDrive 连接…", isBusy: true, progressPercent: -1);
-                var msg = await WebDavService.TestOneDriveSyncAsync();
-                RefreshSyncFeatureUi();
-                (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
-                SetStatus(msg, detail: DateTime.Now.ToString("HH:mm:ss"));
-                ShowToast("OneDrive 连接正常");
-            }
-            catch (Exception ex)
-            {
-                SetStatus($"OneDrive 测试失败：{ex.Message}", isError: true);
-                ShowToast("连接失败", isError: true);
-            }
-        });
-    }
-
     /// <summary>导入备份后第一次同步前的冲突询问对话框：以云端为准（推荐） / 以备份为准 / 取消</summary>
     private SettingsSyncEngine.ConflictStrategy? AskRestoreConflictChoice()
     {
@@ -2124,14 +1823,8 @@ public partial class MainWindow : Window
         {
             try
             {
-                var cfg = WebDavService.LoadConfig();
-                if (SyncPolicy.ResolvePrimaryMethod(curSettings, cfg, ClipboardSyncService.IsPaired, OneDriveService.Current != null) == SyncPolicy.MethodWebDav)
-                {
-                    cfg = CollectWebDavFromUi();
-                    WebDavService.SaveConfig(cfg);
-                }
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
-                var res = await WebDavService.SyncUserDbAsync(cfg, prog, CancellationToken.None, strategy);
+                var res = await IfboardSync.SyncUserDbAsync(prog, CancellationToken.None, strategy);
 
                 if (curSettings.PendingRestoreSyncChoice)
                 {
@@ -2146,14 +1839,16 @@ public partial class MainWindow : Window
                     _settings = AppSettingsService.Load();
 
                 LastSyncText.Text = $"上次同步 {DateTime.Now:MM-dd HH:mm} · {res.Via}";
+                _ = RefreshDeviceCountAsync();
                 var others = res.OtherDevices.Count > 0 ? string.Join("、", res.OtherDevices) : "无";
                 var settingsSummary = (res.SettingsUploaded > 0 || res.SettingsDownloaded > 0)
                     ? $" · 设置 +{res.SettingsUploaded}/↓{res.SettingsDownloaded}"
                     : "";
                 if (res.CompletionsSynced) settingsSummary += " · 常用语已同步";
-                SetStatus($"同步完成（{res.Via}）：词库上传 {res.Uploaded} 份，合并 {res.Downloaded} 份{settingsSummary}", detail: $"其他设备：{others}");
+                SetStatus($"同步完成（{res.Via}）：词库上传 {res.Uploaded} 份，合并 {res.Downloaded} 份{settingsSummary}", detail: $"其他词库目录：{others}");
                 ShowToast($"同步完成（{res.Via}）· 词库 +{res.Uploaded}/↓{res.Downloaded}{settingsSummary}");
                 RefreshSyncFeatureUi();
+                await RefreshDeviceCountAsync();
             }
             catch (Exception ex)
             {
@@ -2253,7 +1948,7 @@ public partial class MainWindow : Window
             {
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
                 var summary = await BackupService.ExportLocalFileAsync(dlg.FileName, prog, secretsPassword: opts.Password);
-                var extra = summary.HasSecrets ? "，已加密带上配对与登录" : "";
+                var extra = summary.HasSecrets ? "，已加密带上配对信息" : "";
                 SetStatus($"本地备份完成：共 {summary.FileCount} 项（{summary.ZipBytes / 1024d:F0} KB{extra}）", detail: dlg.FileName);
                 ShowToast("已导出本地备份");
             }
@@ -2276,7 +1971,7 @@ public partial class MainWindow : Window
 
         var confirm = MessageBox.Show(
             this,
-            "将从备份恢复方案、模糊音、皮肤、自定义短语与词频。\n本机设备号始终保留；若备份包带了加密的配对、同步密码和登录，下一步可输入密码一起恢复或跳过。\n同步进度会清空并在下次同步前询问以哪边为准，覆盖前会在本机自动留一份备份，确定继续？",
+            "将从备份恢复方案、模糊音、皮肤、自定义短语与词频。\n本机设备号始终保留；若备份包带了加密的配对信息，下一步可输入密码一起恢复或跳过。\n同步进度会清空并在下次同步前询问以哪边为准，覆盖前会在本机自动留一份备份，确定继续？",
             "从本地文件导入",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
@@ -2340,14 +2035,14 @@ public partial class MainWindow : Window
             {
                 var prog = new Progress<string>(msg => SetStatus(msg, isBusy: true, progressPercent: -1));
                 var (summary, channel) = await BackupService.BackupToCloudAsync(prog, secretsPassword: opts.Password);
-                var secNote = summary.HasSecrets ? "，已加密带上配对与登录" : "";
+                var secNote = summary.HasSecrets ? "，已加密带上配对信息" : "";
                 SetStatus($"已备份到 {channel}：{summary.FileName}（{summary.ZipBytes / 1024d:F0} KB，单设备最多保留 3 份{secNote}）" + (summary.DictsLeftOut ? "。自己导入的词库太大，没放进去，可以用「导出到本地文件」" : ""), detail: DateTime.Now.ToString("HH:mm:ss"));
                 ShowToast($"已备份到 {channel}");
             }
             catch (BackupService.BackupTooLargeException ex)
             {
                 SetStatus(ex.Message, isError: true);
-                MessageBox.Show(this, ex.Message, "备份包超过 20 MB", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, ex.Message, "备份包过大", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             catch (Exception ex)
             {
@@ -2421,7 +2116,7 @@ public partial class MainWindow : Window
                 BackupSecrets.Undo();
                 LoadAllStateIntoUi();
                 await ApplyRestoredSecretsRuntimeAsync();
-                SetStatus("配对和登录已换回恢复之前的");
+                SetStatus("配对信息已换回恢复之前的");
                 ShowToast("已换回");
             }
             catch (Exception ex)
@@ -2483,7 +2178,7 @@ public partial class MainWindow : Window
         top.Children.Add(new TextBlock { Text = "选择一份云端备份", FontFamily = (FontFamily)FindResource("WpSerifFont"), FontSize = 19, FontWeight = FontWeights.Medium });
         top.Children.Add(new TextBlock
         {
-            Text = "恢复时会保留本机设备号；若备份里带了加密的配对与登录，会再询问备份密码。覆盖前自动留一份本机备份，下次同步前会先询问以哪边为准。",
+            Text = "恢复时会保留本机设备号；若备份里带了加密的配对信息，会再询问备份密码。覆盖前自动留一份本机备份，下次同步前会先询问以哪边为准。",
             Style = (Style)FindResource("HintTextStyle"),
             Margin = new Thickness(0, 4, 0, 0)
         });
@@ -2524,6 +2219,51 @@ public partial class MainWindow : Window
     }
 
     private bool _clipStatusHooked;
+    private (string? Address, string? Pair) _deviceGroup;
+    private CancellationTokenSource? _deviceRead;
+
+    private void SyncDevices_VisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if ((bool)e.NewValue) _ = RefreshDeviceCountAsync();
+        else _deviceRead?.Cancel();
+    }
+
+    private async void RefreshDevices_Click(object sender, RoutedEventArgs e) => await RefreshDeviceCountAsync();
+
+    private async Task RefreshDeviceCountAsync()
+    {
+        if (!SyncDevicesRow.IsVisible) return;
+        _deviceRead?.Cancel();
+        using var read = _deviceRead = new CancellationTokenSource();
+        SyncDevicesRow.Hint = "正在读取设备…";
+        try
+        {
+            using var store = CloudStore.TryCreate();
+            if (store == null) return;
+            var devices = await SyncDevices.ListAsync(store, store.DeviceId, ClipboardSyncService.SelfName, read.Token);
+            if (!read.IsCancellationRequested) SyncDevicesRow.Hint = SyncDevices.Summary(devices);
+        }
+        catch (OperationCanceledException) when (read.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!read.IsCancellationRequested) SyncDevicesRow.Hint = "设备列表读取失败，请刷新重试";
+        }
+        finally
+        {
+            if (_deviceRead == read) _deviceRead = null;
+        }
+    }
+
+    private void ManageDevices_Click(object sender, RoutedEventArgs e)
+    {
+        using var store = CloudStore.TryCreate();
+        if (store == null) return;
+
+        _deviceRead?.Cancel();
+        var window = new SyncDevicesWindow(store) { Owner = this };
+        window.ShowDialog();
+        SyncDevicesRow.Hint = window.Summary ?? "设备列表未更新，请刷新";
+    }
 
     public void RefreshClipboardSyncUi()
     {
@@ -2532,7 +2272,6 @@ public partial class MainWindow : Window
         ClipboardSyncCheck.IsChecked = on;
         FileTransferEnabledCheck.IsChecked = s.FileTransferEnabled;
         UpdateClipStatus(Features.ClipSyncActive(s) ? ClipboardSyncService.Status : "未开启", Features.ClipSyncActive(s));
-        RefreshOneDriveUi();
         RefreshPairingUi();
         RefreshRelayUi();
         RefreshSyncFeatureUi();
@@ -2558,21 +2297,16 @@ public partial class MainWindow : Window
     private void RefreshSyncFeatureUi()
     {
         var s = AppSettingsService.Load();
-        var cfg = WebDavService.LoadConfig();
         _settings = s;
-        _webDav = cfg;
 
         SyncFeatureCheck.IsChecked = s.SyncFeatureEnabled;
         SyncBodyPanel.Visibility = s.SyncFeatureEnabled ? Visibility.Visible : Visibility.Collapsed;
         PendingRestoreBanner.Visibility = s.SyncFeatureEnabled && s.PendingRestoreSyncChoice ? Visibility.Visible : Visibility.Collapsed;
 
         var isPaired = ClipboardSyncService.IsPaired;
-        var odReady = OneDriveService.Current != null;
-        var primary = SyncPolicy.ResolvePrimaryMethod(s, cfg, isPaired, odReady);
-        var backup = SyncPolicy.ResolveBackupMethod(s, cfg, isPaired, odReady);
-        var primaryConfigured = primary == SyncPolicy.MethodLan
-            ? isPaired
-            : SyncPolicy.IsMethodConfigured(primary, s, cfg, isPaired, odReady);
+        var primary = SyncPolicy.ResolvePrimaryMethod(s, isPaired);
+        var relayActive = SyncPolicy.IsRelayActive(s, isPaired);
+        var primaryConfigured = primary == SyncPolicy.MethodLan ? isPaired : relayActive;
 
         // 主同步状态胶囊
         var primaryTitle = SyncPolicy.MethodDisplayName(primary);
@@ -2596,39 +2330,21 @@ public partial class MainWindow : Window
         RelayTitle.Text = primaryTitle;
         RelaySetupButton.Content = primary == SyncPolicy.MethodSelfHosted ? "配置中继地址…" : "一键部署…";
         RelayUrlBox.Visibility = primary == SyncPolicy.MethodSelfHosted ? Visibility.Collapsed : Visibility.Visible;
-        SyncCardWebDav.Visibility = primary == SyncPolicy.MethodWebDav ? Visibility.Visible : Visibility.Collapsed;
-        SyncCardOneDrive.Visibility = primary == SyncPolicy.MethodOneDrive ? Visibility.Visible : Visibility.Collapsed;
         SyncCardLan.Visibility = primary == SyncPolicy.MethodLan ? Visibility.Visible : Visibility.Collapsed;
 
-        // 备用同步折叠行（排除与主同步相同的方式）
-        var prevBind = _isBindingUi;
-        _isBindingUi = true;
-        try
+        SetRowAvailable(SyncNowRow, relayActive);
+        var wasVisible = SyncDevicesRow.IsVisible;
+        SetRowAvailable(SyncDevicesRow, relayActive);
+        var group = (SyncPolicy.RelayAddress(s), s.ClipPairProtected);
+        if (group != _deviceGroup)
         {
-            BackupWebDavRadio.Visibility = primary == SyncPolicy.MethodWebDav ? Visibility.Collapsed : Visibility.Visible;
-            BackupOneDriveRadio.Visibility = primary == SyncPolicy.MethodOneDrive ? Visibility.Collapsed : Visibility.Visible;
-            BackupNoneRadio.IsChecked = backup == SyncPolicy.BackupNone;
-            BackupWebDavRadio.IsChecked = backup == SyncPolicy.BackupWebDav;
-            BackupOneDriveRadio.IsChecked = backup == SyncPolicy.BackupOneDrive;
-            BackupWebDavPanel.Visibility = backup == SyncPolicy.BackupWebDav ? Visibility.Visible : Visibility.Collapsed;
-            BackupOneDrivePanel.Visibility = backup == SyncPolicy.BackupOneDrive ? Visibility.Visible : Visibility.Collapsed;
-
-            var bakConfigured = backup != SyncPolicy.BackupNone && SyncPolicy.IsMethodConfigured(backup, s, cfg, isPaired, odReady);
-            BackupSyncHeaderText.Text = backup == SyncPolicy.BackupNone
-                ? "备用同步：未设置"
-                : $"备用同步：{SyncPolicy.BackupDisplayName(backup)}（{(bakConfigured ? "已配好" : "待填写")}）";
+            _deviceGroup = group;
+            if (wasVisible && SyncDevicesRow.IsVisible) _ = RefreshDeviceCountAsync();
         }
-        finally
-        {
-            _isBindingUi = prevBind;
-        }
-
-        var canCloudBackup = primary != SyncPolicy.MethodLan && primaryConfigured;
-        SetRowAvailable(SyncNowRow, Features.DictSyncAvailable(s, cfg));
         SetRowAvailable(SyncPageClipRow, Features.ClipboardEnabled(s));
         SetRowAvailable(TransferEntryRow, Features.TransferAvailable(s));
         SetRowAvailable(ClipSyncStatusRow, Features.ClipSyncActive(s) || isPaired);
-        CloudBackupSection.Visibility = s.SyncFeatureEnabled && canCloudBackup ? Visibility.Visible : Visibility.Collapsed;
+        CloudBackupSection.Visibility = relayActive ? Visibility.Visible : Visibility.Collapsed;
         RefreshHomeRow();
         RefreshAutoSyncSubRows();
         UpdateRowSeparators();
@@ -2646,8 +2362,6 @@ public partial class MainWindow : Window
         var syncConfigured = ClipboardSyncService.IsPaired
             || !string.IsNullOrWhiteSpace(s.RelayUrl)
             || !string.IsNullOrWhiteSpace(s.SelfHostedRelayUrl)
-            || WebDavService.IsBackupConfigured()
-            || OneDriveService.Current != null
             || s.ClipboardSyncEnabled;
 
         // 先记下「看过了」：中途关掉也不再弹
@@ -2705,53 +2419,6 @@ public partial class MainWindow : Window
         ShowToast(s.FileTransferEnabled ? "已开启文件传输" : "已关闭文件传输");
     }
 
-    private void RefreshOneDriveUi()
-    {
-        var od = OneDriveService.Current;
-        var statusTxt = od != null ? "已登录 " + od.Account : "未登录";
-        var btnTxt = od != null ? "退出登录" : "登录";
-        OneDriveStatusText.Text = statusTxt;
-        OneDriveButton.Content = btnTxt;
-        BakOneDriveStatusText.Text = statusTxt;
-        BakOneDriveBtn.Content = btnTxt;
-        var cid = AppSettingsService.Load().OneDriveClientId ?? "";
-        if (!OneDriveClientIdBox.IsKeyboardFocused) OneDriveClientIdBox.Text = cid;
-    }
-
-    private void OneDriveButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (OneDriveService.Current != null)
-        {
-            if (MessageBox.Show(this, "退出 OneDrive 后，使用 OneDrive 的同步功能将暂停，但其他同步方式不受影响。确定退出？", "退出 OneDrive",
-                    MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
-                OneDriveService.Logout();
-        }
-        else
-        {
-            SaveOneDriveClientId();
-            if (string.IsNullOrWhiteSpace(OneDriveService.ClientId()))
-            {
-                MessageBox.Show(this, "请先在下面填写 OneDrive 应用 ID（在 Azure 注册应用后得到）。", "Ifboard", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-            OneDriveLoginWindow.Run(this);
-        }
-        RefreshOneDriveUi();
-        RefreshSyncFeatureUi();
-        (System.Windows.Application.Current as App)?.RefreshFeatureEntries();
-    }
-
-    private void SaveOneDriveClientId()
-    {
-        var settings = AppSettingsService.Load();
-        var v = OneDriveClientIdBox.Text.Trim();
-        if ((settings.OneDriveClientId ?? "") == v) return;
-        settings.OneDriveClientId = v.Length == 0 ? null : v;
-        AppSettingsService.Save(settings);
-    }
-
-    private void OneDriveClientIdBox_LostFocus(object sender, RoutedEventArgs e) => SaveOneDriveClientId();
-
     private void RefreshRelayUi()
     {
         var settings = AppSettingsService.Load();
@@ -2797,8 +2464,6 @@ public partial class MainWindow : Window
         var fp = ClipboardSyncService.PairingFingerprint();
         var txt = fp != null ? $"已配对 · 指纹 {fp}" : "未配对";
         PairStatusText.Text = txt;
-        PairStatusTextDav.Text = txt;
-        PairStatusTextOd.Text = txt;
         PairStatusTextLan.Text = txt;
         PairShowButton.IsEnabled = fp != null;
     }
@@ -2847,7 +2512,7 @@ public partial class MainWindow : Window
     private async void PairGenerate_Click(object sender, RoutedEventArgs e)
     {
         if (ClipboardSyncService.IsPaired &&
-            MessageBox.Show(this, "旧配对码会立即失效，所有手机都要重新输入新配对码才能继续同步。确定生成？", "生成新配对码",
+            MessageBox.Show(this, "本机将切换到新的同步空间。请只给要保留的设备重新配对，旧空间的数据不会被清除。确定生成？", "生成新配对码",
                 MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK)
             return;
         var code = ClipboardSyncService.GeneratePairing();
@@ -3510,7 +3175,7 @@ public partial class MainWindow : Window
             try
             {
                 SetStatus("正在检查新版本…", isBusy: true, progressPercent: -1);
-                release = await WebDavService.CheckAppReleaseAsync();
+                release = await IfboardSync.CheckAppReleaseAsync();
                 var msg = release?.Summary ?? $"已是最新版本 v{Paths.AppVersion}";
                 AppUpdateInfoText.Text = msg;
                 SetStatus(msg);
@@ -3528,7 +3193,7 @@ public partial class MainWindow : Window
     }
 
     private void OpenGithub_Click(object sender, RoutedEventArgs e) =>
-        OpenExternal(WebDavService.ProjectHomeUrl);
+        OpenExternal(IfboardSync.ProjectHomeUrl);
 
     #endregion
 

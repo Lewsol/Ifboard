@@ -18,24 +18,25 @@ object PrefsBackup {
         "ifb_self_hosted_url", "ifb_clip_pair_v3", "ifb_clip_sync_keys", "ifb_clip_sync_id", "ifb_clip_sync_peers",
         "ifb_clip_sync_pc_addrs", "ifb_clip_sync_last_pc", "ifb_clip_last_ts",
         "ifb_clip_gone", "ifb_clip_stamps",
+        // 已停用的同步方式只在旧配置中保留，不能随备份导出或恢复。
+        "ifb_sync_backup", "ifb_webdav_url", "ifb_webdav_user", "ifb_webdav_dir", "ifb_od_client_id",
         "ifb_webdav_password", "ifb_webdav_password_enc",
         "ifb_od_refresh", "ifb_od_account", "ifb_od_cid_used",
         "ifb_webdav_last", "ifb_sync_last_via", "ifb_sync_last_backup", "ifb_cf_store_migrated",
         "ifb_device_type", "ifb_tablet_split", "ifb_landscape_split", "ifb_glide_default", "ifb_glide_auto"
     )
 
-    /** 用哪种方式同步、地址和账号：要和本机的配对、密码对得上，所以是一整组 */
+    /** 同步方式、地址和开关需与配对信息一起保留。 */
     private val syncKeys = setOf(
-        "ifb_sync_method", "ifb_sync_backup", "ifb_relay_url",
-        "ifb_webdav_url", "ifb_webdav_user", "ifb_webdav_dir", "ifb_od_client_id",
+        "ifb_sync_method", "ifb_relay_url",
         "ifb_feature_sync", "ifb_clip_sync", "ifb_feature_transfer"
     )
 
     /** 本机有其中任何一项，就算设置过同步 */
-    private val syncMarks = setOf("ifb_sync_method", "ifb_relay_url", "ifb_webdav_user", "ifb_od_refresh")
+    private val syncMarks = setOf("ifb_sync_method", "ifb_relay_url", "ifb_self_hosted_url")
 
-    /** 能随备份带走的私有项里，本来就是明文的那几个；配对码和 WebDAV 密码要先解密，另外处理 */
-    val secretKeys = setOf("ifb_self_hosted_url", "ifb_od_refresh", "ifb_od_account", "ifb_od_cid_used")
+    /** 只有中继地址可直接放进加密备份，配对码需先解密。 */
+    val secretKeys = setOf("ifb_self_hosted_url")
 
     /** 连同步也换成备份里的时，本机还要留着自己的：设备号不能和原来那台一样，其余和这台的屏幕有关 */
     private val deviceKeys = setOf(
@@ -81,7 +82,7 @@ object PrefsBackup {
 
     /**
      * 备份里的设置 + 本机自己的私有项。
-     * [sync] 不为空时，配对、登录和同步方式整组换成备份里的（[sync] 是其中加密过的那几项），本机只留设备号这些。
+     * [sync] 不为空时，配对和同步方式整组换成备份里的（[sync] 是其中加密过的那几项），本机只留设备号这些。
      * [dropSync]：本机现在的同步方式是上次恢复带来的，换回去时不留
      */
     fun merge(backup: ByteArray, local: ByteArray?, sync: Map<String, String>? = null, dropSync: Boolean = false): ByteArray {
@@ -95,7 +96,7 @@ object PrefsBackup {
         }
         if (local != null) {
             val mine = parse(local).items()
-            // 本机设置过同步就整组留本机的，否则地址会丢，或者账号和密码对不上；没设置过才用备份里的
+            // 本机设置过同步就整组留本机的，避免地址与配对不一致；没设置过才用备份里的
             val keepSync = !dropSync && mine.any(::marksSync)
             if (keepSync) doc.items().filter { it.getAttribute("name") in syncKeys }
                 .forEach { doc.documentElement.removeChild(it) }

@@ -15,10 +15,6 @@ public sealed partial class ClipboardSyncService
     private volatile bool _gonePending;
     /// <summary>中转替本机留着的最后一条</summary>
     private string? _relayLastHash;
-    /// <summary>WebDAV 上本机那份里有哪些内容</summary>
-    private volatile string[] _davHashes = [];
-    /// <summary>本机传上 OneDrive 的：编号 → 哈希</summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _cloudPuts = new();
 
     private static string GonePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ifboard", "clip-gone.dat");
@@ -26,7 +22,7 @@ public sealed partial class ClipboardSyncService
     // 验证码这么短的内容，光有哈希也能试出来，所以存盘时加密
     private static string? LoadGone()
     {
-        try { return Encoding.UTF8.GetString(WebDavService.DpapiUnprotect(File.ReadAllBytes(GonePath))); }
+        try { return Encoding.UTF8.GetString(IfboardSync.DpapiUnprotect(File.ReadAllBytes(GonePath))); }
         catch { return null; }
     }
 
@@ -35,7 +31,7 @@ public sealed partial class ClipboardSyncService
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(GonePath)!);
-            File.WriteAllBytes(GonePath, WebDavService.DpapiProtect(Encoding.UTF8.GetBytes(s)));
+            File.WriteAllBytes(GonePath, IfboardSync.DpapiProtect(Encoding.UTF8.GetBytes(s)));
         }
         catch
         {
@@ -151,13 +147,6 @@ public sealed partial class ClipboardSyncService
                 catch (Exception e) when (e is not OperationCanceledException) { Log("gone send failed " + e.GetType().Name); }
             }
             var relayed = !relay || await RelaySendGoneAsync();
-            bool Hit(string h) => list.Any(g => g.Hash == ClipGone.Key(h));
-            if (CloudReady)
-            {
-                await CloudEraseAsync(_cloudPuts.Where(kv => Hit(kv.Value)).Select(kv => kv.Key).ToHashSet());
-                if (OfflineWithoutRelay(relayed, except?.DeviceId)) await CloudPutGoneAsync();
-            }
-            if (_http != null && (_davHashes.Any(Hit) || PhoneAwayWithoutRelay(relayed))) ScheduleDavPut(null);
             Log($"erased {list.Count}, relay={relayed}");
         }
         catch (Exception e)
@@ -184,42 +173,12 @@ public sealed partial class ClipboardSyncService
             ws.Abort();
             return false;
         }
+        RecordRelaySync();
         _gonePending = false;
         _relayLastHash = null;
         // 中转只留最后一条：正在用的文字补回去，晚上线的设备才拿得到（里面也带着删除的消息）
         if (_latest is { Hist: false } text && text.Data.Length <= 64 * 1024 && NowMs() - text.Ts < (long)CatchUpWindow.TotalMilliseconds)
             await RelaySendOneAsync(ws, pongs, text);
         return true;
-    }
-
-    private async Task CloudPutGoneAsync()
-    {
-        if (OneDriveService.Current is not { } od) return;
-        try
-        {
-            var m = ClipMessage.Of("gone", [new("ts", NowMs()), new("from", _deviceId), new("name", DeviceName), new("gone", Gone.Encode())]);
-            await od.UploadAsync("ev/" + EventName(NowMs(), _deviceId, NewId()), ClipSyncCrypto.Seal(_keys.Enc, m.Encode()), _cts.Token);
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            Log("cloud gone failed " + Err(e));
-        }
-    }
-
-    /// <summary>本机传上 OneDrive 的那份也删掉，不等它过期</summary>
-    private async Task CloudEraseAsync(HashSet<string> ids)
-    {
-        if (ids.Count == 0 || OneDriveService.Current is not { } od) return;
-        try
-        {
-            foreach (var ev in await od.ListAsync("ev", _cts.Token))
-                if (ev.Name.EndsWith(".ifb", StringComparison.Ordinal) && ids.Contains(ev.Name[..^4][(ev.Name[..^4].LastIndexOf('_') + 1)..]))
-                    await od.DeleteAsync(ev.Id, _cts.Token);
-            foreach (var id in ids) _cloudPuts.TryRemove(id, out _);
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            Log("cloud erase failed " + Err(e));
-        }
     }
 }

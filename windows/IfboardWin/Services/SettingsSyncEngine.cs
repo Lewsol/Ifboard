@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace IfboardWin.Services;
 
 /// <summary>
-/// 个人 Rime 设置与自定义短语的 WebDAV 双向同步引擎（按平台隔离 + 共享短语）。
+/// 个人 Rime 设置与自定义短语的双向同步引擎（按平台隔离 + 共享短语）。
 /// 与 Android 端 SettingsSync.kt 共用同一套云端目录结构（_settings/）与 meta.json 协议。
 /// </summary>
 public static class SettingsSyncEngine
@@ -126,7 +126,7 @@ public static class SettingsSyncEngine
 
     /// <summary>用户故意清空的词表（写着「已清空」），和刚装好时只有说明文字的空表不同</summary>
     public static bool IsCleared(string fileName, byte[] bytes) =>
-        WebDavService.LightFiles.Contains(fileName) && CompletionsService.IsCleared(StripBomUtf8(bytes));
+        IfboardSync.LightFiles.Contains(fileName) && CompletionsService.IsCleared(StripBomUtf8(bytes));
 
     public static bool IsPublicDefault(string fileName, byte[] bytes)
     {
@@ -218,7 +218,7 @@ public static class SettingsSyncEngine
     /// <summary>一行一条的词表（补全词条、屏蔽表）两台设备都改过时按行合并，不整份取舍</summary>
     internal static bool ShouldMerge(string fileName, byte[]? local, byte[]? remote, LocalSyncRecord? lastSync)
     {
-        if (!WebDavService.LightFiles.Contains(fileName) || local == null || remote == null) return false;
+        if (!IfboardSync.LightFiles.Contains(fileName) || local == null || remote == null) return false;
         // 一边是用户清空的：只去掉清空时已经有的词，另一边后来新加的留下。新装、还没有词的不算清空
         bool Counts(byte[] b) => !IsEffectivelyEmpty(fileName, b) || (lastSync != null && IsCleared(fileName, b));
         if (!Counts(local) || !Counts(remote)) return false;
@@ -597,7 +597,7 @@ public static class SettingsSyncEngine
                         }
                     }
 
-                    if (WebDavService.LightFiles.Contains(fileName) && File.Exists(localPath))
+                    if (IfboardSync.LightFiles.Contains(fileName) && File.Exists(localPath))
                     {
                         try
                         {

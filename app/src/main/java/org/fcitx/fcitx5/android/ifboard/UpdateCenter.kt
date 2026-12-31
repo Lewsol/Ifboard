@@ -618,7 +618,7 @@ object UpdateCenter {
 
         override fun currentVersion(): String {
             if (!Features.syncEnabled) return "已关闭"
-            if (!IfboardSync.configured(ctx)) return "未配置"
+            if (!IfboardSync.configured()) return "未配置"
             val via = IfboardSync.lastVia(ctx)
             return if (via.isNotBlank()) "上次经 $via" else "已配置"
         }
@@ -632,7 +632,7 @@ object UpdateCenter {
                     detail = "同步总开关已关闭，已跳过"
                 )
             }
-            if (!IfboardSync.configured(ctx)) {
+            if (!IfboardSync.configured()) {
                 return CheckResult(
                     status = CheckStatus.SKIPPED,
                     currentVersion = cur,

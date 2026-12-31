@@ -6,6 +6,7 @@ package org.fcitx.fcitx5.android.ifboard
 
 import android.content.Context
 import android.os.Build
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.data.UserDataManager
 import timber.log.Timber
@@ -35,13 +36,13 @@ object CloudBackup {
 
     private fun prefix() = "android-" + Build.MODEL.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').take(24) + "-"
 
-    fun available(ctx: Context): Boolean = Features.syncEnabled && IfboardSync.configured(ctx)
+    fun available(): Boolean = Features.syncEnabled && IfboardSync.configured()
 
-    private fun store(ctx: Context) = IfboardSync.backupStore(ctx) ?: error("还没有设置能存备份的同步方式")
+    private fun store() = IfboardSync.backupStore() ?: error("还没有设置能存备份的同步方式")
 
     /** 返回存到了哪里。[secrets] 见 [UserDataManager.export] */
-    suspend fun save(ctx: Context, secrets: ByteArray? = null): String = withContext(org.fcitx.fcitx5.android.ifboard.clipsync.OneDriveStore.io()) {
-        val (via, base, store) = store(ctx)
+    suspend fun save(ctx: Context, secrets: ByteArray? = null): String = withContext(Dispatchers.IO) {
+        val (via, base, store) = store()
         val tmp = File.createTempFile("ifb-backup", ".zip", ctx.cacheDir)
         try {
             tmp.outputStream().use { UserDataManager.export(it, cloud = true, secrets = secrets).getOrThrow() }
@@ -59,14 +60,14 @@ object CloudBackup {
     }
 
     /** 从新到旧，只列安卓的（别的平台的备份格式不同） */
-    suspend fun list(ctx: Context): List<Item> = withContext(org.fcitx.fcitx5.android.ifboard.clipsync.OneDriveStore.io()) {
-        val (_, base, store) = store(ctx)
+    suspend fun list(): List<Item> = withContext(Dispatchers.IO) {
+        val (_, base, store) = store()
         store.list("$base/$DIR").filter { it.startsWith("android-") && it.endsWith(".zip") }
             .map { Item(it) }.sortedByDescending { it.name.removeSuffix(".zip").split('-').takeLast(2).joinToString("-") }
     }
 
-    suspend fun load(ctx: Context, item: Item): ByteArray = withContext(org.fcitx.fcitx5.android.ifboard.clipsync.OneDriveStore.io()) {
-        val (_, base, store) = store(ctx)
+    suspend fun load(item: Item): ByteArray = withContext(Dispatchers.IO) {
+        val (_, base, store) = store()
         store.getWithMeta("$base/$DIR/${item.name}")?.bytes ?: error("云端已经没有这份备份了")
     }
 }

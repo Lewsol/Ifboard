@@ -33,19 +33,6 @@ object ClipboardSyncBarState {
         val statusText: String
     )
 
-    /** 按纯内存字段推断当前主同步方式（不触碰 WebDavSecret / Keystore） */
-    fun inferMethodNoDecrypt(
-        savedMethodKey: String?,
-        relayUrlFilled: Boolean,
-        webdavUserFilled: Boolean,
-        oneDriveLoggedIn: Boolean
-    ): SyncPlan.Method = SyncPlan.Method.of(savedMethodKey) ?: when {
-        relayUrlFilled -> SyncPlan.Method.Cloudflare
-        webdavUserFilled -> SyncPlan.Method.WebDav
-        oneDriveLoggedIn -> SyncPlan.Method.OneDrive
-        else -> SyncPlan.Method.Lan
-    }
-
     fun render(s: Snapshot): Display {
         if (!s.syncFeatureEnabled || !s.panelSyncEnabled) {
             return Display(
@@ -106,13 +93,11 @@ object ClipboardSyncBarState {
         }
         val standby = when (s.configuredMethod) {
             SyncPlan.Method.Cloudflare, SyncPlan.Method.SelfHosted -> "${s.configuredMethod.label} 待机"
-            SyncPlan.Method.WebDav -> "WebDAV"
-            SyncPlan.Method.OneDrive -> "OneDrive"
             SyncPlan.Method.Lan -> "局域网未连接"
         }
         return Display(
             visible = true,
-            active = s.configuredMethod == SyncPlan.Method.WebDav || s.configuredMethod == SyncPlan.Method.OneDrive,
+            active = false,
             statusText = standby
         )
     }

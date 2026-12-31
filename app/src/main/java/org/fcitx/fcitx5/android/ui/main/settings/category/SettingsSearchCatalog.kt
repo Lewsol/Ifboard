@@ -268,7 +268,7 @@ object SettingsSearchCatalog {
             title = "同步设置向导",
             subtitle = "一步步连好手机、电脑和平板",
             targetKey = "ifb_sync_wizard",
-            keywords = "同步 向导 引导 配置 教程 cloudflare webdav onedrive wizard setup tb xd"
+            keywords = "同步 向导 引导 配置 教程 cloudflare wizard setup tb xd"
         ),
         SearchableSettingItem(
             id = "sync_feature_transfer",
@@ -1735,16 +1735,16 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "sync_method",
             category = SettingsCategory.Sync,
-            sectionTitle = "主同步",
+            sectionTitle = "同步方式",
             title = "更换同步方式",
-            subtitle = "Cloudflare、自建中继服务器、WebDAV、OneDrive 或同一个 Wi-Fi",
+            subtitle = "Cloudflare、自建中继服务器 或同一个 Wi-Fi",
             targetKey = SyncPlan.PREF_METHOD,
-            keywords = "同步方式 主同步 cloudflare webdav onedrive 局域网 wifi 更换 tbfs"
+            keywords = "同步方式 主同步 cloudflare 局域网 wifi 更换 tbfs"
         ),
         SearchableSettingItem(
             id = "sync_clip_pairing",
             category = SettingsCategory.Sync,
-            sectionTitle = "主同步",
+            sectionTitle = "同步方式",
             title = "配对码",
             subtitle = "几台设备用同一个配对码就能互通",
             targetKey = "ifb_clip_pairing",
@@ -1753,47 +1753,20 @@ object SettingsSearchCatalog {
         SearchableSettingItem(
             id = "sync_relay_url",
             category = SettingsCategory.Sync,
-            sectionTitle = "主同步",
+            sectionTitle = "同步方式",
             title = "中继服务器地址",
             subtitle = "不在同一个 Wi-Fi 也能马上同步",
             targetKey = ClipSync.PREF_RELAY_URL,
             keywords = "云中转 中转 自建中继服务器 cloudflare workers relay 外网 跨网络 实时 yzz zz"
         ),
         SearchableSettingItem(
-            id = "sync_webdav_account",
+            id = "sync_devices",
             category = SettingsCategory.Sync,
-            sectionTitle = "主同步",
-            title = "WebDAV 服务器和账号",
-            subtitle = "Koofr、坚果云、Nextcloud、群晖或自己搭的服务器",
-            targetKey = "ifb_webdav_user",
-            keywords = "webdav koofr 坚果云 网盘 nextcloud 群晖 自建 服务器 地址 账号 密码 文件夹 jgy wp zh mm"
-        ),
-        SearchableSettingItem(
-            id = "sync_webdav_test",
-            category = SettingsCategory.Sync,
-            sectionTitle = "主同步",
-            title = "测试 WebDAV 连接",
-            subtitle = "检查账号密码对不对",
-            targetKey = "ifb_webdav_test",
-            keywords = "测试连接 验证 webdav test connection cslj"
-        ),
-        SearchableSettingItem(
-            id = "sync_onedrive",
-            category = SettingsCategory.Sync,
-            sectionTitle = "主同步",
-            title = "OneDrive 账号",
-            subtitle = "登录或退出微软账号",
-            targetKey = "ifb_sync_onedrive",
-            keywords = "onedrive 微软 云 跨网络 外网 中转 登录 microsoft"
-        ),
-        SearchableSettingItem(
-            id = "sync_backup",
-            category = SettingsCategory.Sync,
-            sectionTitle = "主同步",
-            title = "备用同步",
-            subtitle = "主同步连不上时改走这里",
-            targetKey = SyncPlan.PREF_BACKUP,
-            keywords = "备用 备份 同步 webdav onedrive backup bytb"
+            sectionTitle = "状态",
+            title = "同步设备",
+            subtitle = "查看设备数量和最近同步时间，改名或清理旧设备",
+            targetKey = "ifb_sync_devices",
+            keywords = "管理设备 设备列表 重命名 清理 同步时间 设备数量 devices tbsb"
         ),
         SearchableSettingItem(
             id = "sync_auto",
@@ -2524,8 +2497,7 @@ object SettingsSearchCatalog {
         ClipSync.PREF_SHOTS, org.fcitx.fcitx5.android.ifboard.clipsync.PinSync.PREF_ON, "ifb_clip_tiles" ->
             Features.clipSyncAvailable && ClipSync.isEnabled()
         ClipSync.PREF_RELAY_URL -> syncReady && SyncPlan.method().isRelay
-        "ifb_webdav_user", "ifb_webdav_test" -> syncReady && SyncPlan.method() == SyncPlan.Method.WebDav
-        "ifb_sync_onedrive" -> syncReady && SyncPlan.method() == SyncPlan.Method.OneDrive
+        "ifb_sync_devices" -> Features.dictSyncAvailable
         SyncPlan.PREF_AUTO_INTERVAL, SyncPlan.PREF_AUTO_WIFI -> Features.dictSyncAvailable &&
             androidx.preference.PreferenceManager.getDefaultSharedPreferences(org.fcitx.fcitx5.android.FcitxApplication.getInstance())
                 .getBoolean(SyncPlan.PREF_AUTO, true)
@@ -2535,7 +2507,7 @@ object SettingsSearchCatalog {
         "ifb_sync_wizard" -> Features.syncEnabled
         "ifb_dict_custom_phrase" ->
             org.fcitx.fcitx5.android.ifboard.FcitxChineseData.installed(org.fcitx.fcitx5.android.FcitxApplication.getInstance())
-        "ifb_clip_pairing", SyncPlan.PREF_METHOD, SyncPlan.PREF_BACKUP, Features.PREF_TRANSFER -> syncReady
+        "ifb_clip_pairing", SyncPlan.PREF_METHOD, Features.PREF_TRANSFER -> syncReady
         else -> true
     }
 

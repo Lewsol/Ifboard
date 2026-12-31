@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.IO;
 using System.Net.WebSockets;
 using System.Text;
@@ -7,7 +6,7 @@ namespace IfboardWin.Services;
 
 /// <summary>
 /// Cloudflare 中转（仓库 cloudflare/relay）：电脑常驻一条 WebSocket，按配对码派生的房间号与其他设备互通。
-/// 只收发密文（ClipSyncCrypto.Seal(Enc, …)，与 WebDAV 中转同一个信封），中转看不到内容。
+/// 只收发密文，中转看不到内容。
 ///   wss://&lt;中转地址&gt;/v1/&lt;room&gt;?dev=&lt;设备号&gt;
 ///   二进制帧 = 一条加密消息；连上后先补发各设备的最后一条，然后发文本 "replayed"；文本 "ping" → "pong" 保活。
 /// 与局域网同时发送，各设备按 id 去重。
@@ -19,10 +18,10 @@ public sealed partial class ClipboardSyncService
     private static readonly TimeSpan RelayDead = TimeSpan.FromSeconds(120);
 
     private ClientWebSocket? _relayWs;
-    private string? _relayBase;
     private PongWaiter _relayPongs = new();
     /// <summary>设置了云中转：发不出去的要留着补发</summary>
-    private bool _relayWanted;
+    private string? _relayBase;
+    private bool _relayWanted => _relayBase != null;
     /// <summary>连上而且别的设备留下的内容都收完了：可以补发</summary>
     private volatile bool _relayReady;
     private readonly SemaphoreSlim _relaySendLock = new(1, 1);
@@ -40,65 +39,41 @@ public sealed partial class ClipboardSyncService
 
     public static bool RelayConnected => Current?._relayWs?.State == WebSocketState.Open;
 
-    /// <summary>经中转发来过内容的设备（说明它装了支持中转的版本并填了地址）：中转送达时不必再为它写网盘</summary>
-    private readonly ConcurrentDictionary<string, byte> _relayDevices = new(LoadRelayDevices().Select(d => new KeyValuePair<string, byte>(d, 0)));
+    private long _lastCardReadMs;
+    private long _lastCardWriteMs;
 
-    private static string RelayDevicesPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ifboard", "relay-devices.txt");
-
-    private static IEnumerable<string> LoadRelayDevices()
+    // 只在中继确认收发成功后更新名片。频繁复制时最多每半小时写一次。
+    internal void RecordRelaySync()
     {
-        try { return File.ReadAllLines(RelayDevicesPath).Where(l => l.Length > 0).ToArray(); }
-        catch { return []; }
+        if (_relayBase is not { } endpoint) return;
+        var now = NowMs();
+        var last = Interlocked.Read(ref _lastCardWriteMs);
+        if (now - last < 30 * 60_000L || Interlocked.CompareExchange(ref _lastCardWriteMs, now, last) != last) return;
+
+        _ = Task.Run(async () =>
+        {
+            using var store = CloudStore.FromRelay(endpoint, _keys, _deviceId);
+            if (!await SyncDevices.RecordAsync(store, _cts.Token))
+                Interlocked.CompareExchange(ref _lastCardWriteMs, 0, now);
+        });
     }
 
-    private static long _lastCardReadMs;
-
-    private static string CardStampPath => Path.Combine(Paths.IfboardDataDir, "device-card.txt");
-
-    /// <summary>
-    /// 在 Cloudflare 文件存储里放一张本机的「设备名片」（和其他文件一样加密）：
-    /// 只走云中转、从没在局域网连上过电脑的手机靠它知道电脑的设备号，才能跨网络把文件发过来。
-    /// 内容没变时一周才重写一次。名片目录以下划线开头，词库同步会跳过它。
-    /// </summary>
-    private async Task PublishDeviceCardAsync(string baseUrl)
+    private async Task ReadDeviceCardsAsync()
     {
         var learned = false;
         try
         {
             using var store = CloudStore.TryCreate();
             if (store == null) return;
-            var json = System.Text.Json.JsonSerializer.Serialize(new { id = _deviceId, name = DeviceName, plat = "windows", hub = true });
-            var stamp = CloudStore.Sha256Hex(Encoding.UTF8.GetBytes(baseUrl + _keys.Room + json));
-            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var lines = File.Exists(CardStampPath) ? File.ReadAllLines(CardStampPath) : [];
-            var fresh = lines.Length >= 2 && lines[0] == stamp && long.TryParse(lines[1], out var t) && now - t < 7L * 24 * 3600 * 1000;
-            if (!fresh)
-            {
-                await store.PutAsync($"_devices/{_deviceId}.json", Encoding.UTF8.GetBytes(json), "application/json", _cts.Token);
-                Directory.CreateDirectory(Paths.IfboardDataDir);
-                File.WriteAllLines(CardStampPath, [stamp, now.ToString()]);
-                Log("device card published");
-            }
             // 读回只走云中转的手机的名片：传输窗口里才能选到它们
-            if (fresh && now - Interlocked.Read(ref _lastCardReadMs) < 30L * 60 * 1000) return;
+            var now = NowMs();
+            if (now - Interlocked.Read(ref _lastCardReadMs) < 30L * 60 * 1000) return;
             Interlocked.Exchange(ref _lastCardReadMs, now);
-            foreach (var name in await store.ListNamesAsync("_devices", _cts.Token))
+            foreach (var device in await SyncDevices.ListAsync(store, store.DeviceId, DeviceName, _cts.Token, discoverOnly: true))
             {
-                if (!name.EndsWith(".json", StringComparison.Ordinal)) continue;
-                var id = name[..^5];
-                if (id == _deviceId || DeviceRegistry.NameOf(id) != null) continue;
-                var blob = await store.GetWithMetaAsync($"_devices/{name}", _cts.Token);
-                if (blob == null) continue;
-                using var doc = System.Text.Json.JsonDocument.Parse(blob.Bytes);
-                var r = doc.RootElement;
-                if (!r.TryGetProperty("id", out var idEl) || idEl.GetString() != id) continue;
-                var plat = r.TryGetProperty("plat", out var p) ? p.GetString() ?? "android" : "android";
-                if (plat == "windows") continue; // 电脑之间不互传
-                var devName = r.TryGetProperty("name", out var n) ? n.GetString() ?? "手机" : "手机";
-                DeviceRegistry.Upsert(id, devName, plat);
+                if (device.IsSelf || device.Platform == "windows") continue;
+                DeviceRegistry.Upsert(device.Id, device.Name, device.Platform);
                 learned = true;
-                Log($"device card: learned {plat} device");
             }
         }
         catch (Exception e)
@@ -113,41 +88,11 @@ public sealed partial class ClipboardSyncService
     /// <summary>打开传输窗口时马上读一次名片：刚经中转加入的手机不用等到下次定时读取才选得到</summary>
     public static void RefreshDeviceCards()
     {
-        if (Current is not { _relayBase: { } baseUrl, _relayWs.State: WebSocketState.Open } svc) return;
+        if (Current is not { _relayWs.State: WebSocketState.Open } svc) return;
         var now = NowMs();
         if (now - Interlocked.Exchange(ref _lastCardRefreshMs, now) < 5_000) return;
-        Interlocked.Exchange(ref _lastCardReadMs, 0);
-        _ = Task.Run(() => svc.PublishDeviceCardAsync(baseUrl));
-    }
-
-    private void MarkRelayDevice(string? dev)
-    {
-        if (string.IsNullOrEmpty(dev) || dev == _deviceId || !_relayDevices.TryAdd(dev, 0)) return;
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(RelayDevicesPath)!);
-            File.WriteAllLines(RelayDevicesPath, _relayDevices.Keys);
-        }
-        catch
-        {
-            // 只影响是否多写一份网盘
-        }
-    }
-
-    /// <summary>这台设备能经中转收到（中转连着、它用过中转）：relayed = 这条刚经中转发出成功</summary>
-    private bool CoveredByRelay(string dev, bool relayed) => relayed && _relayDevices.ContainsKey(dev);
-
-    /// <summary>有「不在局域网」且收不到中转的手机：需要经 WebDAV 送过去</summary>
-    private bool PhoneAwayWithoutRelay(bool relayed) => _awayMarkUtc.Any(kv =>
-        !CoveredByRelay(kv.Key, relayed) &&
-        kv.Value.UtcDateTime > (_lanContactUtc.TryGetValue(kv.Key, out var t) ? t : DateTime.MinValue));
-
-    /// <summary>名册里 3 天内出现过、此刻不在局域网、也收不到中转的设备：需要经 OneDrive 送过去</summary>
-    private bool OfflineWithoutRelay(bool relayed, string? exclude = null)
-    {
-        var cutoff = NowMs() - (long)TimeSpan.FromDays(3).TotalMilliseconds;
-        return DeviceRegistry.All().Any(d => d.Id != _deviceId && d.Id != exclude && !IsOnline(d.Id) &&
-                                             d.LastSeenMs >= cutoff && !CoveredByRelay(d.Id, relayed));
+        Interlocked.Exchange(ref svc._lastCardReadMs, 0);
+        _ = Task.Run(svc.ReadDeviceCardsAsync);
     }
 
     /// <summary>用户填的地址（https://… 或 wss://…，可省略协议）→ 规范化的 wss 基址；不合法返回 null</summary>
@@ -177,7 +122,7 @@ public sealed partial class ClipboardSyncService
         if (!SyncPolicy.IsRelayActive(settings)) return;
         var b = NormalizeRelayUrl(SyncPolicy.RelayAddress(settings));
         if (b == null) return;
-        _relayWanted = true;
+        _relayBase = b;
         _ = Task.Run(() => RelayLoopAsync(b));
     }
 
@@ -201,11 +146,9 @@ public sealed partial class ClipboardSyncService
                 _relayReady = false;
                 _relayPongs = pongs;
                 _relayWs = ws;
-                _relayBase = baseUrl;
                 backoff = TimeSpan.FromSeconds(2);
                 Log("relay connected");
                 KickCf(force: true);
-                _ = Task.Run(() => PublishDeviceCardAsync(baseUrl));
                 if (_sessions.IsEmpty) SetStatus($"已连接云中转（钥匙 {_keys.Fingerprint}）");
                 var lastRecv = DateTime.UtcNow;
                 _ = Task.Run(async () =>
@@ -250,6 +193,8 @@ public sealed partial class ClipboardSyncService
                         {
                             replaying = false;
                             _relayReady = true;
+                            RecordRelaySync();
+                            _ = Task.Run(ReadDeviceCardsAsync);
                             if (_gonePending) _ = Task.Run(RelaySendGoneAsync);
                             _ = Task.Run(() => FlushOutboxAsync()); // 不能在这里等：送达的应答要靠这个循环读
                         }
@@ -374,7 +319,11 @@ public sealed partial class ClipboardSyncService
         try
         {
             var ok = await pong.WaitAsync(TimeSpan.FromMilliseconds(8_000 + item.Data.Length / 50), _cts.Token);
-            if (ok) _relayLastHash = HashOf(item);
+            if (ok)
+            {
+                _relayLastHash = HashOf(item);
+                RecordRelaySync();
+            }
             if (ok) Log($"sent via relay {item.Mime} {item.Data.Length}B");
             return ok;
         }
@@ -390,9 +339,6 @@ public sealed partial class ClipboardSyncService
 
     private readonly ClipOutbox<ClipItem> _outbox = new(i => i.Ts);
     private readonly SemaphoreSlim _flushLock = new(1, 1);
-
-    /// <summary>最近一条传上 OneDrive 的编号：补发时不重复上传</summary>
-    private string? _cloudPutId;
 
     /// <summary>留着，过一会儿再试</summary>
     private void KeepForRetry(ClipItem item)
@@ -425,14 +371,9 @@ public sealed partial class ClipboardSyncService
         if (_outbox.IsEmpty || !Features.ClipSyncActive() || !await _flushLock.WaitAsync(0)) return;
         try
         {
-            if (_outbox.Take(Interlocked.Read(ref _lastClipTs), NowMs(), due) == null) return;
-            if (CloudReady) await CloudPollAsync();
-            if (_outbox.Take(Interlocked.Read(ref _lastClipTs), NowMs()) is not { } item) return;
+            if (_outbox.Take(Interlocked.Read(ref _lastClipTs), NowMs(), due) is not { } item) return;
             Log($"resend pending {item.Mime} {item.Data.Length}B");
             var relayed = await RelayOrKeepAsync(item);
-            if (CloudReady && _cloudPutId != item.Id && OfflineWithoutRelay(relayed) && !await CloudPutClipAsync(item))
-                KeepForRetry(item);
-            else if (!_relayWanted) _outbox.Delivered(item);
             if (relayed) SetStatus("刚才没发出去的，已通过云中转补发");
         }
         catch (Exception e)
@@ -452,7 +393,6 @@ public sealed partial class ClipboardSyncService
         if (m == null || m.Str("from") == _deviceId) return;
         NoteGone(m, viaRelay: true);
         if (m.Op is not ("clip" or "hist")) return;
-        MarkRelayDevice(m.Str("from"));
         var ts = m.Long("ts");
         if (NowMs() - ts > (long)CatchUpWindow.TotalMilliseconds) return;
         // 刚连上时补发的是各设备的「最后一条」：比本机剪贴板旧就不要盖掉

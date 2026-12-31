@@ -27,7 +27,7 @@ public sealed class CloudXfer
     public const int Chunk = 4 * 1024 * 1024;
     public const int MaxChunks = 25;
 
-    /// <summary>单个文件上限（与中转一致）；更大的走 OneDrive / WebDAV</summary>
+    /// <summary>单个文件上限（与中转一致）</summary>
     public const long MaxFile = (long)Chunk * MaxChunks;
 
     private static readonly byte[] AadManifest = "IFBX0"u8.ToArray();
@@ -47,7 +47,7 @@ public sealed class CloudXfer
     /// <summary>不必重试的错误（鉴权失败、请求被拒）</summary>
     public class NoRetryException(string message) : IOException(message);
 
-    /// <summary>中转拒绝（空间满、文件过大）：调用方应回落到 OneDrive / WebDAV</summary>
+    /// <summary>中转拒绝（空间满、文件过大）</summary>
     public sealed class RejectedException(string message) : NoRetryException(message);
 
     private sealed class RetryableException(HttpStatusCode code) : IOException("HTTP " + (int)code);

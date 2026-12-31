@@ -32,7 +32,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
-import org.fcitx.fcitx5.android.ifboard.SyncPlan
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 
 /** 一次收发的进度（发出 / 收到），由 [ClipSync] 在主线程推给传输页 */
@@ -62,7 +61,6 @@ class TransferActivity : AppCompatActivity() {
     private lateinit var selfRow: TextView
     private lateinit var bgRow: TextView
     private lateinit var batteryRow: TextView
-    private lateinit var cloudRow: TextView
 
     private var selectedId: String? = null
     private val staged = mutableListOf<Uri>()
@@ -124,9 +122,6 @@ class TransferActivity : AppCompatActivity() {
             BackgroundSync.requestBatteryUnrestricted(this)
         }.apply { setTextColor(p.amber) }
         content.addView(batteryRow, lp(bottom = 6f))
-        // 跨网络同步：OneDrive 登录 / 退出
-        cloudRow = linkRow("") { onCloudRowClick() }
-        content.addView(cloudRow, lp(bottom = 6f))
         content.addView(linkRow("立即同步剪贴板（以防自动同步漏掉）") {
             statusText.text = "正在同步…"
             lifecycleScope.launch { statusText.text = ClipSync.syncNow() }
@@ -165,7 +160,6 @@ class TransferActivity : AppCompatActivity() {
         super.onResume()
         ClipSync.startBackgroundLoop()
         renderBackground()
-        renderCloud()
         ClipSync.onPeersChanged = { renderDevices() }
         ClipSync.onXfer = { onXfer(it) }
         if (!ClipSync.isEnabled()) {
@@ -182,8 +176,7 @@ class TransferActivity : AppCompatActivity() {
             statusText.text = if (ok) "已连上 ${ClipSync.connectedHubName() ?: "电脑"}。本页打开时保持连接，电脑排队的文件会自动收下。"
             else if (ClipSync.pcTooOld) "找到了电脑，但电脑上的 Ifboard 版本太旧（新版改用配对码加密，旧版无法互通）：请把电脑端升级到 1.3.7 或更新，再在电脑上「剪贴板同步配对」里生成配对码，输入到本机。"
             else if (ClipSync.cloudAccess() != null) "没连上电脑（不在同一网络）：剪贴板和文件经云中转加密收发，对方在线时几秒内送达。"
-            else if (SyncPlan.oneDriveOn()) "没连上电脑（不在同一网络）：剪贴板和文件经 OneDrive 加密收发，约 20 秒内送达。"
-            else "没连上电脑：请确认手机和电脑在同一网络、电脑上的 Ifboard 已开启剪贴板同步。登录 OneDrive 后不在同一网络也能收发。"
+            else "没连上电脑，请确认两台设备在同一网络，或在「同步与传输」里设置中继。"
             renderDevices()
         }
     }
@@ -201,94 +194,6 @@ class TransferActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------ devices
-
-    private fun renderCloud() {
-        cloudRow.text = if (SyncPlan.oneDriveOn())
-            "跨网络同步（OneDrive）：已登录 ${CloudDrive.account() ?: ""} · 点此退出"
-        else if (CloudDrive.isLoggedIn()) "跨网络同步（OneDrive）：已登录，没有启用 · 点此设为备用"
-        else "跨网络同步（OneDrive）：未登录 · 点此登录（不在同一网络时也能收发）"
-    }
-
-    private fun onCloudRowClick() {
-        if (SyncPlan.oneDriveOn()) {
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("退出 OneDrive？")
-                .setMessage("退出后，不在同一网络时剪贴板改回 WebDAV 中转，文件不能跨网络发送。")
-                .setPositiveButton("退出") { _, _ -> CloudDrive.logout(); renderCloud() }
-                .setNegativeButton("取消", null)
-                .show()
-            return
-        }
-        if (CloudDrive.isLoggedIn()) {
-            SyncPlan.setBackup(SyncPlan.Method.OneDrive)
-            renderCloud()
-            return
-        }
-        if (CloudDrive.clientId().isEmpty()) {
-            val input = android.widget.EditText(this).apply { setSingleLine(); hint = "应用（客户端）ID" }
-            val box = FrameLayout(this).apply { setPadding(dp(22f), dp(8f), dp(22f), 0); addView(input) }
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("填写 OneDrive 应用 ID")
-                .setMessage("在 Azure 注册应用后得到的「应用程序(客户端) ID」，与电脑端填的相同。")
-                .setView(box)
-                .setPositiveButton("下一步") { _, _ ->
-                    val v = input.text.toString().trim()
-                    if (v.isNotEmpty()) {
-                        androidx.preference.PreferenceManager.getDefaultSharedPreferences(this).edit()
-                            .putString(CloudDrive.PREF_CLIENT_ID, v).apply()
-                        startCloudLogin()
-                    }
-                }
-                .setNegativeButton("取消", null)
-                .show()
-            return
-        }
-        startCloudLogin()
-    }
-
-    private fun startCloudLogin() {
-        val msg = TextView(this).apply {
-            textSize = 14f
-            setTextColor(p.text)
-            setPadding(dp(24f), dp(12f), dp(24f), 0)
-            text = "正在向微软申请验证码…"
-        }
-        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("登录 OneDrive")
-            .setView(msg)
-            .setPositiveButton("复制验证码并打开网页", null)
-            .setNegativeButton("取消", null)
-            .create()
-        var code: CloudDrive.DeviceCode? = null
-        val job = lifecycleScope.launch {
-            try {
-                val dc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { CloudDrive.beginLogin() }
-                code = dc
-                msg.text = "验证码：${dc.userCode}\n\n点下面的按钮，在打开的网页里粘贴验证码，登录与电脑相同的微软账号并同意授权。完成后这里会自动继续。\n\nIfboard 只会读写 OneDrive 里「应用/Ifboard」这一个文件夹，内容都是加密的。"
-                val acct = CloudDrive.completeLogin(dc)
-                // 主同步选的是别的方式时，把它设成备用，登录了才真的用得上
-                if (!SyncPlan.oneDriveOn() && SyncPlan.backup() == null) SyncPlan.setBackup(SyncPlan.Method.OneDrive)
-                dialog.dismiss()
-                Toast.makeText(this@TransferActivity, "已登录 OneDrive：$acct", Toast.LENGTH_LONG).show()
-                renderCloud()
-                ClipSync.syncNow()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                msg.text = "登录失败：${e.message}"
-            }
-        }
-        dialog.setOnDismissListener { job.cancel() }
-        dialog.show()
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-            val dc = code ?: return@setOnClickListener
-            runCatching {
-                (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("code", dc.userCode))
-            }
-            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(dc.uri))) }
-        }
-    }
 
     private fun renderBackground() {
         val on = BackgroundSync.wanted(this)
@@ -354,10 +259,8 @@ class TransferActivity : AppCompatActivity() {
         val state = when {
             peer.online -> "在线"
             peer.hub && ClipSync.cloudAccess() != null -> "不在局域网 · 经云中转收发"
-            peer.hub && SyncPlan.oneDriveOn() -> "不在局域网 · 经 OneDrive 收发"
             peer.hub -> "未连接"
             ClipSync.cloudAccess() != null -> "离线 · 经云中转发送，对方联网后自动接收"
-            SyncPlan.oneDriveOn() -> "离线 · 经 OneDrive 发送，对方联网后自动下载"
             else -> "离线 · 电脑会先收下，对方上线后转发"
         }
         texts.addView(TextView(this).apply {

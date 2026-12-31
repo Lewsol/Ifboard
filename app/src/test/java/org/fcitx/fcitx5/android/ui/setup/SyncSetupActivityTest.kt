@@ -12,8 +12,7 @@ class SyncSetupActivityTest {
         assertEquals(listOf(Step.Join), SyncSetupActivity.restoreSteps(listOf("Join") + saved))
 
         val steps = SyncSetupActivity.restoreSteps(saved + listOf("Backup", "BackupOneDrive"))
-        assertEquals(Step.BackupOneDrive, steps.removeAt(steps.lastIndex))
-        assertEquals(Step.Backup, steps.removeAt(steps.lastIndex))
+        assertEquals(listOf(Step.Method, Step.SelfHosted), steps)
         assertEquals(Step.SelfHosted, steps.last())
     }
 }

@@ -11,50 +11,36 @@ public class SyncPolicyTests
     [Fact]
     public void LegacyPrimaryMethodInferenceMatchesSpecOrder()
     {
-        var dav = new WebDavConfig { Url = WebDavConfig.KoofrUrl, User = "u@example.com", Password = "secret" };
-        var emptyDav = new WebDavConfig();
-
-        // 1. 有中转地址且已配对 → cloudflare
-        var s1 = new AppSettings { RelayUrl = "https://relay.example.workers.dev" };
-        Assert.Equal(SyncPolicy.MethodCloudflare, SyncPolicy.ResolvePrimaryMethod(s1, dav, isPaired: true, oneDriveLoggedIn: true));
-
-        // 未配对时不推断为 cloudflare，继续向下推断 WebDAV
-        Assert.Equal(SyncPolicy.MethodWebDav, SyncPolicy.ResolvePrimaryMethod(s1, dav, isPaired: false, oneDriveLoggedIn: true));
-
-        // 2. WebDAV 配好 → webdav
-        var s2 = new AppSettings();
-        Assert.Equal(SyncPolicy.MethodWebDav, SyncPolicy.ResolvePrimaryMethod(s2, dav, isPaired: true, oneDriveLoggedIn: true));
-
-        // 3. OneDrive 已登录 → onedrive
-        Assert.Equal(SyncPolicy.MethodOneDrive, SyncPolicy.ResolvePrimaryMethod(s2, emptyDav, isPaired: false, oneDriveLoggedIn: true));
-
-        // 4. 否则 → lan
-        Assert.Equal(SyncPolicy.MethodLan, SyncPolicy.ResolvePrimaryMethod(s2, emptyDav, isPaired: false, oneDriveLoggedIn: false));
+        var settings = new AppSettings { RelayUrl = "https://relay.example.workers.dev" };
+        Assert.Equal(SyncPolicy.MethodCloudflare, SyncPolicy.ResolvePrimaryMethod(settings, true));
+        Assert.Equal(SyncPolicy.MethodLan, SyncPolicy.ResolvePrimaryMethod(settings, false));
+        Assert.Equal(SyncPolicy.MethodLan, SyncPolicy.ResolvePrimaryMethod(new AppSettings(), true));
     }
 
-    [Fact]
-    public void SwitchingMethodKeepsOtherConfigsAndGatesRelayUrl()
+    [Theory]
+    [InlineData("webdav")]
+    [InlineData("onedrive")]
+    [InlineData("lan")]
+    public void InactiveMethodsNeverReactivateASavedRelay(string method)
     {
-        var dav = new WebDavConfig { Url = WebDavConfig.KoofrUrl, User = "u@example.com", Password = "secret" };
         var s = new AppSettings
         {
-            SyncMethod = SyncPolicy.MethodWebDav,
+            SyncMethod = method,
             RelayUrl = "https://relay.example.workers.dev",
             SyncFeatureEnabled = true
         };
 
-        // 切到 WebDAV 后，RelayUrl 仍在设置里保留，但不再作为 Cloudflare 生效
-        Assert.Equal(SyncPolicy.MethodWebDav, SyncPolicy.ResolvePrimaryMethod(s, dav, isPaired: true, oneDriveLoggedIn: true));
-        Assert.False(SyncPolicy.IsRelayActive(s, dav, isPaired: true, oneDriveLoggedIn: true));
+        Assert.Equal(SyncPolicy.MethodLan, SyncPolicy.ResolvePrimaryMethod(s, true));
+        Assert.False(SyncPolicy.IsRelayActive(s, true));
         Assert.Equal("https://relay.example.workers.dev", s.RelayUrl);
 
         // 切回 Cloudflare 后立即恢复生效
         s.SyncMethod = SyncPolicy.MethodCloudflare;
-        Assert.True(SyncPolicy.IsRelayActive(s, dav, isPaired: true, oneDriveLoggedIn: true));
+        Assert.True(SyncPolicy.IsRelayActive(s, true));
 
         // 关掉同步总开关后中转立即失效
         s.SyncFeatureEnabled = false;
-        Assert.False(SyncPolicy.IsRelayActive(s, dav, isPaired: true, oneDriveLoggedIn: true));
+        Assert.False(SyncPolicy.IsRelayActive(s, true));
     }
 
     [Fact]
@@ -68,9 +54,9 @@ public class SyncPolicyTests
         Assert.Null(SyncInvite.Parse($"{code}@{url[..^1]}"));
         Assert.Equal(url, SyncInvite.Parse($"{code}@{url}/health")!.Relay);
         SyncPolicy.SelectRelay(s, invite.Relay!);
-        Assert.Equal(SyncPolicy.MethodSelfHosted, SyncPolicy.ResolvePrimaryMethod(s, null, true, false));
-        Assert.True(SyncPolicy.IsRelayActive(s, null, true, false));
-        Assert.False(SyncPolicy.IsRelayActive(s, null, false, false));
+        Assert.Equal(SyncPolicy.MethodSelfHosted, SyncPolicy.ResolvePrimaryMethod(s, true));
+        Assert.True(SyncPolicy.IsRelayActive(s, true));
+        Assert.False(SyncPolicy.IsRelayActive(s, false));
         Assert.Equal(url, SyncPolicy.RelayAddress(s));
         Assert.Null(BackupService.SanitizeSettingsForBackup(s).SelfHostedRelayUrl);
 
@@ -85,48 +71,11 @@ public class SyncPolicyTests
         static string Source(string name, [CallerFilePath] string here = "") =>
             File.ReadAllText(Path.Combine(Path.GetDirectoryName(here)!, "..", "IfboardWin", name));
 
-        // 备用页直接关窗不会触发「完成」，主窗口刷新时只会启动尚未运行的服务。
         var wizard = Source("SyncWizardWindow.cs");
         var commit = wizard[wizard.IndexOf("private void CommitPrimaryMethod(", StringComparison.Ordinal)..
             wizard.IndexOf("private void ShowStep(", StringComparison.Ordinal)];
         Assert.Matches(@"AppSettingsService\.Save\(s\);[\s\S]*ClipboardSyncService\.Stop\(\);", commit);
         Assert.Matches(@"if \(!SyncWizardWindow\.Run\([^;]+return;[^}]*RefreshFeatureEntries\(\);", Source("MainWindow.xaml.cs"));
-    }
-
-    [Fact]
-    public void BackupMethodNeverEqualsPrimaryAndInfersLegacyWebDav()
-    {
-        var dav = new WebDavConfig { Url = WebDavConfig.KoofrUrl, User = "u", Password = "p" };
-        var legacyCf = new AppSettings { RelayUrl = "https://relay.example.workers.dev" };
-        Assert.Equal(SyncPolicy.BackupWebDav, SyncPolicy.ResolveBackupMethod(legacyCf, dav, isPaired: true, oneDriveLoggedIn: false));
-
-        var sameAsPrimary = new AppSettings { SyncMethod = SyncPolicy.MethodWebDav, SyncBackup = SyncPolicy.BackupWebDav };
-        Assert.Equal(SyncPolicy.BackupNone, SyncPolicy.ResolveBackupMethod(sameAsPrimary, dav, isPaired: true, oneDriveLoggedIn: true));
-
-        var odBackup = new AppSettings { SyncMethod = SyncPolicy.MethodWebDav, SyncBackup = SyncPolicy.BackupOneDrive };
-        Assert.Equal(SyncPolicy.BackupOneDrive, SyncPolicy.ResolveBackupMethod(odBackup, dav, isPaired: true, oneDriveLoggedIn: true));
-    }
-
-    [Theory]
-    [InlineData("https://app.koofr.net/dav/Koofr", true, false)]
-    [InlineData("https://dav.jianguoyun.com/dav/", true, false)]
-    [InlineData("https://nas.example.com:8443/remote.php/dav/files/alice/", true, false)]
-    [InlineData("http://192.168.1.100:5005/dav", true, true)]
-    [InlineData("http://10.0.0.5/webdav", true, true)]
-    [InlineData("http://172.16.0.10:8080/dav", true, true)]
-    [InlineData("http://localhost:8080/dav", true, true)]
-    [InlineData("http://127.0.0.1:8080/dav", true, true)]
-    [InlineData("http://nas.local/dav", true, true)]
-    [InlineData("http://example.com/dav", false, false)]
-    [InlineData("http://8.8.8.8/dav", false, false)]
-    [InlineData("ftp://nas.local/dav", false, false)]
-    [InlineData("https://user:pass@dav.example.com/dav", false, false)]
-    [InlineData("", false, false)]
-    public void ValidateWebDavUrlEnforcesHttpsAndLanHttpWarning(string url, bool expectedValid, bool expectedWarn)
-    {
-        var res = SyncPolicy.ValidateWebDavUrl(url);
-        Assert.Equal(expectedValid, res.IsValid);
-        Assert.Equal(expectedWarn, res.IsPlaintextLanWarning);
     }
 
     [Fact]

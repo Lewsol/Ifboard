@@ -1,7 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 同步总开关、用哪种方式同步、备用方式，以及自动同步的时间安排。
- * 换方式只改这里的选择，各方式自己的地址和账号都留着，换回来不用重填。
+ * Ifboard: 同步方式和自动同步的时间安排。
  */
 package org.fcitx.fcitx5.android.ifboard
 
@@ -10,12 +9,10 @@ import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
-import org.fcitx.fcitx5.android.ifboard.clipsync.CloudDrive
 import java.util.Calendar
 
 object SyncPlan {
     const val PREF_METHOD = "ifb_sync_method"
-    const val PREF_BACKUP = "ifb_sync_backup"
 
     const val PREF_AUTO = "ifb_auto_sync_daily"
     const val PREF_AUTO_MODE = "ifb_auto_sync_mode"
@@ -28,8 +25,6 @@ object SyncPlan {
     enum class Method(val key: String, val label: String) {
         Cloudflare("cloudflare", "Cloudflare"),
         SelfHosted("selfhosted", "自建中继服务器"),
-        WebDav("webdav", "WebDAV"),
-        OneDrive("onedrive", "OneDrive"),
         Lan("lan", "同一个 Wi-Fi");
 
         val isRelay get() = this == Cloudflare || this == SelfHosted
@@ -42,52 +37,16 @@ object SyncPlan {
     private val app: Context get() = FcitxApplication.getInstance()
     private val sp: SharedPreferences get() = PreferenceManager.getDefaultSharedPreferences(app)
 
-    /** 用户在新版里亲自选过方式；没选过的老用户按原来的行为走 */
-    val chosen: Boolean get() = Method.of(sp.getString(PREF_METHOD, null)) != null
-
     fun relayFilled(): Boolean = !sp.getString(ClipSync.PREF_RELAY_URL, null).isNullOrBlank()
 
-    /** WebDAV 的账号和密码都填过（先看账号，没填就不用碰 Keystore） */
-    fun webdavFilled(): Boolean =
-        !sp.getString("ifb_webdav_user", null).isNullOrBlank() && WebDavSecret.get(sp).isNotBlank()
+    // 只有从未选择过方式的老配置才按中转地址推断，已停用的方式不能重新启用旧地址。
+    fun resolveMethod(key: String?, hasRelay: Boolean): Method =
+        Method.of(key) ?: if (key.isNullOrBlank() && hasRelay) Method.Cloudflare else Method.Lan
 
-    /** 现在的主同步方式 */
-    fun method(): Method = Method.of(sp.getString(PREF_METHOD, null)) ?: when {
-        relayFilled() -> Method.Cloudflare
-        webdavFilled() -> Method.WebDav
-        CloudDrive.isLoggedIn() -> Method.OneDrive
-        else -> Method.Lan
-    }
+    fun method(): Method = resolveMethod(sp.getString(PREF_METHOD, null), relayFilled())
 
-    /** 备用方式；null 表示不用 */
-    fun backup(): Method? {
-        val main = method()
-        val raw = sp.getString(PREF_BACKUP, null)
-        val m = if (raw != null) Method.of(raw) else when {
-            main != Method.WebDav && webdavFilled() -> Method.WebDav
-            main != Method.OneDrive && CloudDrive.isLoggedIn() -> Method.OneDrive
-            else -> null
-        }
-        return m?.takeIf { it != main && (it == Method.WebDav || it == Method.OneDrive) }
-    }
-
-    /** 这种方式现在用不用：主方式或备用方式 */
-    fun uses(m: Method): Boolean = method() == m || backup() == m
-
-    fun oneDriveOn(): Boolean = CloudDrive.isLoggedIn() && (!chosen || uses(Method.OneDrive))
-
-    /** 只在新方式已经连通之后调用 */
     fun setMethod(m: Method) {
-        val old = backup()
-        sp.edit()
-            .putString(PREF_METHOD, m.key)
-            .putString(PREF_BACKUP, old?.takeIf { it != m }?.key ?: "none")
-            .apply()
-    }
-
-    fun setBackup(m: Method?) {
-        val main = method()
-        sp.edit().putString(PREF_METHOD, main.key).putString(PREF_BACKUP, m?.takeIf { it != main }?.key ?: "none").apply()
+        sp.edit().putString(PREF_METHOD, m.key).apply()
     }
 
     // ---------------------------------------------------------------- 自动同步

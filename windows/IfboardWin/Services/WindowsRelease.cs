@@ -9,7 +9,7 @@ public sealed record WindowsRelease(Version Version, string Tag, string Notes, l
 {
     internal static readonly string DownloadDir = Path.Combine(Paths.IfboardDataDir, "updates");
     public string Summary => $"新版本 v{Version}（当前 v{Paths.AppVersion}）";
-    internal string Page => $"{WebDavService.ProjectHomeUrl}/releases/tag/{Uri.EscapeDataString(Tag)}";
+    internal string Page => $"{IfboardSync.ProjectHomeUrl}/releases/tag/{Uri.EscapeDataString(Tag)}";
     internal bool CanDownload => Size > 0 && Digest is { Length: 71 } &&
         Digest.StartsWith("sha256:", StringComparison.Ordinal) && Digest.Skip(7).All(Uri.IsHexDigit);
 
@@ -58,7 +58,7 @@ public sealed record WindowsRelease(Version Version, string Tag, string Notes, l
     {
         if (!CanDownload) throw new InvalidDataException("发布页未提供有效的文件大小或 SHA-256，无法安全更新。");
 
-        var url = $"{WebDavService.ProjectHomeUrl}/releases/download/{Uri.EscapeDataString(Tag)}/Ifboard-Windows-Setup-{Version}.exe";
+        var url = $"{IfboardSync.ProjectHomeUrl}/releases/download/{Uri.EscapeDataString(Tag)}/Ifboard-Windows-Setup-{Version}.exe";
         using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
         await using var input = await response.Content.ReadAsStreamAsync(ct);

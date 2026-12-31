@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Cloudflare 中转（cloudflare/relay）：一条 WebSocket，按配对码派生的房间号与其他设备互通。
- * 只收发密文（ClipSyncCrypto.seal(enc, …)，与 WebDAV 中转同一个信封），中转本身看不到内容。
+ * 只收发密文（ClipSyncCrypto.seal(enc, …)），中转本身看不到内容。
  *
  *   wss://<中转地址>/v1/<room>?dev=<设备号>
  *   二进制帧 = 一条加密消息；文本 "ping" → "pong" 保活（由中转运行时直接应答，不计费）。
@@ -42,7 +42,7 @@ internal class ClipRelay(
     private val isForeground: () -> Boolean = { true }
 ) {
     companion object {
-        /** 单条密文上限（与中转一致）；更大的内容走局域网或网盘 */
+        /** 单条密文上限（与中转一致）；更大的内容走局域网 */
         const val MAX_MSG = 1024 * 1024
         private const val PING_FG_MS = 45_000L
         /** 键盘收起仅后台保活时心跳放慢，减少蜂窝无线电唤醒；弹键盘会立刻发 sync 验活 */
@@ -177,12 +177,14 @@ internal class ClipRelay(
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (conn !== c) return
                 c.lastRecvMs = System.currentTimeMillis()
                 if (bytes.size in 1..MAX_MSG) runCatching { onMessage(bytes.toByteArray(), c.replaying) }
                     .onFailure { Timber.w(it, "clip relay: handle message failed") }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (conn !== c) return
                 c.lastRecvMs = System.currentTimeMillis()
                 if (text == "pong") {
                     c.pong()

@@ -191,11 +191,11 @@ internal static partial class MoveSettings
 
     private static async Task<byte[]> BackupAsync()
     {
-        var root = WebDavService.GetSyncRoot();
+        var root = IfboardSync.GetSyncRoot();
         Directory.CreateDirectory(root);
         var code = await RimeProcessService.SyncAsync();
         if (code != 0) throw new InvalidOperationException($"词库没有导出成功（返回码 {code}）");
-        return BackupService.CreateBackupZipBytes(Paths.RimeUserDir, root, WebDavService.ResolveDeviceId(root), AppSettingsService.Load(), dictsDir: UserDictService.Dir).ZipBytes;
+        return BackupService.CreateBackupZipBytes(Paths.RimeUserDir, root, IfboardSync.ResolveDeviceId(root), AppSettingsService.Load(), dictsDir: UserDictService.Dir).ZipBytes;
     }
 
     private static async Task<T> AloneAsync<T>(Func<Task<T>> work)
@@ -210,7 +210,7 @@ internal static partial class MoveSettings
     {
         if (full) return await BackupAsync();
         var store = new MemStore();
-        await WebDavService.ExchangeAsync(store, ct);
+        await IfboardSync.ExchangeAsync(store, ct);
         return Zip(Current(AppSettingsService.Load(), RimeConfigService.LoadPreferences()), store.Files);
     });
 
@@ -271,7 +271,7 @@ internal static partial class MoveSettings
 
     private static async Task<List<string>> ApplySharedAsync(Prefs prefs, Dictionary<string, SettingsSyncEngine.RemoteBlob> files, CancellationToken ct)
     {
-        await WebDavService.ExchangeAsync(new MemStore(files), ct);
+        await IfboardSync.ExchangeAsync(new MemStore(files), ct);
         var s = AppSettingsService.Load();
         var rime = RimeConfigService.LoadPreferences();
         var left = Fill(prefs, s, rime, RimeSchemaCatalog.Installed);

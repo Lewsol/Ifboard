@@ -667,15 +667,14 @@ class SetupGuideFragment : Fragment() {
         habitRefresh.forEach { it() }
         val ctx = context ?: return
         syncStatus?.text = when {
-            IfboardSync.configured(ctx) || ClipSync.isPaired() -> {
+            IfboardSync.configured() || ClipSync.isPaired() -> {
                 val main = org.fcitx.fcitx5.android.ifboard.SyncPlan.method()
-                val backup = org.fcitx.fcitx5.android.ifboard.SyncPlan.backup()
-                if (main == org.fcitx.fcitx5.android.ifboard.SyncPlan.Method.Lan && backup == null) "已经设置好，在同一个 Wi-Fi 里互通。"
-                else "已经设置好，主同步是 ${main.label}" + (if (backup != null) "，备用是 ${backup.label}。" else "。")
+                if (main == org.fcitx.fcitx5.android.ifboard.SyncPlan.Method.Lan) "已经设置好，在同一个 Wi-Fi 里互通。"
+                else "已经设置好，通过 ${main.label} 同步。"
             }
             else -> "以后也可以在「同步与传输」里设置。"
         }
-        if (IfboardSync.configured(ctx) || ClipSync.isPaired()) syncCard?.run {
+        if (IfboardSync.configured() || ClipSync.isPaired()) syncCard?.run {
             title.text = "修改同步设置"
             note.text = "更换同步方式，或再加一台设备"
         }

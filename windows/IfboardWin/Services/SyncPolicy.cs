@@ -6,48 +6,23 @@ using IfboardWin.Models;
 
 namespace IfboardWin.Services;
 
-/// <summary>
-/// 同步方式选择、老用户推断、WebDAV 地址安全校验、自动同步调度与按流量计费网络检测。
-/// 与三端共同规格（规格-1.6第四批 A/B/C）保持严格一致。
-/// </summary>
+/// <summary>同步方式选择、自动同步调度与按流量计费网络检测。</summary>
 public static class SyncPolicy
 {
     public const string MethodCloudflare = "cloudflare";
     public const string MethodSelfHosted = "selfhosted";
-    public const string MethodWebDav = "webdav";
-    public const string MethodOneDrive = "onedrive";
     public const string MethodLan = "lan";
-
-    public const string BackupNone = "none";
-    public const string BackupWebDav = "webdav";
-    public const string BackupOneDrive = "onedrive";
 
     public const string AutoModeInterval = "interval";
     public const string AutoModeTimes = "times";
 
     public static readonly int[] AllowedIntervalMinutes = [30, 60, 180, 360, 720, 1440, 4320, 10080];
 
-    public static bool IsValidMethod(string? value) =>
-        value is MethodCloudflare or MethodSelfHosted or MethodWebDav or MethodOneDrive or MethodLan;
-
-    public static bool IsValidBackup(string? value) =>
-        value is BackupNone or BackupWebDav or BackupOneDrive;
-
     public static string MethodDisplayName(string method) => method switch
     {
         MethodCloudflare => "Cloudflare 云中转",
         MethodSelfHosted => "自建中继服务器",
-        MethodWebDav => "WebDAV",
-        MethodOneDrive => "OneDrive",
-        MethodLan => "仅局域网",
         _ => "仅局域网"
-    };
-
-    public static string BackupDisplayName(string backup) => backup switch
-    {
-        BackupWebDav => "WebDAV",
-        BackupOneDrive => "OneDrive",
-        _ => "未设置"
     };
 
     public static string IntervalDisplayName(int minutes) => minutes switch
@@ -63,71 +38,20 @@ public static class SyncPolicy
         _ => $"每 {minutes} 分钟"
     };
 
-    /// <summary>
-    /// 决定生效的主同步方式：
-    /// 有显式保存值则原样返回；老用户未设置时按现状推断：
-    /// 有中转地址且已配对 → cloudflare；WebDAV 配好 → webdav；OneDrive 已登录 → onedrive；否则 lan。
-    /// </summary>
-    public static string ResolvePrimaryMethod(
-        AppSettings settings,
-        WebDavConfig? dav,
-        bool isPaired,
-        bool oneDriveLoggedIn)
+    // 只有从未选过方式的旧版本才推断中继，已停用的网盘配置不能自动切到旧地址。
+    public static string ResolvePrimaryMethod(AppSettings settings, bool isPaired)
     {
-        if (IsValidMethod(settings.SyncMethod))
-            return settings.SyncMethod!;
+        if (!string.IsNullOrEmpty(settings.SyncMethod))
+            return IsRelay(settings.SyncMethod) ? settings.SyncMethod : MethodLan;
 
-        if (isPaired && ClipboardSyncService.NormalizeRelayUrl(settings.RelayUrl) != null)
-            return MethodCloudflare;
-        if (dav != null && WebDavService.IsBackupConfigured(dav))
-            return MethodWebDav;
-        if (oneDriveLoggedIn)
-            return MethodOneDrive;
-        return MethodLan;
+        return isPaired && ClipboardSyncService.NormalizeRelayUrl(settings.RelayUrl) != null
+            ? MethodCloudflare : MethodLan;
     }
 
-    public static string ResolvePrimaryMethod(AppSettings? settings = null, WebDavConfig? dav = null)
+    public static string ResolvePrimaryMethod(AppSettings? settings = null)
     {
         settings ??= AppSettingsService.Load();
-        dav ??= WebDavService.LoadConfig();
-        return ResolvePrimaryMethod(settings, dav, ClipboardSyncService.IsPaired, OneDriveService.Current != null);
-    }
-
-    /// <summary>
-    /// 决定生效的备用同步方式（不能与主同步相同）：
-    /// 老用户未设置过 SyncBackup 且主同步是 cloudflare 且配好了 WebDAV 时，兼容推断为 webdav；否则 none。
-    /// </summary>
-    public static string ResolveBackupMethod(
-        AppSettings settings,
-        WebDavConfig? dav,
-        bool isPaired,
-        bool oneDriveLoggedIn)
-    {
-        var primary = ResolvePrimaryMethod(settings, dav, isPaired, oneDriveLoggedIn);
-        string raw;
-        if (IsValidBackup(settings.SyncBackup))
-        {
-            raw = settings.SyncBackup!;
-        }
-        else if (primary == MethodCloudflare && dav != null && WebDavService.IsBackupConfigured(dav))
-        {
-            raw = BackupWebDav;
-        }
-        else
-        {
-            raw = BackupNone;
-        }
-
-        if (raw == primary)
-            return BackupNone;
-        return raw;
-    }
-
-    public static string ResolveBackupMethod(AppSettings? settings = null, WebDavConfig? dav = null)
-    {
-        settings ??= AppSettingsService.Load();
-        dav ??= WebDavService.LoadConfig();
-        return ResolveBackupMethod(settings, dav, ClipboardSyncService.IsPaired, OneDriveService.Current != null);
+        return ResolvePrimaryMethod(settings, ClipboardSyncService.IsPairedIn(settings));
     }
 
     public static bool IsRelay(string method) => method is MethodCloudflare or MethodSelfHosted;
@@ -150,65 +74,14 @@ public static class SyncPolicy
     }
 
     /// <summary>只启用当前主同步方式对应的中继。</summary>
-    public static bool IsRelayActive(
-        AppSettings settings,
-        WebDavConfig? dav,
-        bool isPaired,
-        bool oneDriveLoggedIn) =>
-        settings.SyncFeatureEnabled &&
-        IsRelay(ResolvePrimaryMethod(settings, dav, isPaired, oneDriveLoggedIn)) &&
-        isPaired &&
+    public static bool IsRelayActive(AppSettings settings, bool isPaired) =>
+        settings.SyncFeatureEnabled && isPaired && IsRelay(ResolvePrimaryMethod(settings, isPaired)) &&
         ClipboardSyncService.NormalizeRelayUrl(RelayAddress(settings)) != null;
 
-    public static bool IsRelayActive(AppSettings? settings = null, WebDavConfig? dav = null)
+    public static bool IsRelayActive(AppSettings? settings = null)
     {
         settings ??= AppSettingsService.Load();
-        dav ??= WebDavService.LoadConfig();
-        return IsRelayActive(settings, dav, ClipboardSyncService.IsPaired, OneDriveService.Current != null);
-    }
-
-    /// <summary>某一种云方式（cloudflare / webdav / onedrive）当前是否已具备可用凭据</summary>
-    public static bool IsMethodConfigured(
-        string method,
-        AppSettings settings,
-        WebDavConfig? dav,
-        bool isPaired,
-        bool oneDriveLoggedIn) => method switch
-    {
-        MethodSelfHosted => isPaired && ClipboardSyncService.NormalizeRelayUrl(settings.SelfHostedRelayUrl) != null,
-        MethodCloudflare => isPaired && ClipboardSyncService.NormalizeRelayUrl(settings.RelayUrl) != null,
-        MethodWebDav => dav != null && WebDavService.IsBackupConfigured(dav) && ValidateWebDavUrl(dav.Url).IsValid,
-        MethodOneDrive => oneDriveLoggedIn,
-        _ => false
-    };
-
-    // ---------------------------------------------------------------- WebDAV URL 校验（规格 A5）
-
-    public sealed record WebDavUrlValidation(bool IsValid, bool IsPlaintextLanWarning, string? ErrorMessage);
-
-    public static WebDavUrlValidation ValidateWebDavUrl(string? rawUrl)
-    {
-        var s = rawUrl?.Trim();
-        if (string.IsNullOrWhiteSpace(s))
-            return new(false, false, "请先填写 WebDAV 服务器地址。");
-
-        if (!Uri.TryCreate(s, UriKind.Absolute, out var uri) || string.IsNullOrWhiteSpace(uri.Host))
-            return new(false, false, "WebDAV 服务器地址格式不对，请填写完整网址（例如 https://dav.example.com/dav/）。");
-
-        if (!string.IsNullOrEmpty(uri.UserInfo))
-            return new(false, false, "服务器地址里不要包含账号和密码，请填在下方的账号密码栏中。");
-
-        if (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
-            return new(true, false, null);
-
-        if (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase))
-        {
-            if (IsLanHost(uri.Host))
-                return new(true, true, null);
-            return new(false, false, "自定义 WebDAV 服务器仅允许使用 https://；http:// 仅限局域网地址（如 192.168.x.x、10.x.x.x、localhost）。");
-        }
-
-        return new(false, false, "WebDAV 服务器地址只支持 https://（局域网允许 http://）。");
+        return IsRelayActive(settings, ClipboardSyncService.IsPairedIn(settings));
     }
 
     public static bool IsLanHost(string host)

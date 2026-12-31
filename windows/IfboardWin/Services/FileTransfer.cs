@@ -474,7 +474,6 @@ public sealed partial class ClipboardSyncService
                 var key = NewId();
                 lock (PendingSends) PendingSends.Add(new OutItem(final, to, inc.FromName, true, key, NowMs()));
                 if (!online && CfReady) KickCf();
-                else if (!online && CloudReady) KickCloud();
                 SaveOutbox();
                 RaiseXfer(new XferProgress(key, inc.Name, targetName, true, 0, inc.Size, XferState.Queued, $"转发 {inc.FromName} 的文件"));
                 KickOutbox();

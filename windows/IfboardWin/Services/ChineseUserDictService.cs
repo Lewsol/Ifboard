@@ -22,8 +22,8 @@ public static partial class ChineseUserDictService
 
     public static string OwnDir(string? syncRoot = null, string? deviceId = null)
     {
-        var root = string.IsNullOrWhiteSpace(syncRoot) ? WebDavService.GetSyncRoot() : syncRoot;
-        var id = string.IsNullOrWhiteSpace(deviceId) ? WebDavService.ResolveDeviceId(root) : deviceId;
+        var root = string.IsNullOrWhiteSpace(syncRoot) ? IfboardSync.GetSyncRoot() : syncRoot;
+        var id = string.IsNullOrWhiteSpace(deviceId) ? IfboardSync.ResolveDeviceId(root) : deviceId;
         return Path.Combine(root, id);
     }
 

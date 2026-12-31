@@ -159,7 +159,7 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
             .setTitle("用备份恢复？")
             .setMessage(
                 "会换成备份里的设置、主题和词库。恢复前会自动存一份现在的，不满意可以换回来。\n\n" +
-                    "备份里带了密码、配对和登录的话，下一步输入备份密码就能一起恢复；没带的话，这些保持这台手机现在的。\n\n" +
+                    "如果备份包含配对信息和接口密钥，输入备份密码就能一起恢复。跳过时保留本机的配对信息和接口密钥。\n\n" +
                     "开着同步的话，恢复后和云端逐个比较，保留较新的那份。"
             )
             .setPositiveButton("继续") { _, _ -> onYes() }
@@ -170,7 +170,7 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
 
     private fun restoreFromCloud(ctx: Context) {
         lifecycleScope.withLoadingDialog(ctx) {
-            val items = runCatching { CloudBackup.list(ctx) }.getOrElse {
+            val items = runCatching { CloudBackup.list() }.getOrElse {
                 ctx.toast(it.message ?: "读取失败")
                 return@withLoadingDialog
             }
@@ -182,7 +182,7 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
                 .setTitle("选一份备份")
                 .setItems(items.map { (if (it.mine) "本机 " else "") + it.label }.toTypedArray()) { _, i ->
                     confirmRestore(ctx) {
-                        lifecycleScope.withLoadingDialog(ctx) { unpack(ctx) { CloudBackup.load(ctx, items[i]).inputStream() } }
+                        lifecycleScope.withLoadingDialog(ctx) { unpack(ctx) { CloudBackup.load(items[i]).inputStream() } }
                     }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
@@ -233,7 +233,7 @@ class CategoryBackupFragment : CategoryPreferenceFragment() {
             ) { confirmUndo(ctx) }
         }
 
-        if (CloudBackup.available(ctx)) screen.addSection("云端") {
+        if (CloudBackup.available()) screen.addSection("云端") {
             addKeyedPreference(
                 key = "ifb_adv_cloud_backup",
                 title = "备份到云端",

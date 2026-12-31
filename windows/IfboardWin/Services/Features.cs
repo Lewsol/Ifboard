@@ -65,12 +65,7 @@ public static class Features
     public static bool ClipPanelSyncButtonVisible(AppSettings? settings = null) =>
         ClipSyncActive(settings);
 
-    /// <summary>词库/设置同步可用：同步总开关开着，且当前主同步或备用同步至少配好了一个云渠道</summary>
-    public static bool DictSyncAvailable(AppSettings? settings = null, WebDavConfig? cfg = null)
-    {
-        var s = settings ?? AppSettingsService.Load();
-        return s.SyncFeatureEnabled && WebDavService.IsAnySyncConfigured(cfg, s);
-    }
+    public static bool DictSyncAvailable(AppSettings? settings = null) => SyncPolicy.IsRelayActive(settings);
 
     /// <summary>
     /// 同步资源管理器右键「发送到 → Ifboard 手机」快捷方式：

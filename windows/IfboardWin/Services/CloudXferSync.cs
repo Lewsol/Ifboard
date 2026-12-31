@@ -4,9 +4,7 @@ using System.IO;
 namespace IfboardWin.Services;
 
 /// <summary>
-/// 跨网络传文件走 Cloudflare 中转（CloudXfer）：
-///   发送：目标设备不在局域网超过 8 秒的排队文件，填了中转地址时经云中转发出（优先于 OneDrive）；
-///         中转放不下（413 / 超过 100 MiB）时回落到 OneDrive，都没有就报错。
+/// 跨网络传文件走中继，离线超过 8 秒的目标使用中继发送。
 ///   接收：中转连上时、收到文本帧 "xfer &lt;xid&gt;" 时立即查待收；另外每 60 秒补查一次（离线期间别人发来的）。
 /// 局域网直连照旧最优先；进度、传输页、通知沿用现有界面，通道文字写「经云中转」。
 /// </summary>
@@ -28,6 +26,7 @@ public sealed partial class ClipboardSyncService
     /// <summary>清单读不出来（别的钥匙 / 格式不对）的传输：本次运行不再理会</summary>
     private readonly ConcurrentDictionary<string, byte> _cfBad = new();
     private readonly ConcurrentDictionary<string, int> _cfFails = new();
+    private readonly ConcurrentDictionary<string, byte> _cloudBusy = new();
 
     /// <summary>填了中转地址并且已配对：经云中转收发文件</summary>
     private bool CfReady => CloudXfer.TryCreate(_keys, _deviceId) != null;
@@ -83,7 +82,19 @@ public sealed partial class ClipboardSyncService
 
     // ---------------------------------------------------------------- 发送（电脑 → 手机）
 
-    /// <summary>队列里目标设备不在局域网超过 8 秒的文件：经云中转发出；中转放不下回落到 OneDrive</summary>
+    /// <summary>发送中的项也写进盘上的队列（上传到一半退出，下次启动重新上传）</summary>
+    private static void SaveOutboxWith(OutItem extra)
+    {
+        try
+        {
+            List<OutItem> all;
+            lock (PendingSends) all = PendingSends.Append(extra).ToList();
+            Directory.CreateDirectory(Path.GetDirectoryName(OutboxPath)!);
+            File.WriteAllText(OutboxPath, System.Text.Json.JsonSerializer.Serialize(all));
+        }
+        catch { }
+    }
+
     private async Task CfSendOfflineOutboxAsync()
     {
         if (!Features.TransferEnabled()) return;
@@ -130,7 +141,7 @@ public sealed partial class ClipboardSyncService
         }
     }
 
-    /// <summary>发一项；成功或「彻底失败」（文件没了、中转放不下又没有 OneDrive）返回，其余错误抛出由调用方放回队列</summary>
+    /// <summary>文件已丢失或超过中继上限时报告失败，其他错误由调用方放回队列。</summary>
     private async Task CfSendOneAsync(CloudXfer x, OutItem item, string name, string targetName)
     {
         var ct = _cts.Token;
@@ -157,23 +168,14 @@ public sealed partial class ClipboardSyncService
         }
         catch (CloudXfer.RejectedException e)
         {
-            // 中转放不下（单个文件 > 100 MiB 或房间待收已满）：回落 OneDrive
             Log("cf rejected: " + e.Message);
-            if (OneDriveService.Current is { } od)
-            {
-                RaiseXfer(new XferProgress(item.Key, name, targetName, true, 0, size, XferState.Running, "云中转放不下，改经 OneDrive…"));
-                await CloudSendFileAsync(od, item.Path, name, item.Target!, item.FromName ?? DeviceName, item.Key, targetName);
-                if (item.DeleteAfter) try { Directory.Delete(Path.GetDirectoryName(item.Path)!, true); } catch { }
-                RaiseXfer(new XferProgress(item.Key, name, targetName, true, size, size, XferState.Done, $"已经 OneDrive 送出，{targetName}联网后自动下载"));
-                RaiseNotify("已经 OneDrive 发送", $"{name} → {targetName}（云中转放不下；对方联网后自动收下）");
-                return;
-            }
-            RaiseXfer(new XferProgress(item.Key, name, targetName, true, 0, size, XferState.Failed, $"云中转：{e.Message}。登录 OneDrive 后可发更大的文件"));
+            RaiseXfer(new XferProgress(item.Key, name, targetName, true, 0, size, XferState.Failed, $"云中转：{e.Message}。可以在同一局域网内重试"));
             RaiseNotify("文件未发送", $"{name}：{e.Message}");
             if (item.DeleteAfter) try { Directory.Delete(Path.GetDirectoryName(item.Path)!, true); } catch { }
             return;
         }
         if (item.DeleteAfter) try { Directory.Delete(Path.GetDirectoryName(item.Path)!, true); } catch { }
+        RecordRelaySync();
         Log($"cf sent file {size}B");
         UpdateIdleStatus();
         RaiseXfer(new XferProgress(item.Key, name, targetName, true, size, size, XferState.Done, $"已经云中转送出，{targetName}联网后自动接收"));
@@ -267,6 +269,7 @@ public sealed partial class ClipboardSyncService
             _cfSaved[m.Xid] = 0;
             _cfFails.TryRemove(m.Xid, out _);
             await x.AckAsync(m.Xid);
+            RecordRelaySync();
             Log($"cf received file {m.Size}B");
             UpdateIdleStatus();
             RaiseXfer(new XferProgress(key, Path.GetFileName(final), from, false, m.Size, m.Size, XferState.Done, "经云中转收到，已存到 下载\\Ifboard", final));

@@ -29,33 +29,17 @@ public sealed class BackupSecretsPayload
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SelfHostedRelayUrl { get; set; }
 
-    [JsonPropertyName("webdav")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public WebDavConfig? WebDav { get; set; }
-
-    [JsonPropertyName("onedrive")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? OneDrive { get; set; }
-
     [JsonPropertyName("syncMethod")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SyncMethod { get; set; }
-
-    [JsonPropertyName("syncBackup")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? SyncBackup { get; set; }
 
     [JsonPropertyName("relayUrl")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RelayUrl { get; set; }
 
-    [JsonPropertyName("oneDriveClientId")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? OneDriveClientId { get; set; }
-
     /// <summary>没设置过同步，没有什么可带的</summary>
     [JsonIgnore]
-    public bool IsEmpty => Pair == null && WebDav == null && OneDrive == null && SelfHostedRelayUrl == null && RelayUrl == null;
+    public bool IsEmpty => Pair == null && SelfHostedRelayUrl == null && RelayUrl == null;
 }
 
 /// <summary>恢复遇到加密凭据时由界面返回的决策：取消、跳过或携带已解开的凭据继续。</summary>
@@ -208,80 +192,52 @@ public static class BackupSecrets
     /// <summary>构造明文载荷：缺失项归一化为 null 以便序列化时省略，且绝不带入设备号。</summary>
     public static BackupSecretsPayload BuildPayload(
         AppSettings settings,
-        string? pairingCode,
-        WebDavConfig? webDav,
-        string? oneDriveTokenJson)
+        string? pairingCode)
     {
-        WebDavConfig? davCopy = null;
-        if (webDav != null && (!string.IsNullOrWhiteSpace(webDav.User) || !string.IsNullOrWhiteSpace(webDav.Password)))
-        {
-            davCopy = new WebDavConfig
-            {
-                Url = webDav.Url,
-                User = webDav.User,
-                Password = webDav.Password,
-                Dir = webDav.Dir,
-                LastSyncUnixMs = webDav.LastSyncUnixMs
-            };
-        }
-
         return new BackupSecretsPayload
         {
             Version = 1,
             Platform = BackupService.PlatformTag,
             Pair = TrimOrNull(pairingCode),
             SelfHostedRelayUrl = TrimOrNull(settings.SelfHostedRelayUrl),
-            WebDav = davCopy,
-            OneDrive = string.IsNullOrWhiteSpace(oneDriveTokenJson) ? null : oneDriveTokenJson,
             SyncMethod = TrimOrNull(settings.SyncMethod),
-            SyncBackup = TrimOrNull(settings.SyncBackup),
-            RelayUrl = TrimOrNull(settings.RelayUrl),
-            OneDriveClientId = TrimOrNull(settings.OneDriveClientId)
+            RelayUrl = TrimOrNull(settings.RelayUrl)
         };
     }
 
     /// <summary>从当前电脑收集可跨机迁移的明文凭据（全部先脱掉 DPAPI，避免换机解不开）。</summary>
     public static BackupSecretsPayload CollectFromMachine(AppSettings settings) =>
-        BuildPayload(
-            settings,
-            ClipboardSyncService.CurrentPairingCode(),
-            WebDavService.LoadConfig(),
-            OneDriveService.ExportTokenJson());
+        BuildPayload(settings, ClipboardSyncService.CurrentPairingCode());
 
     private static string UndoPath => Path.Combine(Paths.IfboardDataDir, "before_restore_login.dat");
 
-    /// <summary>上次恢复换掉过配对和登录，还能换回去</summary>
+    /// <summary>上次恢复换掉过配对信息，还能换回去</summary>
     public static bool CanUndo => File.Exists(UndoPath);
 
-    /// <summary>现在的配对和登录，用本机 DPAPI 加密好。真要换的时候再 <see cref="SaveUndo"/>，免得没换成却冲掉上一份</summary>
+    /// <summary>现在的配对信息，用本机 DPAPI 加密好。真要换的时候再 <see cref="SaveUndo"/>，免得没换成却冲掉上一份</summary>
     public static byte[] CaptureUndo()
     {
         var plain = SerializePayload(CollectFromMachine(AppSettingsService.Load()));
-        try { return WebDavService.DpapiProtect(plain); }
+        try { return IfboardSync.DpapiProtect(plain); }
         finally { CryptographicOperations.ZeroMemory(plain); }
     }
 
     /// <summary>留在本机，不进任何备份</summary>
     public static void SaveUndo(byte[] captured) => SettingsSyncEngine.WriteAtomically(UndoPath, captured, 0L);
 
-    /// <summary>把配对和登录换回上次恢复之前的；当时没有的，现在也清掉</summary>
+    /// <summary>把配对信息换回上次恢复之前的；当时没有的，现在也清掉</summary>
     public static void Undo()
     {
         byte[] plain;
-        try { plain = WebDavService.DpapiUnprotect(File.ReadAllBytes(UndoPath)); }
+        try { plain = IfboardSync.DpapiUnprotect(File.ReadAllBytes(UndoPath)); }
         catch (Exception e) when (e is not IOException)
         {
             File.Delete(UndoPath);
-            throw new InvalidOperationException("之前留的那份已经打不开了，只能重新配对和登录。");
+            throw new InvalidOperationException("之前留的那份已经打不开了，只能重新配对。");
         }
         BackupSecretsPayload old;
         try { old = ParsePayload(plain); }
         finally { CryptographicOperations.ZeroMemory(plain); }
-
-        // 最容易写不成的先来：没成就什么都不动，那份也留着，可以再点一次
-        if (old.OneDrive == null) OneDriveService.Logout();
-        else if (!OneDriveService.ImportTokenJson(old.OneDrive))
-            throw new InvalidOperationException("OneDrive 登录没能写回去，请再试一次。");
 
         var settings = AppSettingsService.Load();
         ApplySyncSettings(settings, old);
@@ -289,9 +245,7 @@ public static class BackupSecrets
         AppSettingsService.Save(settings);
         // 写配对要读改同一份设置，放在后面，不然会被盖掉
         if (old.Pair != null) ClipboardSyncService.SetPairing(old.Pair);
-        if (old.WebDav != null) WebDavService.SaveConfig(old.WebDav);
-        else File.Delete(Paths.WebDavFile);
-        WebDavService.ClearSyncProgress(Paths.IfboardDataDir);
+        IfboardSync.ClearSyncProgress(Paths.IfboardDataDir);
         File.Delete(UndoPath);
     }
 
@@ -300,10 +254,8 @@ public static class BackupSecrets
     {
         if (TrimOrNull(payload.Pair) == null) target.ClipPairProtected = null;
         target.SyncMethod = TrimOrNull(payload.SyncMethod);
-        target.SyncBackup = TrimOrNull(payload.SyncBackup);
         target.RelayUrl = TrimOrNull(payload.RelayUrl);
         target.SelfHostedRelayUrl = TrimOrNull(payload.SelfHostedRelayUrl);
-        target.OneDriveClientId = TrimOrNull(payload.OneDriveClientId);
     }
 
     /// <summary>检查备份 ZIP 中是否包含 secrets.bin，存在则返回其原始密文字节，否则返回 null。</summary>

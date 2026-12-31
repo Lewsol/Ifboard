@@ -1,10 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: sync of Rime user dictionaries, settings and touch model (Cloudflare file store, or WebDAV) + GitHub release update check.
- *
- * Rime keeps one snapshot per device in  <rime user dir>/sync/<installation_id>/ (one .userdb.txt per dictionary)
- * and merges every other device folder found there when it syncs. WebDAV mirrors that layout:
- *   <server>/<dir>/<installation_id>/<name>.userdb.txt
+ * Ifboard: 通过中继同步词库、设置和触摸习惯，并检查 GitHub 版本更新。
  */
 package org.fcitx.fcitx5.android.ifboard
 
@@ -29,26 +25,17 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
-import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.ifboard.clipsync.ClipSync
-import org.fcitx.fcitx5.android.ifboard.clipsync.CloudDrive
-import org.fcitx.fcitx5.android.ifboard.clipsync.OneDriveStore
 import org.fcitx.fcitx5.android.ifboard.clipsync.SyncInvite
 import org.fcitx.fcitx5.android.input.keyboard.TypoCorrector
 import timber.log.Timber
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -56,9 +43,6 @@ import java.util.concurrent.atomic.AtomicLong
 object IfboardSync {
 
     const val REPO = "Lewsol/Ifboard"
-    const val URL_KOOFR = "https://app.koofr.net/dav/Koofr"
-    const val URL_JIANGUOYUN = "https://dav.jianguoyun.com/dav/"
-    const val DEFAULT_WEBDAV_URL = URL_KOOFR
     private const val TOUCH_MODEL_DIR = "_touch_model"
     private const val TOUCH_MODEL_FILE = "touch_model.json"
     private const val AUTO_SYNC_RETRY_COOLDOWN_MS = 30L * 60 * 1000L
@@ -73,13 +57,6 @@ object IfboardSync {
         val settingsDownloaded: Int = 0,
         /** 个人补全词条 / 学词屏蔽表这次有上传或下载 */
         val completionsSynced: Boolean = false
-    )
-
-    data class ConnectionTestResult(
-        val deviceDirs: List<String>,
-        val hasCloudTouchModel: Boolean,
-        val cloudTouchSamples: Int,
-        val cloudSettingsCount: Int = 0
     )
 
     private val autoSyncRunning = AtomicBoolean(false)
@@ -116,7 +93,7 @@ object IfboardSync {
         }
     }
 
-    /** 同上，服务器说太忙（429 / 502–504）时等几秒再试，最多三次。一轮同步要发几十个请求，坚果云很容易嫌太快 */
+    /** 服务器繁忙时退避重试，最多请求三次。 */
     fun executePatient(client: OkHttpClient, req: Request): okhttp3.Response {
         var attempt = 0
         while (true) {
@@ -127,16 +104,6 @@ object IfboardSync {
             Thread.sleep(wait * 1000)
             attempt++
         }
-    }
-
-    /** WebDAV 的错误码换成小白能懂的话 */
-    private fun davError(code: Int, what: String): String = when (code) {
-        401 -> "账号或密码不对"
-        403 -> "网盘拒绝访问：请检查应用密码和文件夹权限"
-        423 -> "网盘里的文件正被占用，请稍后再试"
-        429, 502, 503, 504 -> "网盘太忙，请过几分钟再试"
-        507 -> "网盘空间满了"
-        else -> "$what（$code）"
     }
 
     /** Ask Rime to export this device's snapshot and merge the others (same as the keyboard's 同步) */
@@ -198,178 +165,8 @@ object IfboardSync {
         if (dir.isDirectory) dir.deleteRecursively()
     }
 
-    internal class Dav(base: String, private val user: String, private val pass: String) : SettingsSync.RemoteStore {
-        val root = base.trimEnd('/') + "/"
-        /** 文件夹名里的空格、# 和中文都要编码，不然地址会被截断 */
-        private fun enc(path: String) = path.split('/').joinToString("/") {
-            java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")
-        }
-
-        private fun req(url: String) = Request.Builder().url(url).header("Authorization", Credentials.basic(user, pass))
-
-        override fun mkcol(path: String) {
-            val clean = path.trim('/').ifEmpty { return }
-            var current = ""
-            for (seg in clean.split('/')) {
-                if (seg.isBlank()) continue
-                current = if (current.isEmpty()) seg else "$current/$seg"
-                executePatient(http, req(root + enc(current) + "/").method("MKCOL", null).build()).use {
-                                        if (it.code !in 200..399 && it.code != 405) error(davError(it.code, "创建目录失败"))
-                }
-            }
-        }
-
-        override fun put(path: String, bytes: ByteArray, contentType: String) {
-            executePatient(http, req(root + enc(path)).put(bytes.toRequestBody(contentType.toMediaType())).build()).use {
-                                if (!it.isSuccessful) error(davError(it.code, "上传失败"))
-            }
-        }
-
-        override fun delete(path: String) {
-            executePatient(http, req(root + enc(path)).delete().build()).use {
-                if (!it.isSuccessful && it.code != 404) error(davError(it.code, "删除失败"))
-            }
-        }
-
-        override fun getWithMeta(path: String): SettingsSync.RemoteBlob? {
-            executePatient(http, req(root + enc(path)).get().build()).use { resp ->
-                if (resp.code == 404) return null
-                                if (!resp.isSuccessful) error(davError(resp.code, "下载失败"))
-                val bytes = resp.body?.bytes() ?: ByteArray(0)
-                val lmStr = resp.header("Last-Modified")
-                val lmMs = if (!lmStr.isNullOrBlank()) {
-                    runCatching {
-                        SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss z", Locale.US).apply {
-                            timeZone = TimeZone.getTimeZone("GMT")
-                        }.parse(lmStr)?.time ?: 0L
-                    }.getOrDefault(0L)
-                } else 0L
-                return SettingsSync.RemoteBlob(bytes, lmMs)
-            }
-        }
-
-        /** 条件下载：内容未变（304）时返回 (null, 原 etag)，省流量 */
-        fun getIfChanged(path: String, etag: String?): Pair<ByteArray?, String?> {
-            val b = req(root + enc(path)).get()
-            if (!etag.isNullOrEmpty()) b.header("If-None-Match", etag)
-            executePatient(http, b.build()).use {
-                if (it.code == 304) return null to etag
-                if (!it.isSuccessful) return null to null
-                return it.body?.bytes() to it.header("ETag")
-            }
-        }
-
-        fun get(path: String): ByteArray? =
-            executePatient(http, req(root + enc(path)).get().build()).use { if (it.isSuccessful) it.body?.bytes() else null }
-
-        /** names of direct children; folders end with "/" */
-        override fun list(path: String): List<String> {
-            val body = """<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"""
-            val clean = path.trim('/')
-            val url = if (clean.isEmpty()) root else root + enc(clean) + "/"
-            executePatient(
-                http,
-                req(url).header("Depth", "1").method("PROPFIND", body.toRequestBody("application/xml".toMediaType())).build()
-            ).use { resp ->
-                                if (resp.code == 404) return emptyList()
-                if (!resp.isSuccessful) error(davError(resp.code, "服务器响应异常"))
-                val xml = resp.body?.string().orEmpty()
-                val self = runCatching {
-                    java.net.URLDecoder.decode(java.net.URI(url).rawPath, "UTF-8")
-                }.getOrDefault(java.net.URI(url).path).trimEnd('/')
-                val parser = android.util.Xml.newPullParser().apply {
-                    setFeature(org.xmlpull.v1.XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
-                    setInput(xml.reader())
-                }
-                val out = mutableListOf<String>()
-                var inResponse = false
-                var href: String? = null
-                var isCollection = false
-                var event = parser.eventType
-                while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
-                    when (event) {
-                        org.xmlpull.v1.XmlPullParser.START_TAG -> when (parser.name.lowercase()) {
-                            "response" -> {
-                                inResponse = true
-                                href = null
-                                isCollection = false
-                            }
-                            "href" -> if (inResponse) href = parser.nextText().trim()
-                            "collection" -> if (inResponse) isCollection = true
-                        }
-                        org.xmlpull.v1.XmlPullParser.END_TAG -> if (parser.name.lowercase() == "response" && inResponse) {
-                            inResponse = false
-                            val raw = href
-                            if (!raw.isNullOrBlank()) {
-                                val decoded = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
-                                val pathOnly = if (decoded.startsWith("http")) {
-                                    runCatching { java.net.URI(decoded).path }.getOrDefault(decoded)
-                                } else {
-                                    decoded
-                                }
-                                val trimmed = pathOnly.trimEnd('/')
-                                if (trimmed != self && trimmed.isNotEmpty()) {
-                                    val name = trimmed.substringAfterLast('/')
-                                    if (name.isNotEmpty()) {
-                                        val dir = isCollection || pathOnly.endsWith("/")
-                                        out += if (dir) "$name/" else name
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    event = parser.next()
-                }
-                return out.distinct()
-            }
-        }
-    }
-
-    /** WebDAV 地址有没有问题；null 表示可以用 */
-    fun webdavUrlProblem(raw: String): String? {
-        val url = raw.trim().toHttpUrlOrNull() ?: return "地址格式不对，应该像 https://example.com/dav/"
-        return if (!url.isHttps && !IfboardHttp.isLanHost(url.host)) "外网地址必须用 https，否则密码会被看到" else null
-    }
-
-    suspend fun testConnection(url: String, user: String, pass: String, dir: String): ConnectionTestResult =
-        withContext(Dispatchers.IO) {
-            val cleanUrl = url.trim().ifEmpty { DEFAULT_WEBDAV_URL }
-            webdavUrlProblem(cleanUrl)?.let { error(it) }
-            require(user.isNotBlank() && pass.isNotBlank()) { "请先填写 WebDAV 账号和密码" }
-            val dav = Dav(cleanUrl, user, pass)
-            val base = dir.trim('/').ifEmpty { "Ifboard" }
-            // 先探测根目录验证认证是否通过，再检查目标目录与触摸习惯文件
-            dav.list("")
-            val dirs = dav.list(base)
-                .filter { it.endsWith("/") }
-                .map { it.trimEnd('/') }
-                .filter { !it.startsWith("_") && !it.startsWith(".") }
-            val touchJson = dav.get("$base/$TOUCH_MODEL_DIR/$TOUCH_MODEL_FILE")?.toString(Charsets.UTF_8)
-            val parsedTouch = touchJson?.let { TypoCorrector.parsePayload(it) }
-            val cloudSettingsCount = runCatching { SettingsSync.countCloudSettings(dav, base) }.getOrDefault(0)
-            ConnectionTestResult(
-                deviceDirs = dirs,
-                hasCloudTouchModel = parsedTouch != null,
-                cloudTouchSamples = parsedTouch?.samples ?: 0,
-                cloudSettingsCount = cloudSettingsCount
-            )
-        }
-
-    suspend fun webdavSync(ctx: Context, url: String, user: String, pass: String, dir: String): Result =
-        withContext(Dispatchers.IO) {
-            val cleanUrl = url.trim().ifEmpty { DEFAULT_WEBDAV_URL }
-            require(cleanUrl.startsWith("http")) { "请先填写 WebDAV 地址" }
-            require(user.isNotBlank() && pass.isNotBlank()) { "请先填写 WebDAV 账号和密码" }
-            val id = installationId(ctx) ?: error("还没有生成本机的 Rime 设备号，请先打一会儿字")
-            rimeSync()
-            syncWith(ctx, Dav(cleanUrl, user, pass), dir.trim('/').ifEmpty { "Ifboard" }, id,
-                File(ctx.filesDir, "ifboard_settings_sync.json"))
-        }
-
     /** Cloudflare 文件存储里的根目录名（路径整体加密，看不出来） */
     private const val CLOUD_BASE = "Ifboard"
-    /** 已经把 WebDAV 上的旧数据合并进 Cloudflare */
-    private const val PREF_CF_MIGRATED = "ifb_cf_store_migrated"
     /** 收到 "files" 通知触发的同步，两次至少间隔这么久；这次同步的上传也不再通知别的设备（防止几台设备互相触发） */
     private const val NOTIFY_SYNC_COOLDOWN_MS = 4L * 60 * 60 * 1000L
     private const val NOTIFY_SYNC_DELAY_MS = 15_000L
@@ -377,9 +174,6 @@ object IfboardSync {
     private val lastNotifySyncMs = AtomicLong(0L)
     @Volatile
     private var notifyJob: Job? = null
-
-    private fun webdavConfigured(sp: android.content.SharedPreferences) =
-        sp.getString("ifb_webdav_user", "").orEmpty().isNotBlank() && WebDavSecret.get(sp).isNotBlank()
 
     /** 进度和合并用的词表快照按中继、房间隔离，文件名不含访问密钥。 */
     internal fun relayState(access: ClipSync.CloudAccess): String {
@@ -389,143 +183,29 @@ object IfboardSync {
         return "ifboard_settings_sync_self_$id.json"
     }
 
-    /** 选了中继，而且填好地址、配好对 */
-    fun usesCloud(): Boolean = ClipSync.cloudAccess() != null
+    fun configured(): Boolean = ClipSync.cloudAccess() != null
 
-    /** 一个能存词库和设置的地方。[state] 记着上次和它同步到哪里，各存各的，互不影响 */
-    private class Place(val name: String, val base: String, val state: File, val store: SettingsSync.RemoteStore)
-
-    private fun place(ctx: Context, m: SyncPlan.Method?): Place? {
-        fun state(name: String) = File(ctx.filesDir, name)
-        val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
-        return when (m) {
-            SyncPlan.Method.Cloudflare, SyncPlan.Method.SelfHosted -> ClipSync.cloudAccess()?.let {
-                Place(m.label, CLOUD_BASE, state(relayState(it)), CloudStore(it))
-            }
-            SyncPlan.Method.WebDav -> {
-                val url = sp.getString("ifb_webdav_url", null).orEmpty().trim().ifEmpty { DEFAULT_WEBDAV_URL }
-                if (!webdavConfigured(sp) || !url.startsWith("http")) null
-                else Place(
-                    "WebDAV", sp.getString("ifb_webdav_dir", null).orEmpty().trim('/').ifEmpty { "Ifboard" },
-                    state("ifboard_settings_sync.json"), Dav(url, sp.getString("ifb_webdav_user", "").orEmpty(), WebDavSecret.get(sp))
-                )
-            }
-            SyncPlan.Method.OneDrive ->
-                if (!CloudDrive.isLoggedIn()) null
-                else Place("OneDrive", CLOUD_BASE, state("ifboard_settings_sync_od.json"), OneDriveStore)
-            SyncPlan.Method.Lan, null -> null
-        }
-    }
-
-    /** 主同步的存放处；选了「同一个 Wi-Fi」或还没配好时为 null */
-    private fun mainPlace(ctx: Context) = place(ctx, SyncPlan.method())
-    private fun backupPlace(ctx: Context) = place(ctx, SyncPlan.backup())
-
-    /** 备份包放在主同步里（主同步不存文件时放备用里）：存储和根目录 */
-    internal fun backupStore(ctx: Context): Triple<String, String, SettingsSync.RemoteStore>? =
-        (mainPlace(ctx) ?: backupPlace(ctx))?.let { Triple(it.name, it.base, it.store) }
-
-    /** 主同步方式的存储和根目录（剪贴板固定条目放在里面）；只选了「同一个 Wi-Fi」时为 null */
-    internal fun primaryStore(ctx: Context, notice: String): Pair<String, SettingsSync.RemoteStore>? {
-        if (SyncPlan.method().isRelay)
-            return ClipSync.cloudAccess()?.let { CLOUD_BASE to CloudStore(it, notice = notice) }
-        return mainPlace(ctx)?.let { it.base to it.store }
-    }
-
-    /** 能同步词库和设置：主同步或备用同步至少配好了一个 */
-    fun configured(ctx: Context): Boolean = when (SyncPlan.method()) {
-        SyncPlan.Method.Cloudflare, SyncPlan.Method.SelfHosted -> usesCloud() || SyncPlan.backup() != null
-        SyncPlan.Method.WebDav -> backupConfigured(ctx)
-        SyncPlan.Method.OneDrive -> CloudDrive.isLoggedIn() || SyncPlan.backup() != null
-        SyncPlan.Method.Lan -> SyncPlan.backup() != null
-    }
-
-    /** WebDAV 的账号填好了（不管现在用不用它） */
-    fun backupConfigured(ctx: Context): Boolean {
-        val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
-        // 先看账号（不解密），没填就不用碰 Keystore
-        return !sp.getString("ifb_webdav_user", null).isNullOrBlank() && webdavConfigured(sp)
-    }
+    internal fun backupStore(): Triple<String, String, SettingsSync.RemoteStore>? =
+        ClipSync.cloudAccess()?.let { Triple(SyncPlan.method().label, CLOUD_BASE, CloudStore(it)) }
 
     private const val PREF_LAST_VIA = "ifb_sync_last_via"
-    private const val PREF_LAST_BACKUP = "ifb_sync_last_backup"
-    private const val BACKUP_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000L
 
     /** 上一次同步实际走的通道，给界面显示 */
     fun lastVia(ctx: Context): String =
-        PreferenceManager.getDefaultSharedPreferences(ctx).getString(PREF_LAST_VIA, null)?.replace("网盘", " WebDAV")?.trim()
-            ?: SyncPlan.method().label
-
-    private suspend fun syncPlace(ctx: Context, p: Place): Result {
-        if (p.store is CloudStore) return cloudSync(ctx)
-        return withContext(OneDriveStore.io()) {
-            val id = installationId(ctx) ?: error("还没有生成本机的 Rime 设备号，请先打一会儿字")
-            cloudMutex.withLock {
-                rimeSync()
-                syncWith(ctx, p.store, p.base, id, p.state)
-            }
-        }
-    }
-
-    /** 「立即同步」与自动同步的统一入口：先走主同步，连不上时改走备用 */
-    suspend fun syncNow(ctx: Context): Result {
-        val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
-        fun via(name: String) = sp.edit().putString(PREF_LAST_VIA, name).apply()
-        fun backedUp() = sp.edit().putLong(PREF_LAST_BACKUP, System.currentTimeMillis()).apply()
-        if (!Features.syncEnabled) error("同步已关闭，请先在「同步与传输」里打开")
-        val main = mainPlace(ctx)
-        val backup = backupPlace(ctx)
-        if (main == null) {
-            val only = backup ?: error("还没有设置同步，请先打开「同步与传输」里的向导")
-            return syncPlace(ctx, only).also { via("备用 " + only.name); backedUp() }
-        }
-        val r = try {
-            syncPlace(ctx, main)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (backup == null) throw e
-            Timber.w(e, "main sync failed, using the backup")
-            return syncPlace(ctx, backup).also { via("备用 " + backup.name); backedUp() }
-        }
-        via(main.name)
-        // 备用平时也要跟上：每周顺带同步一次，主同步哪天不能用了数据也不会太旧
-        if (backup != null && System.currentTimeMillis() - sp.getLong(PREF_LAST_BACKUP, 0L) > BACKUP_INTERVAL_MS) {
-            runCatching { syncPlace(ctx, backup); backedUp() }.onFailure { Timber.w(it, "weekly backup sync failed") }
-        }
-        return r
-    }
+        PreferenceManager.getDefaultSharedPreferences(ctx).getString(PREF_LAST_VIA, null) ?: SyncPlan.method().label
 
     /** [quiet]：上传不通知其他设备，收到通知后做的同步用 */
-    suspend fun cloudSync(ctx: Context, quiet: Boolean = false): Result = withContext(Dispatchers.IO) {
-        val access = ClipSync.cloudAccess() ?: error("请先填写云中转地址并完成剪贴板配对")
+    suspend fun syncNow(ctx: Context, quiet: Boolean = false): Result = withContext(Dispatchers.IO) {
+        check(Features.syncEnabled) { "同步已关闭，请先在「同步与传输」里打开" }
+        val access = ClipSync.cloudAccess() ?: error("请先设置中继并完成配对")
         val id = installationId(ctx) ?: error("还没有生成本机的 Rime 设备号，请先打一会儿字")
         cloudMutex.withLock {
-            val sp = PreferenceManager.getDefaultSharedPreferences(ctx)
-            // 第一次：先从 WebDAV 拉旧数据并合并到本机，再整体写进 Cloudflare
-            val selfHosted = SyncInvite.isSelfHosted(access.baseUrl)
-            var migrated = selfHosted || sp.getBoolean(PREF_CF_MIGRATED, false)
-            val store = CloudStore(access, quiet)
-            // 别的设备已经把设置搬到 Cloudflare 了：不要再让 WebDAV 上的旧内容经本机盖过去
-            if (!migrated && SettingsSync.countCloudSettings(store, CLOUD_BASE) > 0) migrated = true
-            if (!migrated && webdavConfigured(sp)) {
-                runCatching {
-                    webdavSync(
-                        ctx,
-                        sp.getString("ifb_webdav_url", DEFAULT_WEBDAV_URL).orEmpty(),
-                        sp.getString("ifb_webdav_user", "").orEmpty(),
-                        WebDavSecret.get(sp),
-                        sp.getString("ifb_webdav_dir", "Ifboard").orEmpty()
-                    )
-                }.onSuccess { migrated = true }
-                    .onFailure { Timber.w(it, "cloud sync: WebDAV migration failed, retry next time") }
-            } else {
-                migrated = true
-                rimeSync()
-            }
-            val r = syncWith(ctx, store, CLOUD_BASE, id, File(ctx.filesDir, relayState(access)))
-            if (!selfHosted) sp.edit().putBoolean(PREF_CF_MIGRATED, migrated).apply()
-            r
+            rimeSync()
+            val result = syncWith(ctx, CloudStore(access, quiet), CLOUD_BASE, id, File(ctx.filesDir, relayState(access)))
+            val method = if (SyncInvite.isSelfHosted(access.baseUrl)) SyncPlan.Method.SelfHosted else SyncPlan.Method.Cloudflare
+            PreferenceManager.getDefaultSharedPreferences(ctx).edit().putString(PREF_LAST_VIA, method.label).apply()
+            ClipSync.recordRelaySync(access, force = true)
+            result
         }
     }
 
@@ -556,25 +236,16 @@ object IfboardSync {
      * 只同步个人补全词条和学词屏蔽表。上传后中转会通知其他在线设备「文件变了」，它们随即拉取。
      * @return null 表示没配置同步或还没有设备号
      */
-    suspend fun syncLight(ctx: Context): SettingsSync.SyncOutcome? = withContext(OneDriveStore.io()) {
+    suspend fun syncLight(ctx: Context): SettingsSync.SyncOutcome? = withContext(Dispatchers.IO) {
         val app = ctx.applicationContext
         if (!Features.syncEnabled) return@withContext null
         val id = installationId(app) ?: return@withContext null
         cloudMutex.withLock {
-            suspend fun go(p: Place) = SettingsSync.syncAll(
-                rimeDir = rimeDir(app), stateFile = p.state, store = p.store, baseDir = p.base, deviceId = id, only = LIGHT_FILES
-            )
-            val backup = backupPlace(app)
-            val main = mainPlace(app) ?: return@withLock backup?.let { go(it) }
-            try {
-                go(main)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (backup == null) throw e
-                Timber.w(e, "light sync: main failed, using the backup")
-                go(backup)
-            }
+            val access = ClipSync.cloudAccess() ?: return@withLock null
+            SettingsSync.syncAll(
+                rimeDir = rimeDir(app), stateFile = File(app.filesDir, relayState(access)),
+                store = CloudStore(access), baseDir = CLOUD_BASE, deviceId = id, only = LIGHT_FILES
+            ).also { ClipSync.recordRelaySync(access) }
         }
     }
 
@@ -584,8 +255,7 @@ object IfboardSync {
     /** 粗筛：哪种方式都没填过就不用往下看（只读内存里的设置，不解密、不联网） */
     private fun anyFilled(sp: android.content.SharedPreferences) =
         !sp.getString(ClipSync.PREF_RELAY_URL, null).isNullOrBlank() ||
-            !sp.getString(ClipSync.PREF_SELF_HOSTED_URL, null).isNullOrBlank() ||
-            !sp.getString("ifb_webdav_user", null).isNullOrBlank() || CloudDrive.isLoggedIn()
+            !sp.getString(ClipSync.PREF_SELF_HOSTED_URL, null).isNullOrBlank()
 
     /** 弹键盘时顺便拉一次（最多 10 分钟一次）：熄屏、断网时错过的「文件变了」通知靠这个补上 */
     private fun maybeLightPull(app: Context, sp: android.content.SharedPreferences) {
@@ -624,7 +294,7 @@ object IfboardSync {
     /** 中转通知「别的设备写入了文件存储」：先马上拉一次补全词条 / 屏蔽表，再按原来的节奏做完整同步 */
     fun onCloudFilesChanged(ctx: Context) {
         val app = ctx.applicationContext
-        if (!Features.syncEnabled || !usesCloud()) return
+        if (!Features.syncEnabled || !configured()) return
         // 关了自动同步就只在手动时才动
         if (!PreferenceManager.getDefaultSharedPreferences(app).getBoolean(SyncPlan.PREF_AUTO, true)) return
         scheduleLight(app, LIGHT_PULL_DELAY_MS, "pull")
@@ -638,7 +308,7 @@ object IfboardSync {
             if (!autoSyncRunning.compareAndSet(false, true)) return@launch
             lastNotifySyncMs.set(System.currentTimeMillis())
             try {
-                cloudSync(app, quiet = true)
+                syncNow(app, quiet = true)
                 PreferenceManager.getDefaultSharedPreferences(app).edit()
                     .putLong("ifb_webdav_last", System.currentTimeMillis()).apply()
             } catch (e: Exception) {
@@ -661,7 +331,7 @@ object IfboardSync {
     }
 
     /**
-     * 词库快照、触摸习惯、个人设置的完整同步，WebDAV 与 Cloudflare 共用。调用前先 rimeSync() 导出本机快照。
+     * 词库快照、触摸习惯、个人设置的完整同步，中继同步与配对搬迁共用。调用前先 rimeSync() 导出本机快照。
      * 云端布局：<base>/<installation_id>/<name>.userdb.txt、<base>/_touch_model/、<base>/_settings/…
      */
     private suspend fun syncWith(
@@ -784,7 +454,7 @@ object IfboardSync {
 
         FcitxApplication.getInstance().coroutineScope.launch(Dispatchers.IO) {
             try {
-                if (!configured(app)) return@launch
+                if (!configured()) return@launch
                 if (!networkOk(app)) return@launch
                 lastAutoAttemptMs.set(System.currentTimeMillis())
                 syncNow(app)

@@ -26,7 +26,7 @@ class PrivacyFragment : PaddingPreferenceFragment() {
             addCategory("仅按需发起的网络请求") {
                 addPreference(
                     title = "词库、设置和剪贴板同步",
-                    summary = "只有您自己设置了同步才会联网，连的是您自己的 Cloudflare、WebDAV 服务器或 OneDrive。剪贴板和文件在发出前就已加密，别人看不到内容。"
+                    summary = "只有您自己设置了同步才会联网，连的是您自己的 Cloudflare 或自建中继服务器。剪贴板和文件在发出前就已加密，别人看不到内容。"
                 )
                 addPreference(
                     title = "键盘内置翻译与语音输入",

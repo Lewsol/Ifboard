@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 个人 Rime 设置与自定义短语的 WebDAV 双向同步（按平台隔离 + 共享短语）。
+ * Ifboard: 个人 Rime 设置与自定义短语的双向同步（按平台隔离 + 共享短语）。
  */
 package org.fcitx.fcitx5.android.ifboard
 

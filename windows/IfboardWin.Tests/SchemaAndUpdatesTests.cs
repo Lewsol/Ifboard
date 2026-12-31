@@ -61,7 +61,7 @@ public class SchemaAndUpdatesTests
         var release = new WindowsRelease(new Version(3, 0, 0), "v3.0.0-win", "", size, mode == "missing" ? null : digest);
         using var http = new HttpClient(new MapHttpHandler(req =>
         {
-            Assert.Equal(WebDavService.ProjectHomeUrl + "/releases/download/v3.0.0-win/Ifboard-Windows-Setup-3.0.0.exe", req.RequestUri!.AbsoluteUri);
+            Assert.Equal(IfboardSync.ProjectHomeUrl + "/releases/download/v3.0.0-win/Ifboard-Windows-Setup-3.0.0.exe", req.RequestUri!.AbsoluteUri);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
         }));
         using var cancel = new CancellationTokenSource();

@@ -35,7 +35,7 @@ public static class UpdateAllService
     public sealed class CheckHooks
     {
         public Func<CancellationToken, Task<WindowsRelease?>> CheckApp { get; init; } =
-            WebDavService.CheckAppReleaseAsync;
+            IfboardSync.CheckAppReleaseAsync;
         public Func<CancellationToken, Task<RimeIceDictUpdater.RemoteRelease>> CheckRimeIce { get; init; } =
             ct => RimeIceDictUpdater.CheckUpdateAsync(null, ct);
         public Func<RimeIceDictUpdater.RemoteRelease, bool> HasRimeIceUpdate { get; init; } =
@@ -68,7 +68,7 @@ public static class UpdateAllService
         public Func<bool> CanSync { get; init; } = () => Features.DictSyncAvailable();
         public Func<bool> NeedsRestoreChoice { get; init; } = () => AppSettingsService.Load().PendingRestoreSyncChoice;
         public Func<IProgress<string>?, CancellationToken, Task<SyncResult>> RunSync { get; init; } =
-            (p, ct) => WebDavService.SyncUserDbAsync(WebDavService.LoadConfig(), p, ct);
+            (p, ct) => IfboardSync.SyncUserDbAsync(p, ct);
     }
 
     public static async Task<List<CheckItem>> RunAllChecksAsync(

@@ -752,20 +752,6 @@
                             </Border>
 
                             <StackPanel x:Name="SyncBodyPanel">
-                                <Border x:Name="LegacyImportBanner" Style="{StaticResource NoteBoxStyle}" Visibility="Collapsed" Margin="0,0,0,16">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="发现旧版的 WebDAV 同步配置" FontWeight="SemiBold" FontSize="13" />
-                                            <TextBlock Text="可以一键填入原来的服务器和账号，并改用本机加密保存。" Style="{StaticResource HintTextStyle}" />
-                                        </StackPanel>
-                                        <Button Grid.Column="1" Style="{StaticResource BrandButtonStyle}" Content="一键填入" Click="ImportLegacyWebDav_Click" />
-                                    </Grid>
-                                </Border>
-
                                 <Border x:Name="PendingRestoreBanner" Style="{StaticResource NoteBoxStyle}" Visibility="Collapsed" Margin="0,0,0,16">
                                     <TextBlock Style="{StaticResource HintTextStyle}" Foreground="{DynamicResource WpTextBrush}"
                                                Text="本机刚从备份恢复，为避免旧备份盖掉云端较新的内容，已暂缓自动同步。请点击下方「立即同步」，并选择以云端还是以备份为准。" />
@@ -780,15 +766,21 @@
                                 </Grid>
                                 <Border Style="{StaticResource CardStyle}">
                                     <StackPanel>
-                                        <theme:SettingRow x:Name="PrimaryMethodRow" Title="主同步方式" Hint="可选 Cloudflare、自建中继服务器、WebDAV、OneDrive 或仅局域网。更换方式不会删除其他方式已经填好的配置。" Keywords="主同步 同步方式 cloudflare 自建中继服务器 webdav onedrive 局域网">
+                                        <theme:SettingRow x:Name="PrimaryMethodRow" Title="同步方式" Hint="可选 Cloudflare、自建中继服务器或仅局域网。切换后保留之前配置的中继地址。" Keywords="同步方式 cloudflare 自建中继服务器 局域网">
                                             <StackPanel Orientation="Horizontal">
                                                 <Border x:Name="PrimarySyncBadge" Style="{StaticResource BadgeStyle}" Background="{DynamicResource WpGlassBgBrush}">
                                                     <TextBlock x:Name="PrimarySyncStatusText" Text="未配置" FontSize="12" Foreground="{DynamicResource WpTextSecondaryBrush}" />
                                                 </Border>
                                             </StackPanel>
                                         </theme:SettingRow>
-                                        <theme:SettingRow Title="更换同步方式" Hint="在 Cloudflare 云中转、自建中继服务器、WebDAV、OneDrive 和仅局域网之间切换，或加入已有设备。" Keywords="更换 切换 向导 引导 一键部署 配对 wizard">
+                                        <theme:SettingRow Title="更换同步方式" Hint="在 Cloudflare 云中转、自建中继服务器和仅局域网之间切换，或加入已有设备。" Keywords="更换 切换 向导 引导 一键部署 配对 wizard">
                                             <Button x:Name="SyncWizardBtn" Style="{StaticResource GhostButtonStyle}" Content="更换同步方式…" Click="OpenSyncWizard_Click" />
+                                        </theme:SettingRow>
+                                        <theme:SettingRow x:Name="SyncDevicesRow" Title="同步设备" Hint="查看设备数量和最近同步时间" Keywords="设备管理 重命名 改名 清理 记录" Visibility="Collapsed" IsVisibleChanged="SyncDevices_VisibilityChanged">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Button Content="刷新" Style="{StaticResource GhostButtonStyle}" Click="RefreshDevices_Click" Margin="0,0,8,0" />
+                                                <Button Content="管理设备" Style="{StaticResource GhostButtonStyle}" Click="ManageDevices_Click" />
+                                            </StackPanel>
                                         </theme:SettingRow>
                                         <theme:SettingRow x:Name="SyncNowRow" Title="立即同步词库与设置" Hint="手动同步不受自动同步间隔、固定时间或网络类型限制。" Keywords="同步 立即同步 词频 userdb 设置 短语 上传 下载">
                                             <Button x:Name="SyncNowBtn" Style="{StaticResource BrandButtonStyle}" Content="立即同步" Click="SyncNow_Click" />
@@ -830,100 +822,7 @@
                                     </Border>
                                 </StackPanel>
 
-                                <!-- 2B. WebDAV 主同步卡片 -->
-                                <StackPanel x:Name="SyncCardWebDav" Visibility="Collapsed">
-                                    <TextBlock Text="WebDAV" Style="{StaticResource SectionTitleStyle}" />
-                                    <Border Style="{StaticResource CardStyle}" Padding="18,6,18,16">
-                                        <StackPanel>
-                                            <theme:SettingRow Title="WebDAV 服务商" Hint="Koofr、坚果云、自己搭的 Nextcloud / 群晖等。" Keywords="webdav koofr 坚果云 nextcloud 群晖 自定义 服务器" ShowSeparator="False">
-                                                <Border Style="{StaticResource SegmentHostStyle}">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <RadioButton x:Name="ProviderKoofrRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="WebDavProvider" Content="Koofr" Checked="ProviderRadio_Checked" />
-                                                        <RadioButton x:Name="ProviderJgyRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="WebDavProvider" Content="坚果云" Checked="ProviderRadio_Checked" />
-                                                        <RadioButton x:Name="ProviderCustomRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="WebDavProvider" Content="自定义" Checked="ProviderRadio_Checked" />
-                                                    </StackPanel>
-                                                </Border>
-                                            </theme:SettingRow>
-                                            <Grid Margin="0,6,0,0">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="14" />
-                                                    <ColumnDefinition Width="170" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel>
-                                                    <TextBlock Text="服务器地址" Style="{StaticResource FieldLabelStyle}" />
-                                                    <TextBox x:Name="DavUrlBox" Style="{StaticResource WarmTextBoxStyle}" FontFamily="{StaticResource WpMonoFont}" FontSize="12.5" TextChanged="DavField_TextChanged" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="2">
-                                                    <TextBlock Text="文件夹名" Style="{StaticResource FieldLabelStyle}" />
-                                                    <TextBox x:Name="DavDirBox" Style="{StaticResource WarmTextBoxStyle}" />
-                                                </StackPanel>
-                                            </Grid>
-                                            <TextBlock x:Name="DavUrlWarningText" Style="{StaticResource HintTextStyle}" Visibility="Collapsed" Margin="2,6,2,0" />
-                                            <Grid Margin="0,12,0,0">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="14" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel>
-                                                    <TextBlock Text="账号（邮箱或用户名）" Style="{StaticResource FieldLabelStyle}" />
-                                                    <TextBox x:Name="DavUserBox" Style="{StaticResource WarmTextBoxStyle}" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="2">
-                                                    <TextBlock Text="密码 / 应用专用密码" Style="{StaticResource FieldLabelStyle}" />
-                                                    <Grid>
-                                                        <PasswordBox x:Name="DavPassBox" Style="{StaticResource WarmPasswordBoxStyle}" Padding="11,8,64,8" />
-                                                        <TextBox x:Name="DavPassVisibleBox" Style="{StaticResource WarmTextBoxStyle}" Padding="11,8,64,8" Visibility="Collapsed" />
-                                                        <Button x:Name="TogglePassBtn" Content="显示" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                                Margin="0,0,5,0" MinHeight="28" Padding="12,0" FontSize="12"
-                                                                Style="{StaticResource TextButtonStyle}" Click="TogglePassword_Click" />
-                                                    </Grid>
-                                                </StackPanel>
-                                            </Grid>
-                                            <WrapPanel Margin="0,14,0,6">
-                                                <Button x:Name="TestDavBtn" Style="{StaticResource BrandButtonStyle}" Content="保存并测试 WebDAV" Click="TestWebDav_Click" />
-                                            </WrapPanel>
-                                            <theme:SettingRow Title="局域网配对码" Hint="用于同一网络下的剪贴板与文件加密互通。" Keywords="配对 配对码">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock x:Name="PairStatusTextDav" Text="未配对" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
-                                                    <Button Content="查看" Style="{StaticResource GhostButtonStyle}" Margin="0,0,6,0" Click="PairShow_Click" />
-                                                    <Button Content="输入…" Style="{StaticResource GhostButtonStyle}" Margin="0,0,6,0" Click="PairInput_Click" />
-                                                    <Button Content="生成新的" Style="{StaticResource GhostButtonStyle}" Click="PairGenerate_Click" />
-                                                </StackPanel>
-                                            </theme:SettingRow>
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
-
-                                <!-- 2C. OneDrive 主同步卡片 -->
-                                <StackPanel x:Name="SyncCardOneDrive" Visibility="Collapsed">
-                                    <TextBlock Text="OneDrive" Style="{StaticResource SectionTitleStyle}" />
-                                    <Border Style="{StaticResource CardStyle}">
-                                        <StackPanel>
-                                            <theme:SettingRow Title="微软账号" Hint="词库、设置与备份存到 OneDrive 应用目录的 Ifboard/ 文件夹下，不碰你的其他文件。" Keywords="onedrive 微软 账号 登录">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock x:Name="OneDriveStatusText" Text="未登录" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
-                                                    <Button x:Name="OneDriveButton" Content="登录" Style="{StaticResource GhostButtonStyle}" Margin="0,0,8,0" Click="OneDriveButton_Click" />
-                                                    <Button x:Name="TestOneDriveBtn" Content="测试连接" Style="{StaticResource BrandButtonStyle}" Click="TestOneDrive_Click" />
-                                                </StackPanel>
-                                            </theme:SettingRow>
-                                            <theme:SettingRow Title="自定义应用 ID（可选）" Hint="留空使用 Ifboard 内置的即可；仅自行申请微软应用时需要填写。" Keywords="onedrive client id 应用 azure">
-                                                <TextBox x:Name="OneDriveClientIdBox" Width="300" Style="{StaticResource WarmTextBoxStyle}" FontFamily="{StaticResource WpMonoFont}" FontSize="12" LostFocus="OneDriveClientIdBox_LostFocus" />
-                                            </theme:SettingRow>
-                                            <theme:SettingRow Title="配对码" Hint="用于剪贴板和文件传输的端到端加密，各设备需使用同一配对码。" Keywords="配对 配对码">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock x:Name="PairStatusTextOd" Text="未配对" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
-                                                    <Button Content="查看" Style="{StaticResource GhostButtonStyle}" Margin="0,0,6,0" Click="PairShow_Click" />
-                                                    <Button Content="输入…" Style="{StaticResource GhostButtonStyle}" Margin="0,0,6,0" Click="PairInput_Click" />
-                                                    <Button Content="生成新的" Style="{StaticResource GhostButtonStyle}" Click="PairGenerate_Click" />
-                                                </StackPanel>
-                                            </theme:SettingRow>
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
-
-                                <!-- 2D. 仅局域网卡片 -->
+                                <!-- 2B. 仅局域网卡片 -->
                                 <StackPanel x:Name="SyncCardLan" Visibility="Collapsed">
                                     <TextBlock Text="仅局域网同步" Style="{StaticResource SectionTitleStyle}" />
                                     <Border Style="{StaticResource CardStyle}">
@@ -939,85 +838,6 @@
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
-
-                                <!-- 3. 备用同步（折叠成一行，点开才展开） -->
-                                <Border Style="{StaticResource CardStyle}" Padding="14,10">
-                                    <Expander x:Name="BackupSyncExpander" IsExpanded="False" Foreground="{DynamicResource WpTextBrush}">
-                                        <Expander.Header>
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock x:Name="BackupSyncHeaderText" Text="备用同步：未设置" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                <TextBlock Text="（主同步连不上时自动切换，平时每周顺带同步一次）" FontSize="12" Foreground="{DynamicResource WpMutedBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
-                                            </StackPanel>
-                                        </Expander.Header>
-                                        <StackPanel Margin="4,12,4,4">
-                                            <theme:SettingRow Title="备用同步方式" Hint="在主同步之外可选一种备用方式（不能与主同步相同）。" Keywords="备用同步 webdav onedrive">
-                                                <Border Style="{StaticResource SegmentHostStyle}">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <RadioButton x:Name="BackupNoneRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="BackupSyncMethod" Content="不使用" Checked="BackupMethodRadio_Checked" />
-                                                        <RadioButton x:Name="BackupWebDavRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="BackupSyncMethod" Content="WebDAV" Checked="BackupMethodRadio_Checked" />
-                                                        <RadioButton x:Name="BackupOneDriveRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="BackupSyncMethod" Content="OneDrive" Checked="BackupMethodRadio_Checked" />
-                                                    </StackPanel>
-                                                </Border>
-                                            </theme:SettingRow>
-
-                                            <!-- 备用 WebDAV 表单 -->
-                                            <StackPanel x:Name="BackupWebDavPanel" Visibility="Collapsed" Margin="0,8,0,0">
-                                                <WrapPanel Margin="0,0,0,8">
-                                                    <Border Style="{StaticResource SegmentHostStyle}">
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <RadioButton x:Name="BakDavKoofrRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="BakDavProv" Content="Koofr" Checked="BakDavProvider_Checked" />
-                                                            <RadioButton x:Name="BakDavJgyRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="BakDavProv" Content="坚果云" Checked="BakDavProvider_Checked" />
-                                                            <RadioButton x:Name="BakDavCustomRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="BakDavProv" Content="自定义" Checked="BakDavProvider_Checked" />
-                                                        </StackPanel>
-                                                    </Border>
-                                                </WrapPanel>
-                                                <Grid Margin="0,0,0,8">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="12" />
-                                                        <ColumnDefinition Width="150" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel>
-                                                        <TextBlock Text="WebDAV 服务器地址" Style="{StaticResource FieldLabelStyle}" />
-                                                        <TextBox x:Name="BakDavUrlBox" Style="{StaticResource WarmTextBoxStyle}" FontFamily="{StaticResource WpMonoFont}" FontSize="12" TextChanged="BakDavUrlBox_TextChanged" />
-                                                    </StackPanel>
-                                                    <StackPanel Grid.Column="2">
-                                                        <TextBlock Text="文件夹名" Style="{StaticResource FieldLabelStyle}" />
-                                                        <TextBox x:Name="BakDavDirBox" Style="{StaticResource WarmTextBoxStyle}" />
-                                                    </StackPanel>
-                                                </Grid>
-                                                <TextBlock x:Name="BakDavWarnText" Style="{StaticResource HintTextStyle}" Visibility="Collapsed" Margin="2,0,2,8" />
-                                                <Grid Margin="0,0,0,10">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="12" />
-                                                        <ColumnDefinition Width="*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel>
-                                                        <TextBlock Text="账号" Style="{StaticResource FieldLabelStyle}" />
-                                                        <TextBox x:Name="BakDavUserBox" Style="{StaticResource WarmTextBoxStyle}" />
-                                                    </StackPanel>
-                                                    <StackPanel Grid.Column="2">
-                                                        <TextBlock Text="密码 / 应用专用密码" Style="{StaticResource FieldLabelStyle}" />
-                                                        <PasswordBox x:Name="BakDavPassBox" Style="{StaticResource WarmPasswordBoxStyle}" />
-                                                    </StackPanel>
-                                                </Grid>
-                                                <Button x:Name="BakDavSaveBtn" Style="{StaticResource BrandButtonStyle}" HorizontalAlignment="Left" Content="保存并测试备用 WebDAV" Click="SaveBackupWebDav_Click" />
-                                            </StackPanel>
-
-                                            <!-- 备用 OneDrive 面板 -->
-                                            <StackPanel x:Name="BackupOneDrivePanel" Visibility="Collapsed" Margin="0,8,0,0">
-                                                <theme:SettingRow Title="备用 OneDrive 账号" Hint="词库和设置存在 OneDrive 应用目录 Ifboard/ 下。" ShowSeparator="False">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock x:Name="BakOneDriveStatusText" Text="未登录" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource WpTextSecondaryBrush}" />
-                                                        <Button x:Name="BakOneDriveBtn" Content="登录" Style="{StaticResource GhostButtonStyle}" Margin="0,0,8,0" Click="OneDriveButton_Click" />
-                                                        <Button x:Name="BakOneDriveTestBtn" Content="测试连接" Style="{StaticResource BrandButtonStyle}" Click="TestOneDrive_Click" />
-                                                    </StackPanel>
-                                                </theme:SettingRow>
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Expander>
-                                </Border>
 
                                 <!-- 4. 同步内容开关 -->
                                 <TextBlock Text="同步内容" Style="{StaticResource SectionTitleStyle}" />
@@ -1076,13 +896,13 @@
                             <TextBlock Text="这台电脑" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="导出本地备份" Hint="导出方案、模糊音、皮肤、短语、自己的词库和词频，存成 zip 文件；不包含设备号和大模型，导出时可选择加密带上配对与登录。" Keywords="本地备份 导出 zip">
+                                    <theme:SettingRow Title="导出本地备份" Hint="导出方案、模糊音、皮肤、短语、自己的词库和词频，存成 zip 文件；不包含设备号和大模型，导出时可选择加密带上配对信息。" Keywords="本地备份 导出 zip">
                                         <Button x:Name="ExportLocalBackupBtn" Style="{StaticResource GhostButtonStyle}" Content="导出到本地…" Click="ExportLocalBackup_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="从本地文件导入" Hint="始终保留本机设备号；若备份里带了加密的配对和登录，恢复时会询问备份密码。清空旧同步进度，下次同步前会先询问以哪边为准。" Keywords="本地恢复 导入 zip">
+                                    <theme:SettingRow Title="从本地文件导入" Hint="始终保留本机设备号；若备份里带了加密的配对信息，恢复时会询问备份密码。清空旧同步进度，下次同步前会先询问以哪边为准。" Keywords="本地恢复 导入 zip">
                                         <Button x:Name="ImportLocalBackupBtn" Style="{StaticResource GhostButtonStyle}" Content="从本地导入…" Click="ImportLocalBackup_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow x:Name="UndoLoginRow" Title="换回恢复前的配对和登录" Hint="上次恢复时，配对、同步密码和登录换成了备份里的。点一下换回这台电脑原来的，其他内容不变。" Keywords="撤销 恢复 配对 登录 密码" Visibility="Collapsed">
+                                    <theme:SettingRow x:Name="UndoLoginRow" Title="换回恢复前的配对信息" Hint="上次恢复时，配对信息换成了备份里的。点一下换回这台电脑原来的，其他内容不变。" Keywords="撤销 恢复 配对 登录 密码" Visibility="Collapsed">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="换回" Click="UndoLogin_Click" />
                                     </theme:SettingRow>
                                     <theme:SettingRow x:Name="UndoMoveRow" Title="换回搬设置之前的样子" Hint="配对时从别的设备搬来了设置，不满意可以换回去。学过的词会留着。" Keywords="配对 搬设置 撤回 扫码" Visibility="Collapsed">
@@ -1094,7 +914,7 @@
                             <TextBlock Text="云端" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow x:Name="CloudBackupRow" Title="备份到云端" Hint="把备份包存到当前主同步的 _backups/ 目录，每台设备最多保留 3 份；超过 20 MB 时请改用本地备份。" Keywords="云端备份 备份到云端 _backups">
+                                    <theme:SettingRow x:Name="CloudBackupRow" Title="备份到云端" Hint="每台设备在当前中继中最多保留 3 份备份。超过 15 MB 请改用本地备份。" Keywords="云端备份 备份到云端 _backups">
                                         <Button x:Name="BackupCloudBtn" Style="{StaticResource GhostButtonStyle}" Content="备份到云端" Click="BackupToCloud_Click" />
                                     </theme:SettingRow>
                                     <theme:SettingRow x:Name="CloudRestoreRow" Title="从云端恢复" Hint="列出云端 _backups/ 里的备份供选择恢复，覆盖前自动留一份本机安全备份。" Keywords="云端恢复 还原 备份">

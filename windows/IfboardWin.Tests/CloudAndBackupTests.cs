@@ -8,96 +8,69 @@ using Xunit;
 
 namespace IfboardWin.Tests;
 
-public class OneDriveAndBackupTests
+public class CloudAndBackupTests
 {
-    private sealed class FakeOneDriveClient : IOneDriveStoreClient
+    private sealed class MemoryStore : SettingsSyncEngine.IRemoteStore
     {
-        public Dictionary<string, (byte[] Bytes, long LastMod)> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public HashSet<string> Folders { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, SettingsSyncEngine.RemoteBlob> Files { get; } = new();
+        public Task EnsureDirAsync(string path, CancellationToken ct) => Task.CompletedTask;
+        public Task<SettingsSyncEngine.RemoteBlob?> GetWithMetaAsync(string path, CancellationToken ct) =>
+            Task.FromResult(Files.GetValueOrDefault(path));
 
-        public Task EnsureFolderPathAsync(string folderPath, CancellationToken ct)
+        public Task PutAsync(string path, byte[] bytes, string type, CancellationToken ct)
         {
-            Folders.Add(folderPath.Trim('/'));
+            Files[path] = new(bytes, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             return Task.CompletedTask;
         }
 
-        public Task UploadAsync(string filePath, byte[] data, CancellationToken ct)
+        public Task<IReadOnlyList<string>> ListNamesAsync(string path, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<string>>(Files.Keys.Where(key => key.StartsWith(path + "/", StringComparison.Ordinal))
+                .Select(key => key[(path.Length + 1)..]).Where(name => !name.Contains('/')).ToArray());
+
+        public Task<IReadOnlyList<string>> ListDirsAsync(string path, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task DeleteAsync(string path, CancellationToken ct)
         {
-            var norm = filePath.Trim('/');
-            Files[norm] = (data.ToArray(), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-            var slash = norm.LastIndexOf('/');
-            if (slash > 0) Folders.Add(norm[..slash]);
-            return Task.CompletedTask;
-        }
-
-        public Task<(byte[] Bytes, long LastModifiedMs)?> DownloadPathWithMetaAsync(string filePath, CancellationToken ct)
-        {
-            var norm = filePath.Trim('/');
-            return Task.FromResult(Files.TryGetValue(norm, out var v) ? ((byte[], long)?)v : null);
-        }
-
-        public Task<IReadOnlyList<IOneDriveStoreClient.Entry>> ListEntriesAsync(string folderPath, CancellationToken ct)
-        {
-            var prefix = folderPath.Trim('/') + "/";
-            var outList = new List<IOneDriveStoreClient.Entry>();
-            var subDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var kv in Files)
-            {
-                if (!kv.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-                var rest = kv.Key[prefix.Length..];
-                var slash = rest.IndexOf('/');
-                if (slash < 0)
-                    outList.Add(new(kv.Key, rest, false, kv.Value.Bytes.Length, kv.Value.LastMod));
-                else
-                    subDirs.Add(rest[..slash]);
-            }
-            foreach (var d in Folders)
-            {
-                if (!d.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-                var rest = d[prefix.Length..];
-                var seg = rest.Contains('/') ? rest[..rest.IndexOf('/')] : rest;
-                if (seg.Length > 0) subDirs.Add(seg);
-            }
-            foreach (var d in subDirs)
-                outList.Add(new(prefix + d, d, true, 0, 0));
-
-            return Task.FromResult<IReadOnlyList<IOneDriveStoreClient.Entry>>(outList);
-        }
-
-        public Task DeletePathAsync(string path, CancellationToken ct)
-        {
-            Files.Remove(path.Trim('/'));
+            Files.Remove(path);
             return Task.CompletedTask;
         }
     }
 
     [Fact]
-    public async Task OneDriveRemoteStoreUsesIfboardRootWithWebDavLayout()
+    public async Task DeviceRecordsAreRoomScopedAndIndependentOfAliasesAndUserFiles()
     {
-        var fake = new FakeOneDriveClient();
-        var store = new OneDriveRemoteStore(fake);
+        var store = new MemoryStore();
+        var ct = CancellationToken.None;
+        Task<List<SyncDevice>> List() => SyncDevices.ListAsync(store, "pc1", "本机", ct);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        store.Files["_devices/pc1.json"] = new("""{"id":"pc1","name":"电脑","plat":"windows","synced":true}"""u8.ToArray(), now);
+        store.Files["_devices/pc2.json"] = new("""{"id":"pc2","name":"旧电脑","plat":"windows"}"""u8.ToArray(), now);
+        store.Files["_devices/ad1.json"] = new("""{"id":"ad1","name":"手机","plat":"android","synced":true}"""u8.ToArray(), 123);
+        store.Files["_devices/bad.json"] = new("{"u8.ToArray(), now);
+        store.Files["_devices/other.json"] = store.Files["_devices/ad1.json"];
+        store.Files["ad1/words.txt"] = new([42], now);
 
-        await store.EnsureDirAsync("PC-A", CancellationToken.None);
-        await store.PutAsync("PC-A/rime_ice.userdb.txt", "hello"u8.ToArray(), "text/plain", CancellationToken.None);
-        await store.PutAsync("_settings/shared/ifb_completions.txt", "mail = a@b.com\n"u8.ToArray(), "text/plain", CancellationToken.None);
+        await SyncDevices.RenameAsync(store, "ad1", "  小手机  ", ct);
+        var list = await List();
+        Assert.Equal("已知 3 台（含本机） · 近 7 天同步过 1 台", SyncDevices.Summary(list));
+        Assert.True(list[0].IsSelf);
+        Assert.Equal(("小手机", "Android", 123L), (list[1].Name, list[1].Kind, list[1].SyncedMs));
+        Assert.Equal(0, list[2].SyncedMs);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SyncDevices.RemoveAsync(store, list[0], ct));
+        Assert.Single(await SyncDevices.ListAsync(new MemoryStore(), "pc1", "本机", ct));
 
-        Assert.True(fake.Files.ContainsKey("Ifboard/PC-A/rime_ice.userdb.txt"));
-        Assert.True(fake.Files.ContainsKey("Ifboard/_settings/shared/ifb_completions.txt"));
-
-        var dirs = await store.ListDirsAsync("", CancellationToken.None);
-        Assert.Contains("PC-A", dirs);
-        Assert.Contains("_settings", dirs);
-
-        var names = await store.ListNamesAsync("PC-A", CancellationToken.None);
-        Assert.Equal(new[] { "rime_ice.userdb.txt" }, names);
-
-        var blob = await store.GetWithMetaAsync("PC-A/rime_ice.userdb.txt", CancellationToken.None);
-        Assert.NotNull(blob);
-        Assert.Equal("hello", Encoding.UTF8.GetString(blob!.Bytes));
-
-        await store.DeleteAsync("PC-A/rime_ice.userdb.txt", CancellationToken.None);
-        Assert.Null(await store.GetWithMetaAsync("PC-A/rime_ice.userdb.txt", CancellationToken.None));
+        var phone = store.Files["_devices/ad1.json"];
+        store.Files["_devices/ad1.json"] = phone with { LastModifiedMs = now };
+        Assert.Equal("小手机", (await List()).Single(d => d.Id == "ad1").Name);
+        await SyncDevices.RenameAsync(store, "ad1", "", ct);
+        Assert.Equal("手机", (await List()).Single(d => d.Id == "ad1").Name);
+        await SyncDevices.RenameAsync(store, "ad1", "新名字", ct);
+        await SyncDevices.RemoveAsync(store, list[1], ct);
+        Assert.Equal(2, (await List()).Count);
+        Assert.False(store.Files.ContainsKey("_device_names/ad1.txt"));
+        Assert.True(store.Files.ContainsKey("ad1/words.txt"));
+        store.Files["_devices/ad1.json"] = phone;
+        Assert.Equal("手机", (await List())[1].Name);
     }
 
     [Fact]
@@ -163,7 +136,7 @@ public class OneDriveAndBackupTests
                 FontPoint = 12,
                 ClipSyncDeviceId = "pc-local-B",
                 ClipPairProtected = "DPAPI-SECRET-B",
-                SyncMethod = SyncPolicy.MethodOneDrive,
+                SyncMethod = SyncPolicy.MethodLan,
                 RelayUrl = "https://keep-me.workers.dev"
             };
             AppSettings? savedB = null;
@@ -180,7 +153,7 @@ public class OneDriveAndBackupTests
             // 保留本机设备号、密钥与同步配置
             Assert.Equal("pc-local-B", savedB.ClipSyncDeviceId);
             Assert.Equal("DPAPI-SECRET-B", savedB.ClipPairProtected);
-            Assert.Equal(SyncPolicy.MethodOneDrive, savedB.SyncMethod);
+            Assert.Equal(SyncPolicy.MethodLan, savedB.SyncMethod);
             Assert.Equal("https://keep-me.workers.dev", savedB.RelayUrl);
             // 清空同步进度并置首同步询问标志
             Assert.True(savedB.PendingRestoreSyncChoice);
@@ -225,10 +198,9 @@ public class OneDriveAndBackupTests
     }
 
     [Fact]
-    public async Task CloudBackupRetainsAtMostThreePerDeviceAndRejectsOver20Mb()
+    public async Task CloudBackupRetainsAtMostThreePerDeviceAndRejectsOver15Mb()
     {
-        var fakeOd = new FakeOneDriveClient();
-        var store = new OneDriveRemoteStore(fakeOd);
+        var store = new MemoryStore();
 
         // 先放一份其他设备的备份，确认不会被误删
         await store.PutAsync("_backups/android-Phone-20261201-0800.zip", [1, 2, 3], "application/zip", CancellationToken.None);
@@ -253,7 +225,7 @@ public class OneDriveAndBackupTests
         Assert.DoesNotContain("windows-MyPC-20261220-0900.zip", names);
         Assert.Equal(3, names.Count(n => n.StartsWith("windows-MyPC-", StringComparison.Ordinal)));
 
-        // 超过 20 MB 抛 BackupTooLargeException
+        // 超过中继允许的 15 MB 时提示改用本地备份
         var oversized = new byte[BackupService.MaxCloudBackupBytes + 1];
         var bigSum = new BackupService.BackupSummary(1, oversized.Length, "windows-MyPC-20261220-1300.zip", []);
         await Assert.ThrowsAsync<BackupService.BackupTooLargeException>(() =>
@@ -297,19 +269,19 @@ public class OneDriveAndBackupTests
             var stateA = Path.Combine(root.FullName, a.SettingsStateName);
             var stateB = Path.Combine(root.FullName, b.SettingsStateName);
             File.WriteAllText(file, "local = 本机\n");
-            await SettingsSyncEngine.SyncAllAsync(dir, stateA, new OneDriveRemoteStore(new FakeOneDriveClient()), "dev");
+            await SettingsSyncEngine.SyncAllAsync(dir, stateA, new MemoryStore(), "dev");
             var previous = File.ReadAllText(stateA);
 
-            var second = new OneDriveRemoteStore(new FakeOneDriveClient());
+            var second = new MemoryStore();
             var path = $"_settings/shared/{LearnLua.CompletionsFile}";
             await second.PutAsync(path, "remote = 远端\n"u8.ToArray(), "text/plain", CancellationToken.None);
-            await SettingsSyncEngine.SyncAllAsync(dir, stateB, second, "dev", only: WebDavService.LightFiles);
+            await SettingsSyncEngine.SyncAllAsync(dir, stateB, second, "dev", only: IfboardSync.LightFiles);
 
             Assert.Equal(new[] { "local = 本机", "remote = 远端" }, File.ReadAllLines(file).Order(StringComparer.Ordinal));
             Assert.Equal(File.ReadAllBytes(file), (await second.GetWithMetaAsync(path, CancellationToken.None))!.Bytes);
             Assert.Equal(previous, File.ReadAllText(stateA));
 
-            WebDavService.ClearSyncProgress(root.FullName);
+            IfboardSync.ClearSyncProgress(root.FullName);
             Assert.Empty(root.GetFiles());
         }
         finally { root.Delete(true); }
@@ -321,13 +293,13 @@ public class OneDriveAndBackupTests
         var root = Directory.CreateTempSubdirectory("ifb-merge").FullName;
         try
         {
-            var store = new OneDriveRemoteStore(new FakeOneDriveClient());
+            var store = new MemoryStore();
             string Dir(string n) => Directory.CreateDirectory(Path.Combine(root, n)).FullName;
             var a = Dir("a"); var b = Dir("b");
             var sa = Path.Combine(Dir("sa"), "state.json"); var sb = Path.Combine(Dir("sb"), "state.json");
             var name = LearnLua.CompletionsFile;
             Task Sync(string d, string s, string id) =>
-                SettingsSyncEngine.SyncAllAsync(d, s, store, id, only: WebDavService.LightFiles);
+                SettingsSyncEngine.SyncAllAsync(d, s, store, id, only: IfboardSync.LightFiles);
             File.WriteAllText(Path.Combine(a, name), "mail = one@x.com\naddr = 上海\n");
             await Sync(a, sa, "A"); await Sync(b, sb, "B");
             File.WriteAllText(Path.Combine(a, name), "mail = one@x.com\nfroma = aaa\n");
