@@ -21,6 +21,37 @@ public class PinDocTests
     }
 
     [Fact]
+    public void FailedDigestKeepsOtherHelloFields()
+    {
+        var pins = new PinSync.LanPins();
+        Assert.False(pins.TryCompute<string>(() => throw new DllNotFoundException(), out var digest));
+        var hello = ClipMessage.Of("hello", [new("pins", digest), new("hist", 1), new("ver", 2)]);
+        var received = ClipMessage.Decode(hello.Encode())!;
+        Assert.Null(received.Str("pins"));
+        Assert.Equal(1, received.Long("hist"));
+        Assert.Equal(2, received.Long("ver"));
+
+        pins.PeerDigest = "peer";
+        Assert.False(pins.CanSend);
+        Assert.False(pins.TryCompute<bool>(() => throw new Exception("本次连接不应再合并"), out _));
+    }
+
+    [Fact]
+    public void FailedMergeOnlyStopsPinsUntilReconnect()
+    {
+        var pins = new PinSync.LanPins { PeerDigest = "peer" };
+        Assert.True(pins.TryCompute(() => false, out var changed));
+        Assert.False(changed);
+        Assert.True(pins.CanSend);
+
+        Assert.False(pins.TryCompute<bool>(() => throw new InvalidDataException(), out _));
+        Assert.False(pins.CanSend);
+        var next = new PinSync.LanPins { PeerDigest = "peer" };
+        Assert.Throws<OperationCanceledException>(() => next.TryCompute<bool>(() => throw new OperationCanceledException(), out _));
+        Assert.True(next.CanSend);
+    }
+
+    [Fact]
     public void NewerChangeWinsBothWays()
     {
         var a = new PinDoc().Pin("x", 100);

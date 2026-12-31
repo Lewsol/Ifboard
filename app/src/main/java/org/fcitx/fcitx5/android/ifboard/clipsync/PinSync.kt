@@ -108,6 +108,27 @@ object PinSync {
 
     // ------------------------------------------------------------ 和别的设备合并
 
+    /** 原生计算失败只停用当前连接的固定条目，下次连接重新协商。 */
+    internal class LanPins(val peerDigest: String?) {
+        @Volatile
+        private var failed = false
+        val canSend get() = !failed && peerDigest != null
+
+        suspend fun <T : Any> compute(block: suspend () -> T): T? {
+            if (failed) return null
+
+            return try {
+                block()
+            } catch (e: Throwable) {
+                if (e is CancellationException || (e !is IllegalStateException && e !is LinkageError)) throw e
+
+                failed = true
+                Timber.w(e, "pin sync: LAN calculation failed")
+                null
+            }
+        }
+    }
+
     suspend fun digest(): String = lock.withLock { current().digest }
     suspend fun encoded(): ByteArray = lock.withLock { current().encode() }
 

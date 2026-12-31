@@ -135,9 +135,9 @@ public sealed partial class ClipboardSyncService : IDisposable
         /// <summary>协议版本：2 起支持设备表（peers）与指定目标设备发送文件（to）</summary>
         public int Ver;
         public string Plat { get; set; } = "android";
-        /// <summary>认得「只进历史」的内容 / 对方固定条目的摘要（旧版没有）</summary>
+        /// <summary>认得「只进历史」的内容</summary>
         public bool Hist;
-        public string? Pins;
+        public PinSync.LanPins Pins { get; } = new();
         /// <summary>本次连接的会话信道；读只在连接处理循环里，写在 WriteLock 内</summary>
         public SecureChannel? Channel { get; set; }
     }
@@ -1082,9 +1082,13 @@ public sealed partial class ClipboardSyncService : IDisposable
                 Log($"lan handshake rejected from {(client.Client.RemoteEndPoint as IPEndPoint)?.Address}");
                 return;
             }
+
+            string? pinDigest = null;
+            if (PinSync.On) ss.Pins.TryCompute(() => PinSync.Doc.Digest, out pinDigest);
+
             await SendAsync(ss, ClipMessage.Of("hello",
                 [new("s", ss.SNonce), new("from", _deviceId), new("name", DeviceName), new("plat", "windows"), new("ver", 2),
-                 new("hist", 1), new("pins", PinSync.On ? PinSync.Doc.Digest : null),
+                 new("hist", 1), new("pins", pinDigest),
                  new("gone", GoneHeader())]), ct);
 
             // 必须回显本次会话随机数，解密失败直接断开
@@ -1102,7 +1106,7 @@ public sealed partial class ClipboardSyncService : IDisposable
             ss.Ver = (int)first.Long("ver");
             ss.Plat = first.Str("plat") ?? "android";
             ss.Hist = first.Long("hist") >= 1;
-            ss.Pins = first.Str("pins");
+            ss.Pins.PeerDigest = first.Str("pins");
             // 认证通过：不再占用「未认证握手」名额
             handshaking = false;
             Interlocked.Decrement(ref _pendingHandshakes);
@@ -1130,7 +1134,11 @@ public sealed partial class ClipboardSyncService : IDisposable
             List<ClipItem> pending = [];
             if (Features.ClipSyncActive()) lock (_historyLock)
                 pending = ClipBatch.Missed(_history, h => h.Id, h => h.Batch, last, ClipBatch.ParseGot(first.Str("got")));
-            if (ss.Pins != null && PinSync.On && ss.Pins != PinSync.Doc.Digest) await SendPinsToAsync(ss, ct);
+
+            if (ss.Pins.CanSend && PinSync.On && ss.Pins.TryCompute(() => PinSync.Doc.Digest, out var currentDigest)
+                && ss.Pins.PeerDigest != currentDigest)
+                await SendPinsToAsync(ss, ct);
+
             foreach (var it in pending.Where(it => it.From != peerFrom && it.From != ss.DeviceId && (!it.Hist || ss.Hist)))
             {
                 await SendClipAsync(ss, it, ct);
@@ -1163,10 +1171,11 @@ public sealed partial class ClipboardSyncService : IDisposable
                         NoteGone(m, ss);
                         break;
                     case "pins":
-                        if (PinSync.On && PinDoc.Decode(m.Body) is { } pins)
+                        if (PinSync.On && PinDoc.Decode(m.Body) is { } pins
+                            && ss.Pins.TryCompute(() => PinSync.Merge(pins), out var changed))
                         {
                             // 电脑当中转站：转给其他在线手机，并更新云端那份
-                            if (PinSync.Merge(pins)) await SendPinsAsync(except: ss);
+                            if (changed) await SendPinsAsync(except: ss);
                             PinSync.Check(TimeSpan.Zero);
                         }
                         break;
@@ -1276,7 +1285,7 @@ public sealed partial class ClipboardSyncService : IDisposable
     /// <summary>把固定条目发给在线的手机</summary>
     internal async Task SendPinsAsync(object? except)
     {
-        foreach (var s in _sessions.Keys.Where(s => s.Pins != null && !ReferenceEquals(s, except)))
+        foreach (var s in _sessions.Keys.Where(s => s.Pins.CanSend && !ReferenceEquals(s, except)))
         {
             try { await SendPinsToAsync(s, _cts.Token); }
             catch (Exception e) { Log("pins send failed " + e.GetType().Name); }

@@ -211,7 +211,8 @@ object ClipSync {
         val peerId: String,
         val ver: Int,
         /** 本次连接独立的会话信道（ECDH 临时密钥协商，前向保密）；读由 reader 协程独占，写在 synchronized(session) 内 */
-        val ch: SecureChannel
+        val ch: SecureChannel,
+        val pins: PinSync.LanPins
     ) {
         @Volatile
         var alive = true
@@ -219,11 +220,9 @@ object ClipSync {
         /** 连上时电脑补来的内容都收完了 */
         val caughtUp = CompletableDeferred<Unit>()
 
-        /** 对方认得「只进历史」的内容 / 对方的固定条目摘要（旧版没有） */
+        /** 对方认得「只进历史」的内容 */
         @Volatile
         var peerHist = false
-        @Volatile
-        var peerPins: String? = null
 
         /** 最近一次收到电脑消息的时间：电脑每次心跳都会回应，太久没消息说明是「半开」的死连接 */
         @Volatile
@@ -1081,7 +1080,7 @@ object ClipSync {
     /** 固定条目变了：连着（或连得上）电脑就直接发过去，由电脑转给同一网络里的其他设备 */
     internal suspend fun sendPins(json: ByteArray) {
         val s = ensureSession() ?: return
-        if (s.peerPins != null) send(s, ClipMessage.of("pins", "s" to s.s, "c" to s.c, body = json))
+        if (s.pins.canSend && PinSync.on) send(s, ClipMessage.of("pins", "s" to s.s, "c" to s.c, body = json))
         if (!keyboardVisible) scheduleIdleClose()
     }
 
@@ -1643,8 +1642,11 @@ object ClipSync {
             if (hello.op != "hello" || s.isNullOrEmpty()) return null.also { socket.close() }
             noteGone(hello)
             val c = Base64.getEncoder().encodeToString(ClipSyncCrypto.randomBytes(16))
+
             // 固定条目的摘要：和对方不同才互发整份
-            val pins = if (PinSync.on) kotlinx.coroutines.runBlocking { PinSync.digest() } else null
+            val pins = PinSync.LanPins(hello.str("pins"))
+            val digest = if (PinSync.on) kotlinx.coroutines.runBlocking { pins.compute { PinSync.digest() } } else null
+
             writeMsg(
                 output, ch, ClipMessage.of(
                     "hello", "s" to s, "c" to c, "from" to deviceId(), "name" to deviceLabel(),
@@ -1655,14 +1657,16 @@ object ClipSync {
                     "plat" to "android",
                     "ver" to 3,
                     "hist" to 1,
-                    "pins" to pins,
+                    "pins" to digest,
                     "gone" to gone.encode().ifEmpty { null }
                 )
             )
             socket.soTimeout = 0
-            val session = Session(socket, input, output, s, c, hello.str("name") ?: "电脑", hello.str("from").orEmpty(), hello.long("ver").toInt(), ch)
+            val session = Session(
+                socket, input, output, s, c, hello.str("name") ?: "电脑",
+                hello.str("from").orEmpty(), hello.long("ver").toInt(), ch, pins
+            )
             session.peerHist = hello.long("hist") >= 1
-            session.peerPins = hello.str("pins")
             this.session = session
             pcTooOld = false
             setStatus("已连接 ${session.peerName}（局域网）")
@@ -1670,8 +1674,9 @@ object ClipSync {
             startKeepAlive(session)
             // 电脑先发完补给这边的内容，才会读到这个 ping：等到 pong 就说明收完了
             send(session, ClipMessage.of("ping", "s" to s, "c" to c))
-            if (pins != null && session.peerPins != null && session.peerPins != pins) scope.launch {
-                send(session, ClipMessage.of("pins", "s" to s, "c" to c, body = PinSync.encoded()))
+            if (digest != null && pins.canSend && pins.peerDigest != digest) scope.launch {
+                val body = PinSync.encoded()
+                if (pins.canSend) send(session, ClipMessage.of("pins", "s" to s, "c" to c, body = body))
             }
             return session
         } catch (e: Exception) {
@@ -1728,7 +1733,9 @@ object ClipSync {
                         if (!collect(m, "局域网")) applyRemote(m, "局域网")
                     }
                     "gone" -> noteGone(m)
-                    "pins" -> if (PinSync.on) PinDoc.decode(m.body)?.let { PinSync.merge(it) }
+                    "pins" -> if (PinSync.on) PinDoc.decode(m.body)?.let { remote ->
+                        s.pins.compute { PinSync.merge(remote) }
+                    }
                     "ack" -> m.str("id")?.let { pendingAcks[it]?.complete(Unit) }
                     "peers" -> onPeers(s, m.body)
                     "syncreq" -> resendRecent(s)

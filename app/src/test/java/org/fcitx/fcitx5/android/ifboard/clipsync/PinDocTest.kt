@@ -3,9 +3,12 @@
  */
 package org.fcitx.fcitx5.android.ifboard.clipsync
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,6 +26,41 @@ class PinDocTest {
         assertEquals(doc.items, PinDoc.decode(doc.encode())!!.items)
         val bytes = javaClass.getResourceAsStream("/pins/v1.json")!!.use { it.readBytes() }
         assertEquals(doc.items, PinDoc.decode(bytes)!!.items)
+    }
+
+    @Test
+    fun failedDigestKeepsOtherHelloFields() = runBlocking {
+        val pins = PinSync.LanPins("peer")
+        val digest = pins.compute<String> { throw UnsatisfiedLinkError() }
+        val hello = ClipMessage.of("hello", "pins" to digest, "hist" to 1, "xfer" to 1)
+        val received = ClipMessage.decode(hello.encode())!!
+
+        assertNull(received.str("pins"))
+        assertEquals(1L, received.long("hist"))
+        assertEquals(1L, received.long("xfer"))
+        assertFalse(pins.canSend)
+        assertNull(pins.compute<PinDoc> { throw AssertionError("本次连接不应再合并") })
+    }
+
+    @Test
+    fun failedMergeOnlyStopsPinsUntilReconnect() = runBlocking {
+        val pins = PinSync.LanPins("peer")
+        assertEquals("local", pins.compute { "local" })
+        assertTrue(pins.canSend)
+
+        assertNull(pins.compute<PinDoc> { error("无法合并固定条目") })
+        assertFalse(pins.canSend)
+        assertTrue(PinSync.LanPins("peer").canSend)
+        assertFalse(PinSync.LanPins(null).canSend)
+    }
+
+    @Test
+    fun cancelledPinCalculationPropagates() {
+        val pins = PinSync.LanPins("peer")
+        assertThrows(CancellationException::class.java) {
+            runBlocking { pins.compute<String> { throw CancellationException() } }
+        }
+        assertTrue(pins.canSend)
     }
 
     @Test

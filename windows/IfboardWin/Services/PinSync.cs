@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Security.Cryptography;
 
@@ -99,6 +100,35 @@ public static class PinSync
         return true;
     }
 
+    private static bool IsCoreFailure(Exception e) =>
+        e is InvalidDataException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException;
+
+    /// <summary>原生计算失败只停用当前连接的固定条目，下次连接重新协商。</summary>
+    internal sealed class LanPins
+    {
+        private volatile bool _failed;
+        public string? PeerDigest { get; set; }
+        public bool CanSend => !_failed && PeerDigest != null;
+
+        public bool TryCompute<T>(Func<T> compute, [MaybeNullWhen(false)] out T result)
+        {
+            result = default;
+            if (_failed) return false;
+
+            try
+            {
+                result = compute();
+                return true;
+            }
+            catch (Exception e) when (IsCoreFailure(e))
+            {
+                _failed = true;
+                ClipboardSyncService.Log($"pins LAN calculation failed {e.GetType().Name}");
+                return false;
+            }
+        }
+    }
+
     /// <summary>检查一次云端；minGap 内检查过就跳过</summary>
     public static void Check(TimeSpan minGap)
     {
@@ -107,7 +137,7 @@ public static class PinSync
         {
             if (_seen.Digest != Doc.Digest && minGap > TimeSpan.FromSeconds(30)) minGap = TimeSpan.FromSeconds(30);
         }
-        catch (Exception e) when (e is InvalidDataException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        catch (Exception e) when (IsCoreFailure(e))
         {
             ClipboardSyncService.Log($"pins digest failed {e.GetType().Name}");
             return;
