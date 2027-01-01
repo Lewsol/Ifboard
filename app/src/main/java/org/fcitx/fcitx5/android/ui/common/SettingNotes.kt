@@ -118,7 +118,7 @@ object SettingNotes {
         "clipboard_enable" to "记录复制过的文字，和最近的截图放在一起",
         "clipboard_limit" to "最多留多少条，固定的不算",
         "clipboard_keep" to "过期的自动清理，固定的除外",
-        "clipboard_suggestion" to "刚复制的内容显示在菜单栏，点一下粘贴",
+        "clipboard_suggestion" to "刚复制的文字显示在菜单栏，点一下粘贴全文，长按选词粘贴",
         "clipboard_item_timeout" to "粘贴提示显示多久",
         "clipboard_paste_once" to "放在粘贴提示旁边，适合验证码：粘贴后这条在所有连着的设备上都删掉",
         "clipboard_return_after_paste" to "从剪贴板粘贴后自动回到键盘",

@@ -251,7 +251,7 @@ class ClipboardSearchPanel(
         }
         existing?.removeLoadStateListener(loadStateListener)
         existing?.onDetached()
-        val created = object : ClipboardAdapter(theme, ctx.dp(radius.toFloat()), mask) {
+        val created = object : ClipboardAdapter(service, theme, ctx.dp(radius.toFloat()), mask) {
             override fun onPin(id: Int) {
                 scope.launch { ClipboardManager.pin(id) }
             }
@@ -290,15 +290,15 @@ class ClipboardSearchPanel(
                 }
             }
 
-            override fun onPaste(entry: ClipboardEntry) {
+            override fun onPaste(text: String) {
                 if (clipboardReturnAfterPaste) {
                     close(returnToClipboard = false)
-                    service.commitText(entry.text)
+                    service.commitText(text)
                 } else {
                     val prev = service.textInterceptor
                     if (prev === this@ClipboardSearchPanel) service.textInterceptor = null
                     try {
-                        service.commitText(entry.text)
+                        service.commitText(text)
                     } finally {
                         if (active) service.textInterceptor = prev
                     }

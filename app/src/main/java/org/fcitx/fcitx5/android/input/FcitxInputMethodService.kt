@@ -77,6 +77,7 @@ import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceProvider
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.input.clipboard.ClipboardWordPicker
 import org.fcitx.fcitx5.android.input.cursor.CursorMover
 import org.fcitx.fcitx5.android.input.cursor.CursorRange
 import org.fcitx.fcitx5.android.input.cursor.CursorTracker
@@ -356,6 +357,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun replaceInputView(theme: Theme): InputView {
+        if (showingDialog is ClipboardWordPicker) showingDialog?.dismiss()
         // 键盘窗口加上去以后系统会把语言换回系统语言，建键盘前再固定一次
         org.fcitx.fcitx5.android.utils.UiLanguage.legacyApply(resources)
         val oldInputView = inputView
@@ -1650,6 +1652,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+        if (showingDialog is ClipboardWordPicker) showingDialog?.dismiss()
         // 换了输入框：不再跟踪上一个框里的网址后缀
         resetDomainTracking()
         cursorMover.reset()
@@ -2106,7 +2109,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             it.setDimAmount(styledFloat(android.R.attr.backgroundDimAmount))
         }
         dialog.setOnDismissListener {
-            showingDialog = null
+            if (showingDialog === it) showingDialog = null
         }
         dialog.show()
         showingDialog = dialog

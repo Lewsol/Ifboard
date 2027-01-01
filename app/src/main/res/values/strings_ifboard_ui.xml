@@ -60,6 +60,12 @@
 
     <string name="ifb_clipboard_keep">Keep clipboard history for</string>
     <string name="ifb_paste_once">Paste and delete</string>
+    <string name="ifb_pick_text">Select text</string>
+    <string name="ifb_pick_words">Words</string>
+    <string name="ifb_pick_chars">Chars</string>
+    <string name="ifb_pick_hint">Tap or swipe across words to select them in their original order</string>
+    <string name="ifb_paste_all">Paste all</string>
+    <string name="ifb_paste_selection">Paste selection</string>
     <string name="ifb_clipboard_paste_once">Show \"Paste and delete\"</string>
     <string name="ifb_keep_1h">1 hour</string>
     <string name="ifb_keep_1d">1 day</string>

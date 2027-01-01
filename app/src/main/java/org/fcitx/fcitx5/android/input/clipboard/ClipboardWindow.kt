@@ -302,6 +302,7 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
 
     private fun newEntryAdapter(): ClipboardAdapter =
         object : ClipboardAdapter(
+            service,
             theme,
             context.dp(clipboardEntryRadius.toFloat()),
             clipboardMaskSensitive
@@ -341,8 +342,8 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
                 }
             }
 
-            override fun onPaste(entry: ClipboardEntry) {
-                service.commitText(entry.text)
+            override fun onPaste(text: String) {
+                service.commitText(text)
                 if (clipboardReturnAfterPaste) windowManager.attachWindow(KeyboardWindow)
             }
         }

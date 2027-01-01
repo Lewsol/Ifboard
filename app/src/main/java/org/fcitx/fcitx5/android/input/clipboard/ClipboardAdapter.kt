@@ -14,6 +14,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
 import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
 import org.fcitx.fcitx5.android.data.theme.Theme
+import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.KeyboardPopupMenu
 import org.fcitx.fcitx5.android.input.keyboardMenuContext
 import org.fcitx.fcitx5.android.utils.DeviceUtil
@@ -22,6 +23,7 @@ import org.fcitx.fcitx5.android.utils.styledColorCompat
 import kotlin.math.min
 
 abstract class ClipboardAdapter(
+    private val service: FcitxInputMethodService,
     private val theme: Theme,
     private val entryRadius: Float,
     private val maskSensitive: Boolean
@@ -94,9 +96,12 @@ abstract class ClipboardAdapter(
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val entry = getItem(position) ?: return
         with(holder.entryUi) {
-            setEntry(excerptText(entry.text, entry.sensitive && maskSensitive), entry.pinned)
+            val masked = entry.sensitive && maskSensitive
+            setEntry(excerptText(entry.text, masked), entry.pinned)
             root.setOnClickListener {
-                onPaste(entry)
+                // 遮挡的密码等仍直接粘贴，不在选词面板展开明文。
+                if (masked) onPaste(entry.text)
+                else service.showDialog(ClipboardWordPicker(service, theme, entry.text, ::onPaste))
             }
             root.setOnLongClickListener {
                 val menuContext = ctx.keyboardMenuContext()
@@ -150,11 +155,11 @@ abstract class ClipboardAdapter(
         popupMenu = null
     }
 
-    abstract fun onPaste(entry: ClipboardEntry)
+    abstract fun onPaste(text: String)
 
     /** 粘贴，然后把这条在所有设备上删掉 */
     private fun onPasteOnce(entry: ClipboardEntry) {
-        onPaste(entry)
+        onPaste(entry.text)
         ClipboardManager.eraseEverywhere(entry.text)
     }
 

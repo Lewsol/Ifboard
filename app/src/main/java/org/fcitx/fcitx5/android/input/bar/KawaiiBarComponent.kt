@@ -68,6 +68,7 @@ import org.fcitx.fcitx5.android.input.candidates.expanded.window.FlexboxExpanded
 import org.fcitx.fcitx5.android.input.candidates.expanded.window.GridExpandedCandidateWindow
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
 import org.fcitx.fcitx5.android.input.clipboard.ClipboardWindow
+import org.fcitx.fcitx5.android.input.clipboard.ClipboardWordPicker
 import org.fcitx.fcitx5.android.input.dependency.UniqueViewComponent
 import org.fcitx.fcitx5.android.input.dependency.context
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
@@ -89,7 +90,6 @@ import org.fcitx.fcitx5.android.input.popup.PopupComponent
 import org.fcitx.fcitx5.android.input.status.StatusAreaWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
-import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
 import org.mechdancer.dependency.DynamicScope
 import org.mechdancer.dependency.manager.must
@@ -812,12 +812,19 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                     evalIdleUiState()
                 }
                 setOnLongClickListener {
-                    if (quickPasteImage != null) {
+                    val entry = ClipboardManager.lastEntry
+                    if (quickPasteImage != null || quickPasteOtp != null ||
+                        (entry != null && entry.sensitive && clipboardMaskSensitive)
+                    ) {
                         windowManager.attachWindow(ClipboardWindow())
-                    } else {
-                        ClipboardManager.lastEntry?.let {
-                            AppUtil.launchClipboardEdit(context, it.id, true)
-                        }
+                    } else if (entry != null) {
+                        service.showDialog(ClipboardWordPicker(service, theme, entry.text) { text ->
+                            service.commitText(text)
+                            // 选词期间若复制了新内容，不能连新的提示也收走。
+                            if (ClipboardManager.lastEntry === entry && quickPasteImage == null && quickPasteOtp == null) {
+                                clipboardUi.onDismiss?.invoke()
+                            }
+                        })
                     }
                     true
                 }

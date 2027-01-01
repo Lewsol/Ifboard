@@ -2025,9 +2025,9 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Clipboard,
             sectionTitle = "历史记录",
             title = "工具栏显示剪贴板快捷粘贴",
-            subtitle = "刚复制文本后在工具栏展示一键粘贴提示胶囊",
+            subtitle = "刚复制的文字显示在工具栏，点一下粘贴全文，长按选词粘贴",
             targetKey = "clipboard_suggestion",
-            keywords = "快捷粘贴 胶囊 剪贴板 粘贴 工具栏 suggestion kjzt"
+            keywords = "快捷粘贴 胶囊 剪贴板 粘贴 工具栏 选词 分词 大爆炸 suggestion kjzt"
         ),
         SearchableSettingItem(
             id = "sync_local_clip_timeout",
