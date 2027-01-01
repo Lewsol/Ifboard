@@ -49,6 +49,7 @@ class CategoryLanguagesFragment : CategoryPreferenceFragment(AppPrefs.getInstanc
             ) {
                 navigateWithAnim(SettingsRoute.Fuzzy)
             }
+            addManaged(kb, "ifb_auto_space_mixed")
         }
 
         screen.addSection("语言和键盘") {

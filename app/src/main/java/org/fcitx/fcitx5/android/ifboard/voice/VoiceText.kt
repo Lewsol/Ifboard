@@ -4,6 +4,7 @@
  */
 package org.fcitx.fcitx5.android.ifboard.voice
 
+import org.fcitx.fcitx5.android.input.MixedSpacing
 import org.fcitx.fcitx5.android.input.status.PunctSwitch
 
 object VoiceText {
@@ -24,6 +25,12 @@ object VoiceText {
     /** 只处理要显示的文字，保留英文单词内的撇号和数字之间的小数点、千分位逗号、时间冒号。 */
     fun replacePunctuation(text: String): String =
         text.replace(spacedTime, "$1:$2").replace(sentencePunct, " ").replace(multiSpace, " ").trim()
+
+    /** 系统语音、离线及在线识别的临时文字和定稿都用同一套排版。 */
+    fun format(text: String, punctSpace: Boolean, mixedSpacing: Boolean): String {
+        val shown = if (punctSpace) replacePunctuation(text) else text
+        return if (mixedSpacing) MixedSpacing().format(shown).text else shown
+    }
 
     /**
      * 去掉中文标点前后、汉字之间多余的空格（模型输出常带空格）。
@@ -54,13 +61,15 @@ object VoiceText {
         next: String,
         english: Boolean = PunctSwitch.english,
         punctSpace: Boolean = false,
-        afterExistingText: Boolean = false
+        afterExistingText: Boolean = false,
+        mixedSpacing: Boolean = false
     ): String {
         val prev = before?.lastOrNull() ?: return ""
         val first = next.firstOrNull() ?: return ""
         return when {
-            prev.isWhitespace() || (punctSpace && first.isWhitespace()) -> ""
+            prev.isWhitespace() || ((punctSpace || mixedSpacing) && first.isWhitespace()) -> ""
             punctSpace && (!afterExistingText || prev.isLetterOrDigit()) -> " "
+            mixedSpacing && MixedSpacing(before).needsPrefix(next) -> " "
             isWordChar(prev) && isWordChar(first) -> " "
             isCjk(prev) && !(first in "，。！？、；：,.!?;:") -> if (english) ", " else "，"
             prev in ",.!?;:" && !first.isWhitespace() -> " "

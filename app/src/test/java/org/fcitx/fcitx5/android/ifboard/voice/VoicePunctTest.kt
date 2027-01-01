@@ -28,6 +28,29 @@ class VoicePunctTest {
     }
 
     @Test
+    fun mixedSpacingAppliesToSpeechWithOrWithoutPunctuation() {
+        val heard = "用AI写了3篇，下午3:30发给小王。"
+        assertEquals(heard, VoiceText.format(heard, punctSpace = false, mixedSpacing = false))
+        assertEquals("用 AI 写了 3 篇，下午 3:30 发给小王。", VoiceText.format(heard, false, true))
+        assertEquals("用 AI 写了 3 篇 下午 3:30 发给小王", VoiceText.format(heard, true, true))
+        assertEquals("用AI写了3篇 下午3:30发给小王", VoiceText.format(heard, true, false))
+    }
+
+    @Test
+    fun mixedSpeechContinuesExistingTextAndOtherSegments() {
+        for (english in listOf(false, true)) {
+            assertEquals(" ", VoiceText.separator("版本", "v1.2", english, mixedSpacing = true))
+            assertEquals(" ", VoiceText.separator("到了", "3", english, mixedSpacing = true))
+            assertEquals(" ", VoiceText.separator("A2", "型号", english, mixedSpacing = true))
+            assertEquals("", VoiceText.separator("已有 ", "A2", english, mixedSpacing = true))
+            assertEquals("", VoiceText.separator("已有", " A2", english, mixedSpacing = true))
+            assertEquals("", VoiceText.separator("（", "A2", english, mixedSpacing = true))
+        }
+        assertEquals("，", VoiceText.separator("上午", "好", false, mixedSpacing = true))
+        assertEquals("，", VoiceText.separator("版本", "v1.2", false, mixedSpacing = false))
+    }
+
+    @Test
     fun joinsTheNextSentence() {
         assertEquals("，", VoiceText.separator("好", "我来了", english = false))
         assertEquals(", ", VoiceText.separator("好", "我来了", english = true))

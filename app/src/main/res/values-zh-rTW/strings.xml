@@ -369,6 +369,7 @@
     <string name="gb_auto_capitalize">英文自動大寫</string>
     <string name="gb_double_space_period">英文連按兩下空白鍵插入句號</string>
     <string name="auto_space_after_period">輸入「.」或「,」後自動加空格</string>
+    <string name="ifb_auto_space_mixed">字母和數字前後自動加空格</string>
     <string name="ifb_auto_pair">成對符號自動補全</string>
     <string name="ifb_route_quick_actions">選單列與磁貼</string>
     <string name="ifb_border_beam">邊框流光</string>

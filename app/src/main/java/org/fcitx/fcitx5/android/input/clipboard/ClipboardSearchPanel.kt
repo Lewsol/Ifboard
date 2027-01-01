@@ -293,12 +293,12 @@ class ClipboardSearchPanel(
             override fun onPaste(text: String) {
                 if (clipboardReturnAfterPaste) {
                     close(returnToClipboard = false)
-                    service.commitText(text)
+                    service.pasteText(text)
                 } else {
                     val prev = service.textInterceptor
                     if (prev === this@ClipboardSearchPanel) service.textInterceptor = null
                     try {
-                        service.commitText(text)
+                        service.pasteText(text)
                     } finally {
                         if (active) service.textInterceptor = prev
                     }

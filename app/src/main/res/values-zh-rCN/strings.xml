@@ -368,6 +368,7 @@
     <string name="gb_auto_capitalize">英文自动大写</string>
     <string name="gb_double_space_period">英文双击空格键插入句号</string>
     <string name="auto_space_after_period">输入「.」或「,」后自动加空格</string>
+    <string name="ifb_auto_space_mixed">字母和数字前后自动加空格</string>
     <string name="ifb_auto_pair">成对符号自动补全</string>
     <string name="ifb_route_quick_actions">菜单栏与磁贴</string>
     <string name="ifb_border_beam">边框流光</string>

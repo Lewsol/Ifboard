@@ -39,6 +39,7 @@ import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import androidx.autofill.inline.UiVersions
 import androidx.core.graphics.ColorUtils
+import androidx.core.text.buildSpannedString
 import androidx.autofill.inline.common.ImageViewStyle
 import androidx.autofill.inline.common.TextViewStyle
 import androidx.autofill.inline.common.ViewStyle
@@ -141,12 +142,19 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     val currentInputSelection: CursorRange
         get() = selection.latest
 
+    internal val insertionStart: Int
+        get() = if (composing.isEmpty()) selection.latest.start else composing.start
+
     private val composing = CursorRange()
     private var composingText = FormattedText.Empty
+    private var englishSpacing: MixedSpacing? = null
+    private var composingPrefix = 0
 
     private fun resetComposingState() {
         composing.clear()
         composingText = FormattedText.Empty
+        englishSpacing = null
+        composingPrefix = 0
         inkPlaced = false
     }
 
@@ -601,6 +609,14 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                     // KeyEvent from physical keyboard (or input method engine forwardKey)
                     // use cached event if available
                     cachedKeyEvents.remove(it.timestamp)?.let { keyEvent ->
+                        val unicode = keyEvent.unicodeChar
+                        if (!keyEvent.isCtrlPressed && !keyEvent.isAltPressed && !keyEvent.isMetaPressed &&
+                            (MixedSpacing.isAsciiAlphanumeric(unicode) || (unicode == ' '.code && mixedSpaceAt >= 0)) &&
+                            mixedSpacingEnabled()
+                        ) {
+                            if (keyEvent.action == KeyEvent.ACTION_DOWN) commitText(Character.toString(unicode))
+                            return@event
+                        }
                         /**
                          * intercept the KeyEvent which would cause the default [android.text.method.QwertyKeyListener]
                          * to show a Gingerbread-style CharacterPickerDialog
@@ -632,6 +648,11 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                         }
                         return@event
                     }
+                    // 引擎转发的普通字母、数字也要经过混排处理。
+                    if (MixedSpacing.isAsciiAlphanumeric(it.unicode) && it.states.metaState == 0 && mixedSpacingEnabled()) {
+                        if (!it.up) commitText(Character.toString(it.unicode))
+                        return@event
+                    }
                     // Ifboard: 「.」「,」若按模拟按键直接发给应用会绕过自动空格，开启时改为提交文本
                     if (autoSpaceAfterPeriod && (it.unicode == '.'.code || it.unicode == ','.code) &&
                         it.states.metaState == 0
@@ -640,7 +661,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                         return@event
                     }
                     // 自动空格之后的空格同理，交给 commitText 吞掉重复空格
-                    if (autoSpaceCursor >= 0 && it.unicode == ' '.code && it.states.metaState == 0) {
+                    if ((autoSpaceCursor >= 0 || mixedSpaceAt >= 0) && it.unicode == ' '.code && it.states.metaState == 0) {
                         if (!it.up) commitText(" ")
                         return@event
                     }
@@ -680,7 +701,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 }
                 if (interceptor != null) interceptor.onComposing(event.data.toString())
                 // 拼音由下面的 InputPanelEvent 写进输入框，这里总是空的，别把它清掉
-                else if (!event.data.isEmpty() || !inlinePreedit()) updateComposingText(event.data)
+                else if (!event.data.isEmpty() || !inlinePreedit()) updateComposingText(event.data, clientPreedit = true)
             }
             is FcitxEvent.InputPanelEvent -> if (inlinePreedit()) {
                 val p = event.data.preedit
@@ -988,6 +1009,37 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         return " $restored$text"
     }
     private val autoSpaceAfterPeriod by prefs.keyboard.autoSpaceAfterPeriod
+    private val autoSpaceMixed by prefs.keyboard.autoSpaceMixed
+    private var mixedSpaceAt = -1
+
+    internal fun mixedSpacingEnabled() = autoSpaceMixed && textInterceptor == null && editorAllowsAutoSpace()
+
+    /** 语音在输入框里直接写组字，和打字一样，后续按键应落在补的空格之前。 */
+    internal fun placeBeforeMixedSpace(ic: InputConnection, start: Int, length: Int) {
+        if (start < 0) return
+        mixedSpaceAt = start + length
+        selection.predict(mixedSpaceAt)
+        ic.setSelection(mixedSpaceAt, mixedSpaceAt)
+    }
+
+    /** 只读两侧各一个码点。组字中的光标可以在词中间，不能拿组字本身当作前后文。 */
+    internal fun mixedSpacing(ic: InputConnection): MixedSpacing {
+        val range = selection.latest
+        val left = if (composing.isEmpty()) 0 else (range.start - composing.start).coerceAtLeast(0)
+        val right = if (composing.isEmpty()) 0 else (composing.end - range.end).coerceAtLeast(0)
+        val lookAhead = right + if (mixedSpaceAt >= 0) 3 else 2
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && range.isEmpty()) {
+            ic.getSurroundingText(left + 2, lookAhead, 0)?.let {
+                val before = it.text.take((it.selectionStart - left).coerceAtLeast(0))
+                val after = it.text.drop(it.selectionEnd.coerceAtLeast(0) + right)
+                return MixedSpacing(before, after)
+            }
+        }
+        return MixedSpacing(
+            ic.getTextBeforeCursor(left + 2, 0)?.dropLast(left),
+            ic.getTextAfterCursor(lookAhead, 0)?.drop(right)
+        )
+    }
 
     private fun editorAllowsAutoSpace(): Boolean {
         val type = currentInputEditorInfo?.inputType ?: return false
@@ -1143,14 +1195,36 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         } else commitText("\n")
     }
 
-    fun commitText(text: String, cursor: Int = -1) {
-        textInterceptor?.let { it.onCommit(text); return }
+    /** 剪贴板和验证码按原文粘贴，不参与中英文混排。 */
+    fun pasteText(text: String) = commit(text, -1, typed = false)
+
+    fun commitText(text: String, cursor: Int = -1) = commit(text, cursor, typed = true)
+
+    private fun commit(raw: String, rawCursor: Int, typed: Boolean) {
+        textInterceptor?.let { it.onCommit(raw); return }
         settleInk()
         val ic = currentInputConnection ?: return
-        @Suppress("NAME_SHADOWING")
-        val text = applyAutoSpaceAfterPeriod(text, ic) ?: return
+        // 先识别网址，避免混排加在词后的空格让 com 等后缀无法匹配。
+        val input = applyAutoSpaceAfterPeriod(raw, ic) ?: return
+        val start = insertionStart
+        val atSuffix = mixedSpaceAt >= 0 && mixedSpaceAt == start && selection.latest.isEmpty()
+        // 普通空格、标点等不必同步查询应用。可能要收回上次补的空格时重新核对原文。
+        val spaced = if (typed && mixedSpacingEnabled() && (atSuffix || MixedSpacing.mayNeedSpace(input))) {
+            val context = if (atSuffix) mixedSpacing(ic) else englishSpacing ?: mixedSpacing(ic)
+            context.format(input, rawCursor, atSuffix)
+        } else null
+        val text = spaced?.text ?: input
+        val cursor = spaced?.cursor ?: rawCursor
+        mixedSpaceAt = if (spaced?.hasAutoSuffix == true && (rawCursor == -1 || rawCursor == input.length)) {
+            start + if (cursor == -1) text.length else cursor
+        } else -1
+        if (spaced?.removeOldSuffix == true) ic.deleteSurroundingText(0, 1)
+        if (autoSpaceCursor >= 0 && text.length != input.length) {
+            autoSpaceCursor += text.length - input.length
+            if (dotSpaceAt >= 0) dotSpaceAt += text.length - input.length
+        }
         // when composing text equals commit content, finish composing text as-is
-        if (composing.isNotEmpty() && composingText.toString() == text) {
+        if (composing.isNotEmpty() && composing.end - composing.start == text.length && composingText.toString() == text) {
             val c = if (cursor == -1) text.length else cursor
             val target = composing.start + c
             resetComposingState()
@@ -1165,7 +1239,6 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
         // committed text should replace composing (if any), replace selected range (if any),
         // or simply prepend before cursor
-        val start = if (composing.isEmpty()) selection.latest.start else composing.start
         resetComposingState()
         if (cursor == -1) {
             selection.predict(start + text.length)
@@ -1655,6 +1728,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (showingDialog is ClipboardWordPicker) showingDialog?.dismiss()
         // 换了输入框：不再跟踪上一个框里的网址后缀
         resetDomainTracking()
+        mixedSpaceAt = -1
         cursorMover.reset()
         if (!restarting) autoPair.reset()
         // 在键盘显示之前就去要字色，尽量不让人看到换色
@@ -1840,6 +1914,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             return // do nothing if prediction matches
         } else {
             // cursor update can't match any prediction: it's treated as a user input
+            mixedSpaceAt = -1
             selection.resetTo(newSelStart, newSelEnd)
         }
         // skip selection range update, we only care about selection cursor (zero width) here
@@ -1858,7 +1933,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         if (composing.contains(newSelStart)) {
             if (ignoreSystemCursor) return
             // fcitx cursor position is relative to client preedit (composing text)
-            val position = newSelStart - composing.start
+            val position = (newSelStart - composing.start - composingPrefix).coerceIn(0, composingText.length)
             // move fcitx cursor when cursor position changed
             if (position != composingText.cursor) {
                 // cursor in InvokeActionEvent counts by "UTF-8 characters"
@@ -1897,7 +1972,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     // those events need to be filtered.
     // because of https://android.googlesource.com/platform/frameworks/base.git/+/refs/tags/android-11.0.0_r45/core/java/android/view/inputmethod/BaseInputConnection.java#851
     // it's not possible to set cursor inside composing text
-    private fun updateComposingText(text: FormattedText) {
+    private fun updateComposingText(text: FormattedText, clientPreedit: Boolean = false) {
         val ic = currentInputConnection ?: return
         ic.beginBatchEdit()
         // 英文边打边显示（组字）时：凑成网址后缀就撤回句点后的自动空格，不再是后缀就补回
@@ -1907,7 +1982,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             // composing text content is up-to-date
             // update cursor only when it's not empty AND cursor position is valid
             if (text.length > 0 && text.cursor >= 0) {
-                val p = text.cursor + composing.start
+                val p = text.cursor + composing.start + composingPrefix
                 if (p != lastSelection.start) {
                     Timber.d("updateComposingText: set Android selection ($p, $p)")
                     ic.setSelection(p, p)
@@ -1926,24 +2001,29 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 } else {
                     // clear composing text, put cursor at start of original composing
                     selection.predict(composing.start)
-                    composing.clear()
+                    resetComposingState()
                 }
                 ic.setComposingText("", 1)
             } else {
                 val start = if (composing.isEmpty()) lastSelection.start else composing.start
-                composing.update(start, start + text.length)
-                // skip cursor reposition when:
-                // - preedit cursor is at the end
-                // - cursor position is invalid
-                if (text.cursor == text.length || text.cursor < 0) {
-                    selection.predict(composing.end)
-                    ic.setComposingText(text.toSpannedString(highlightColor, plainWhole = true), 1)
-                } else {
-                    val p = text.cursor + composing.start
-                    selection.predict(p)
-                    ic.setComposingText(text.toSpannedString(highlightColor, plainWhole = true), 1)
-                    ic.setSelection(p, p)
+                // 英文组字可能在发送消息时直接定稿。把两侧空格放在组字里，删空这个词时一并消失。
+                // 拼音仍按原样显示，等选词后再决定是否加空格。
+                if (composing.isEmpty()) {
+                    englishSpacing = if (clientPreedit && mixedSpacingEnabled() && isEnglishInput()) mixedSpacing(ic) else null
                 }
+                val word = text.toSpannedString(highlightColor, plainWhole = true)
+                composingPrefix = if (englishSpacing?.needsPrefix(word) == true) 1 else 0
+                val suffix = englishSpacing?.needsSuffix(word) == true
+                val shown = if (composingPrefix == 0 && !suffix) word else buildSpannedString {
+                    if (composingPrefix != 0) append(' ')
+                    append(word)
+                    if (suffix) append(' ')
+                }
+                composing.update(start, start + shown.length)
+                val p = start + composingPrefix + (if (text.cursor < 0) text.length else text.cursor)
+                selection.predict(p)
+                ic.setComposingText(shown, 1)
+                if (p != composing.end) ic.setSelection(p, p)
             }
             Timber.d("updateComposingText: composing=$composing")
         }
@@ -1958,8 +2038,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     fun finishComposing() {
         val ic = currentInputConnection ?: return
         if (composing.isEmpty()) return
-        composing.clear()
-        composingText = FormattedText.Empty
+        resetComposingState()
         ic.finishComposingText()
     }
 

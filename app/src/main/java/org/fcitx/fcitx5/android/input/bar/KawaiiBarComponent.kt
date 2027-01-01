@@ -777,7 +777,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             }
             clipboardUi.onPasteOnce = {
                 (quickPasteOtp?.code ?: ClipboardManager.lastEntry?.takeIf { !it.pinned }?.text)?.let { text ->
-                    service.commitText(text)
+                    service.pasteText(text)
                     quickPasteOtp?.let { org.fcitx.fcitx5.android.ifboard.SmsCodeHelper.markConsumed(context) }
                     ClipboardManager.eraseEverywhere(text)
                 }
@@ -792,7 +792,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                     val otp = quickPasteOtp
                     val img = quickPasteImage
                     if (otp != null) {
-                        service.commitText(otp.code)
+                        service.pasteText(otp.code)
                         org.fcitx.fcitx5.android.ifboard.SmsCodeHelper.markConsumed(context)
                         quickPasteOtp = null
                     } else if (img != null) {
@@ -803,7 +803,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                         ) {}
                     } else {
                         ClipboardManager.lastEntry?.let {
-                            service.commitText(it.text)
+                            service.pasteText(it.text)
                         }
                     }
                     clipboardTimeoutJob?.cancel()
@@ -819,7 +819,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                         windowManager.attachWindow(ClipboardWindow())
                     } else if (entry != null) {
                         service.showDialog(ClipboardWordPicker(service, theme, entry.text) { text ->
-                            service.commitText(text)
+                            service.pasteText(text)
                             // 选词期间若复制了新内容，不能连新的提示也收走。
                             if (ClipboardManager.lastEntry === entry && quickPasteImage == null && quickPasteOtp == null) {
                                 clipboardUi.onDismiss?.invoke()

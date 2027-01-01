@@ -37,8 +37,10 @@ import org.fcitx.fcitx5.android.ifboard.voice.VoiceAi
 import org.fcitx.fcitx5.android.ifboard.voice.VoiceRefiner
 import org.fcitx.fcitx5.android.ifboard.voice.VoiceText
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
+import org.fcitx.fcitx5.android.input.MixedSpacing
 import org.fcitx.fcitx5.android.input.keyboard.GboardFont
 import org.fcitx.fcitx5.android.utils.AppUtil
+import org.fcitx.fcitx5.android.utils.withBatchEdit
 import splitties.dimensions.dp
 import timber.log.Timber
 
@@ -61,6 +63,9 @@ class VoiceBar(
     private var finalizedSeq = -1
     private var lastPartial = ""
     private var punctSpace = false
+    private var mixedSpacing = false
+    private var voiceContext: MixedSpacing? = null
+    private var voiceStart = -1
     private var eosMs = 0L
     private var currentLang = ""
     /** 这次用谁来认：手机系统的识别服务、本机离线模型（sherpa-onnx），或者豆包 */
@@ -84,36 +89,73 @@ class VoiceBar(
     private class Waiting(val prefix: String, val draft: String)
     private val waiting = ArrayDeque<Waiting>()
 
-    private fun format(text: String) = if (punctSpace) VoiceText.replacePunctuation(text) else text
+    private fun format(text: String) = VoiceText.format(text, punctSpace, mixedSpacing)
+
+    /** 识别会反复改写同一段组字，只在第一次写入前读两侧的原文。 */
+    private fun surroundings(): MixedSpacing? {
+        if (!mixedSpacing) return null
+        val ic = service.currentInputConnection ?: return null
+        return voiceContext ?: service.mixedSpacing(ic).also {
+            voiceContext = it
+            voiceStart = service.insertionStart
+        }
+    }
 
     /** 第一次出字时记住句间分隔，后续光标前已经是本句的临时文字。 */
     private var segPrefix: String? = null
     /** 本次听写已上屏的末字。光标前的字变了，就按接在输入框原文后处理。 */
     private var lastCommittedChar: Char? = null
 
-    private fun prefixFor(text: String): String {
-        if (text.isEmpty() || (mode == Mode.System && !punctSpace)) return ""
-        segPrefix?.let { return it }
-
-        val pending = waiting.lastOrNull { it.draft.isNotEmpty() }?.draft ?: settled.takeIf { it.isNotEmpty() }
-        val before = pending ?: service.currentInputConnection?.getTextBeforeCursor(1, 0)
+    private fun prefixFor(text: String, previous: CharSequence = settled): String {
+        if (text.isEmpty()) return ""
+        if (!mixedSpacing) {
+            if (mode == Mode.System && !punctSpace) return ""
+            segPrefix?.let { return it }
+        }
+        val before = when {
+            previous.isNotEmpty() -> previous
+            mixedSpacing -> surroundings()?.before
+            else -> service.currentInputConnection?.getTextBeforeCursor(1, 0)
+        }
+        if (mode == Mode.System && !punctSpace) {
+            return if (MixedSpacing(before).needsPrefix(text)) " " else ""
+        }
 
         return VoiceText.separator(
             before, text, punctSpace = punctSpace,
-            afterExistingText = pending == null && before?.lastOrNull() != lastCommittedChar
+            afterExistingText = previous.isEmpty() && before?.lastOrNull() != lastCommittedChar,
+            mixedSpacing = mixedSpacing
         ).also { segPrefix = it }
     }
 
     private fun showPartial(text: String) {
-        val shown = format(text)
-        lastPartial = prefixFor(shown) + shown
+        lastPartial = format(text)
         showComposing(lastPartial)
-        say(shown)
+        say(lastPartial)
+    }
+
+    /** 上一句改准后可能从汉字变成英文，下一句的分隔要跟着更新。 */
+    private fun appendWaiting(out: StringBuilder) {
+        for (w in waiting) {
+            val prefix = if (mixedSpacing) prefixFor(w.draft, out) else w.prefix
+            out.append(prefix).append(w.draft)
+        }
     }
 
     /** 输入框里的组合文字：定下来但还没上屏的 + 等着改准的 + 正在说的 */
     private fun showComposing(partial: String) {
-        service.currentInputConnection?.setComposingText(settled.toString() + waiting.joinToString("") { it.prefix + it.draft } + partial, 1)
+        val ic = service.currentInputConnection ?: return
+        val text = buildString {
+            append(settled)
+            appendWaiting(this)
+            append(prefixFor(partial, this)).append(partial)
+        }
+        if (surroundings()?.needsSuffix(text) == true) {
+            ic.withBatchEdit {
+                setComposingText("$text ", 1)
+                service.placeBeforeMixedSpace(ic, voiceStart, text.length)
+            }
+        } else ic.setComposingText(text, 1)
     }
 
     /** 一句话定下来了 */
@@ -124,20 +166,31 @@ class VoiceBar(
             return
         }
         val ic = service.currentInputConnection ?: return
+        val more = waiting.isNotEmpty() || partial.isNotEmpty()
+        val suffix = !more && surroundings()?.needsSuffix(text) == true
+        val shown = if (suffix) "$text " else text
         ic.beginBatchEdit()
-        ic.commitText(text, 1)
-        if (punctSpace && text.isNotEmpty()) lastCommittedChar = text.last()
-        if (waiting.isNotEmpty() || partial.isNotEmpty()) showComposing(partial)
+        ic.commitText(shown, 1)
+        if (suffix) service.placeBeforeMixedSpace(ic, voiceStart, text.length)
+        if (punctSpace && shown.isNotEmpty()) lastCommittedChar = shown.last()
+        if (more) {
+            if (text.isNotEmpty()) {
+                voiceContext = voiceContext?.let { MixedSpacing(text.takeLast(2), it.after) }
+                if (voiceStart >= 0) voiceStart += text.length
+            }
+            showComposing(partial)
+        } else voiceContext = null
         ic.endBatchEdit()
     }
 
     /** 没等到最后结果，就用眼前的字 */
     private fun keepPartial() {
         if (held) {
-            settled.append(lastPartial)
+            settled.append(prefixFor(lastPartial)).append(lastPartial)
         } else {
             val ic = service.currentInputConnection
             ic?.finishComposingText()
+            voiceContext = null
 
             // 离线识别回传空串时，输入框里可能还留着上一次显示的临时文字。
             if (punctSpace && (segPrefix != null || settled.isNotEmpty())) {
@@ -164,7 +217,8 @@ class VoiceBar(
         override fun onSentence(draft: String) {
             if (!active) return
             val shown = format(draft)
-            waiting.addLast(Waiting(prefixFor(shown), shown))
+            val previous = waiting.lastOrNull { it.draft.isNotEmpty() }?.draft ?: settled
+            waiting.addLast(Waiting(if (mixedSpacing) "" else prefixFor(shown, previous), shown))
             segPrefix = null
             lastPartial = ""
             showComposing("")
@@ -174,7 +228,11 @@ class VoiceBar(
             if (!active) return
             val w = waiting.removeFirstOrNull()
             val shown = format(text)
-            val prefix = if (punctSpace && shown.isEmpty()) "" else w?.prefix.orEmpty()
+            val prefix = when {
+                mixedSpacing -> prefixFor(shown)
+                punctSpace && shown.isEmpty() -> ""
+                else -> w?.prefix.orEmpty()
+            }
             commitSentence(prefix + shown, lastPartial)
             if (!finishing && lastPartial.isEmpty()) say("正在听取…")
             showScheme(true) // AI 接口中途连不上时会自动不用它，标签要跟着变
@@ -198,7 +256,7 @@ class VoiceBar(
             val failed = mode
             listening = false
             if (failed == Mode.Doubao && offlineFits(languageProvider()) && !message.contains("权限")) return takeOverFromDoubao()
-            waiting.forEach { settled.append(it.prefix).append(it.draft) }
+            appendWaiting(settled)
             waiting.clear()
             val nothing = lastPartial.isEmpty() && settled.isEmpty()
             keepPartial()
@@ -403,8 +461,8 @@ class VoiceBar(
 
     private val listener = object : RecognitionListener {
         private fun commitResult(result: String) {
-            val shown = format(result)
-            val text = if (result.isEmpty()) lastPartial else prefixFor(shown) + shown
+            val shown = if (result.isEmpty()) lastPartial else format(result)
+            val text = prefixFor(shown) + shown
             if (text.isNotEmpty() || lastPartial.isNotEmpty()) commitSentence(text)
             else if (!held) service.currentInputConnection?.finishComposingText()
 
@@ -542,7 +600,7 @@ class VoiceBar(
         }
         handler.removeCallbacks(endFallbackRunnable)
         stopEngine()
-        waiting.forEach { settled.append(it.prefix).append(it.draft) }
+        appendWaiting(settled)
         waiting.clear()
         keepPartial()
         if (!held) settled.setLength(0)
@@ -585,6 +643,7 @@ class VoiceBar(
     private fun holdOver() {
         if (!held) return
         service.currentInputConnection?.finishComposingText()
+        voiceContext = null
         settled.setLength(0)
         held = false
         onHoldEnd?.invoke()
@@ -594,6 +653,8 @@ class VoiceBar(
         active = true
         held = hold
         punctSpace = PreferenceManager.getDefaultSharedPreferences(service).getBoolean(VoiceText.PREF_PUNCT_SPACE, false)
+        mixedSpacing = service.mixedSpacingEnabled()
+        voiceContext = null
         lastCommittedChar = null
         settled.setLength(0)
         waiting.clear()
@@ -855,6 +916,7 @@ class VoiceBar(
         lastCommittedChar = null
         // 组合文字原样留下，就是上屏
         service.currentInputConnection?.finishComposingText()
+        voiceContext = null
         settled.setLength(0)
         waiting.clear()
         if (held) onHoldEnd?.invoke()

@@ -136,12 +136,12 @@ class HorizontalCandidateComponent :
                         // 学到的词 / 个人补全词条：整个替换正在打的词
                         val word = holder.candidate.text
                         WordLearner.learn(word)
-                        service.currentInputConnection?.commitText(if ('\n' in word) word else "$word ", 1)
+                        service.commitText(if ('\n' in word) word else "$word ")
                         fcitx.launchOnReady { it.reset() }
                     } else {
                         // Gboard style correction from the system spell checker
                         val word = holder.candidate.text
-                        service.currentInputConnection?.commitText("$word ", 1)
+                        service.commitText("$word ")
                         fcitx.launchOnReady { it.reset() }
                     }
                 }

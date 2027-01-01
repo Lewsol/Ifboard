@@ -605,6 +605,15 @@ object SettingsSearchCatalog {
             keywords = "括号 引号 书名号 成对 配对 补全 标点 符号 光标 pair bracket quote kh yh cdfh"
         ),
         SearchableSettingItem(
+            id = "keys_auto_space_mixed",
+            category = SettingsCategory.Languages,
+            sectionTitle = "中文",
+            title = "字母和数字前后自动加空格",
+            subtitle = "打字和语音输入都适用，例如「用 AI 写了 3 篇」",
+            targetKey = "ifb_auto_space_mixed",
+            keywords = "汉字 中英文 混排 英文 字母 数字 前后 空格 自动空格 语音输入 autospace spacing zdkg"
+        ),
+        SearchableSettingItem(
             id = "keys_auto_space",
             category = SettingsCategory.Languages,
             sectionTitle = "英文",

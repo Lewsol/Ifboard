@@ -87,6 +87,7 @@ object SettingNotes {
         "gb_auto_capitalize" to "句首自动大写",
         "gb_double_space_period" to "连按两下空格输入句号",
         "auto_space_after_period" to "小数、网址、邮箱和密码框里不会加",
+        "ifb_auto_space_mixed" to "打字和语音输入时，「用AI写了3篇」会变成「用 AI 写了 3 篇」",
         "ifb_symbol_page_chinese" to "「!」「?」「:」「(」等打成「！」「？」「：」「（」。紧跟在数字后面的「.」「:」不变，好打小数和时间。打开了「打中文时用英文标点」就仍是英文的",
         "ifb_email_suffix" to "打完「名字@」，候选栏给出 qq.com、gmail.com 等。只在这台手机上记后缀和次数，不记邮箱本身",
         "ifb_auto_pair" to "打「（」自动补上「）」，光标停在中间；再打右半边会跳过去，刚补上就退格会一起删",

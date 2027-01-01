@@ -423,6 +423,8 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             switch(R.string.gb_double_space_period, "gb_double_space_period", false)
         val autoSpaceAfterPeriod =
             switch(R.string.auto_space_after_period, "auto_space_after_period", false)
+        val autoSpaceMixed =
+            switch(R.string.ifb_auto_space_mixed, "ifb_auto_space_mixed", false)
         val autoPairSymbols =
             switch(R.string.ifb_auto_pair, "ifb_auto_pair", false)
 
