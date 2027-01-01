@@ -545,7 +545,7 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Common,
             sectionTitle = "系统权限",
             title = "后台弹出界面权限",
-            subtitle = "小米 / vivo 等机型开启后，才可从键盘打开设置与剪贴板编辑",
+            subtitle = "小米 / vivo 等机型开启后，才可从键盘打开设置和麦克风授权页",
             targetKey = "ifb_common_bg_start",
             keywords = "后台弹出界面 权限 小米 澎湃 vivo 弹窗 permission background httc qx"
         ),

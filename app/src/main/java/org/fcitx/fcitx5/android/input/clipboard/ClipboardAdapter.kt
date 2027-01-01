@@ -99,9 +99,7 @@ abstract class ClipboardAdapter(
             val masked = entry.sensitive && maskSensitive
             setEntry(excerptText(entry.text, masked), entry.pinned)
             root.setOnClickListener {
-                // 遮挡的密码等仍直接粘贴，不在选词面板展开明文。
-                if (masked) onPaste(entry.text)
-                else service.showDialog(ClipboardWordPicker(service, theme, entry.text, ::onPaste))
+                onPaste(entry.text)
             }
             root.setOnLongClickListener {
                 val menuContext = ctx.keyboardMenuContext()
@@ -125,8 +123,11 @@ abstract class ClipboardAdapter(
                 menu.item(android.R.string.copy, R.drawable.ic_baseline_content_copy_24, iconTint) {
                     onCopy(entry)
                 }
-                menu.item(R.string.edit, R.drawable.ic_baseline_edit_24, iconTint) {
-                    onEdit(entry.id)
+                // 选词面板会展示原文，隐藏敏感内容时不提供此入口。
+                if (!masked) {
+                    menu.item(R.string.ifb_select_words, R.drawable.ic_gb_text_select, iconTint) {
+                        service.showDialog(ClipboardWordPicker(service, theme, entry.text, ::onPaste))
+                    }
                 }
                 menu.item(R.string.share, R.drawable.ic_baseline_share_24, iconTint) {
                     onShare(entry)
@@ -168,8 +169,6 @@ abstract class ClipboardAdapter(
     abstract fun onUnpin(id: Int)
 
     abstract fun onCopy(entry: ClipboardEntry)
-
-    abstract fun onEdit(id: Int)
 
     abstract fun onShare(entry: ClipboardEntry)
 

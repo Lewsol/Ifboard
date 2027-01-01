@@ -44,6 +44,7 @@
 
     <string name="ifb_clipboard_keep">剪貼簿記錄保留多久</string>
     <string name="ifb_paste_once">貼上並刪除</string>
+    <string name="ifb_select_words">選詞</string>
     <string name="ifb_pick_text">選詞貼上</string>
     <string name="ifb_pick_words">按詞</string>
     <string name="ifb_pick_chars">按字</string>

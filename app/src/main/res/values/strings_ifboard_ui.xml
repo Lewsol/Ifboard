@@ -60,6 +60,7 @@
 
     <string name="ifb_clipboard_keep">Keep clipboard history for</string>
     <string name="ifb_paste_once">Paste and delete</string>
+    <string name="ifb_select_words">Select words</string>
     <string name="ifb_pick_text">Select text</string>
     <string name="ifb_pick_words">Words</string>
     <string name="ifb_pick_chars">Chars</string>

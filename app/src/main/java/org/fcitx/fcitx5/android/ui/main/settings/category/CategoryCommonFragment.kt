@@ -55,7 +55,7 @@ class CategoryCommonFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
             bgStartPref = addKeyedPreference(
                 key = "ifb_common_bg_start",
                 title = "后台弹出界面权限",
-                summary = "允许从键盘打开设置、剪贴板编辑和语音麦克风授权页"
+                summary = "允许从键盘打开设置和麦克风授权页"
             ) {
                 BackgroundStart.openPermissionPage(requireActivity())
             }
@@ -109,9 +109,9 @@ class CategoryCommonFragment : CategoryPreferenceFragment(AppPrefs.getInstance()
         val ctx = context ?: return
         val allowed = BackgroundStart.isAllowed(ctx)
         bgStartPref?.summary = when (allowed) {
-            true -> "已允许 · 可正常从键盘打开设置、语音授权与剪贴板编辑页"
+            true -> "已允许 · 可正常从键盘打开设置和麦克风授权页"
             false -> "未允许 · 小米 / vivo 等机型默认拦截，点此前往系统权限页开启「后台弹出界面」"
-            null -> "若点击键盘里的设置或剪贴板编辑没有反应，点此检查系统「后台弹出界面」权限"
+            null -> "若点击键盘里的设置或语音授权没有反应，点此检查系统「后台弹出界面」权限"
         }
     }
 }

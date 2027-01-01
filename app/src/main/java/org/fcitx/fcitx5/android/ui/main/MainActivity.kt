@@ -357,8 +357,7 @@ open class MainActivity : AppCompatActivity() {
         bgStartDialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("允许从键盘打开页面")
             .setMessage(
-                "$brand 系统默认禁止新装的应用「后台弹出界面」，所以键盘上的设置按钮、菜单里的选项、" +
-                        "剪贴板编辑和语音的麦克风授权都打不开。\n\n" +
+                "$brand 系统默认禁止新装的应用「后台弹出界面」，从键盘打开设置或麦克风授权页时可能没反应。\n\n" +
                         "点「去开启」，在权限页里打开「后台弹出界面」即可，只需要设置一次。"
             )
             .setPositiveButton("去开启") { _, _ -> bg.openPermissionPage(this) }

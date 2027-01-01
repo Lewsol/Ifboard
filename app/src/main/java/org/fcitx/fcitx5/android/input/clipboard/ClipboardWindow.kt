@@ -63,7 +63,6 @@ import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.input.KeyboardPopupMenu
 import org.fcitx.fcitx5.android.input.keyboardMenuContext
-import org.fcitx.fcitx5.android.utils.AppUtil
 import org.fcitx.fcitx5.android.utils.EventStateMachine
 import org.fcitx.fcitx5.android.utils.item
 import org.mechdancer.dependency.manager.must
@@ -318,10 +317,6 @@ class ClipboardWindow : InputWindow.ExtendedInputWindow<ClipboardWindow>() {
             override fun onCopy(entry: ClipboardEntry) {
                 val ok = ClipboardManager.copyEntry(entry)
                 Toast.makeText(context, if (ok) "已复制" else "复制失败", Toast.LENGTH_SHORT).show()
-            }
-
-            override fun onEdit(id: Int) {
-                AppUtil.launchClipboardEdit(context, id)
             }
 
             override fun onShare(entry: ClipboardEntry) {

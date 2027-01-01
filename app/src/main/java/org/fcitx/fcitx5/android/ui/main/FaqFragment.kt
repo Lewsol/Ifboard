@@ -18,7 +18,7 @@ class FaqFragment : PaddingPreferenceFragment() {
         preferenceScreen = preferenceManager.createPreferenceScreen(requireContext()).apply {
             addCategory("权限与系统兼容") {
                 addPreference(
-                    title = "为什么点键盘上的设置、语音授权或编辑剪贴板没反应？",
+                    title = "为什么点键盘上的设置或语音授权没反应？",
                     summary = "小米（澎湃 OS）与 vivo（OriginOS）默认拦截输入法从后台拉起页面。点击此处前往系统权限页开启「后台弹出界面」即可恢复正常。"
                 ) {
                     BackgroundStart.openPermissionPage(requireActivity())

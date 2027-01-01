@@ -60,6 +60,7 @@
 
     <string name="ifb_clipboard_keep">剪贴板记录保留多久</string>
     <string name="ifb_paste_once">粘贴并删除</string>
+    <string name="ifb_select_words">选词</string>
     <string name="ifb_pick_text">选词粘贴</string>
     <string name="ifb_pick_words">按词</string>
     <string name="ifb_pick_chars">按字</string>

@@ -42,7 +42,6 @@ import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.inline.TextInterceptor
 import org.fcitx.fcitx5.android.input.keyboard.circlePressRipple
-import org.fcitx.fcitx5.android.utils.AppUtil
 import splitties.dimensions.dp
 
 /**
@@ -263,11 +262,6 @@ class ClipboardSearchPanel(
             override fun onCopy(entry: ClipboardEntry) {
                 val ok = ClipboardManager.copyEntry(entry)
                 Toast.makeText(ctx, if (ok) "已复制" else "复制失败", Toast.LENGTH_SHORT).show()
-            }
-
-            override fun onEdit(id: Int) {
-                close(returnToClipboard = false)
-                AppUtil.launchClipboardEdit(ctx, id)
             }
 
             override fun onShare(entry: ClipboardEntry) {
