@@ -1,5 +1,5 @@
 ﻿#define MyAppName "Ifboard"
-#define MyAppVersion "2.0.2"
+#define MyAppVersion "2.0.3"
 #define MyAppPublisher "Ifboard"
 #define MyAppURL "https://github.com/Lewsol/Ifboard"
 #define MyAppExeName "IfboardWin.exe"
