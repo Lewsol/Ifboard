@@ -14,6 +14,7 @@ package org.fcitx.fcitx5.android.input.keyboard
 
 import android.content.Context
 import org.fcitx.fcitx5.android.core.CandidateWord
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 import timber.log.Timber
 import kotlin.math.abs
 import kotlin.math.max
@@ -855,7 +856,7 @@ object TypoCorrector {
             val idx = codeToIdx[code] ?: continue
             val word = dict.outputs[idx]
             if (word == topWord) topScore = max(topScore, ll - literalLl + FREQ_WEIGHT * (dict.prior(idx) - literalPrior))
-            if (!wordOk(word) || word in seenWords) continue
+            if (!wordOk(word) || word in seenWords || WordLearner.isBlocked(word)) continue
             val freq = dict.prior(idx)
             val spatialDrop = literalLl - ll // 通常 >= 0；越小说明触点越像这个词
             // ln [P(纠错词 | 触点) / P(原串 | 触点)]

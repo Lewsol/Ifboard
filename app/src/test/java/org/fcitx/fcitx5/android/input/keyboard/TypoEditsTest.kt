@@ -4,6 +4,7 @@
 package org.fcitx.fcitx5.android.input.keyboard
 
 import org.fcitx.fcitx5.android.core.CandidateWord
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,6 +43,36 @@ class TypoEditsTest {
         for ((typed, want) in listOf("zhogngguo" to "zhongguo", "xiexei" to "xiexie", "zhnogguo" to "zhongguo", "zzhongguo" to "zhongguo", "xianzzai" to "xianzai")) {
             val s = suggest(typed)
             assertTrue("$typed → ${s.map { it.code + it.word }}", s.isNotEmpty() && s[0].code == want && s[0].promotePrimary)
+        }
+    }
+
+    @Test
+    fun blockedWordsStayOutOfCorrectionsAndGlideAlternatesUntilRestored() {
+        val rime = java.nio.file.Files.createTempDirectory("blocked-corrections").toFile()
+        WordLearner.loadForTest(rime)
+        TypoCorrector.setModeForTest(GlideTyping.Mode.Pinyin)
+        val best = GlideTyping.Result("zhong", "中", 2f)
+        val other = GlideTyping.Result("zhongguo", "中国", 1f)
+        val fallback = GlideTyping.Result("zhonggu", "中古", 0f)
+        fun alternatives(): List<String> {
+            GlideAlternates.set(best, listOf(best, other, fallback), max = 1)
+            return GlideAlternates.current.map { it.word }
+        }
+        try {
+            assertEquals("中国", suggest("zhogngguo").first().word)
+            WordLearner.writeBlocked(rime, setOf("中国"))
+            for (code in listOf("zhogngguo", "zhnogguo")) {
+                assertFalse(suggest(code).any { it.word == "中国" })
+            }
+            assertEquals(listOf("中古"), alternatives())
+            WordLearner.unblock(rime, "中国")
+            assertEquals("中国", suggest("zhogngguo").first().word)
+            assertEquals(listOf("中国"), alternatives())
+        } finally {
+            GlideAlternates.clear()
+            TypoCorrector.clear()
+            rime.deleteRecursively()
+            WordLearner.loadForTest(rime)
         }
     }
 

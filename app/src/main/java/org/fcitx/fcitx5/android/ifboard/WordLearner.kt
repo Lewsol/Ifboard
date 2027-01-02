@@ -11,6 +11,7 @@
 package org.fcitx.fcitx5.android.ifboard
 
 import android.content.Context
+import android.os.FileObserver
 import android.os.Handler
 import android.os.HandlerThread
 import timber.log.Timber
@@ -69,6 +70,7 @@ object WordLearner {
     @Volatile private var remote: Map<String, Pair<String, Int>> = emptyMap()
     @Volatile private var manual: List<Manual> = emptyList()
     @Volatile private var blocked: Set<String> = emptySet()
+    private var blockObserver: FileObserver? = null
     @Volatile private var loaded = false
     private var dir: File? = null
     private var manualStamp = 0L
@@ -89,6 +91,8 @@ object WordLearner {
         handler.post {
             if (loaded) return@post
             dir = d
+            // 长按忘记和 Ctrl+Delete 由 Rime 的 Lua 直接写文件，中文输入不会触发英文补全的定期重读。
+            runCatching { watchBlocked(d) }.onFailure { Timber.w(it, "Cannot watch blocked words") }
             runCatching { load(d) }.onFailure { Timber.w(it, "WordLearner load failed") }
             loaded = true
         }
@@ -190,6 +194,22 @@ object WordLearner {
         .filter { it.isNotEmpty() && !it.startsWith("#") }
         .map { it.lowercase() }
         .toHashSet()
+
+    @Suppress("DEPRECATION") // File 构造函数从 API 29 才有
+    private fun watchBlocked(d: File) {
+        val mask = FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.DELETE
+        blockObserver = object : FileObserver(d.path, mask) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path == BLOCK_FILE) handler.post { reloadBlocked(d, force = true) }
+            }
+        }.also { it.startWatching() }
+    }
+
+    /** 纠错和滑行每次按键都可能查表，只读内存。 */
+    internal fun isBlocked(word: String): Boolean {
+        val words = blocked
+        return words.isNotEmpty() && word.lowercase() in words
+    }
 
     private fun reloadBlocked(d: File, force: Boolean) {
         val f = File(d, BLOCK_FILE)

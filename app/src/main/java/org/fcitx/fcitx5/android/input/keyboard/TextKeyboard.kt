@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.ifboard.LanguagePacks
 import org.fcitx.fcitx5.android.ifboard.WanxiangDict
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 import android.annotation.SuppressLint
 import android.content.Context
 import android.view.View
@@ -514,7 +515,7 @@ class TextKeyboard(
             }
             val cands = results.map { r ->
                 if (mode == GlideTyping.Mode.English) applyCapsToEnglishWord(r.output, caps) else r.output
-            }.filter { it.isNotEmpty() }.distinct()
+            }.filter { it.isNotEmpty() && (mode == GlideTyping.Mode.English || !WordLearner.isBlocked(it)) }.distinct()
             post {
                 if (seq == glidePreviewSeq.get()) {
                     keyActionListener?.onKeyAction(

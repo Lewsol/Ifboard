@@ -9,6 +9,8 @@
  */
 package org.fcitx.fcitx5.android.input.keyboard
 
+import org.fcitx.fcitx5.android.ifboard.WordLearner
+
 object GlideAlternates {
 
     class Alt(val word: String, val code: String)
@@ -43,6 +45,7 @@ object GlideAlternates {
         for (r in results) {
             // 输出为空的是「按拐点读出的编码」，没有现成的词可以直接上屏
             if (r === best || r.code == best.code || r.output.isEmpty() || !seen.add(r.output)) continue
+            if (WordLearner.isBlocked(r.output)) continue
             alts.add(Alt(r.output, r.code))
             if (alts.size >= max) break
         }
