@@ -431,7 +431,7 @@
                             <TextBlock Text="纠错" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <theme:SettingRow Title="拼写纠错" Hint="打开后，按错邻键时也会猜出想打的词，但可能把不想要的词排到前面。" Keywords="纠错 容错 enable_correction 智能纠错">
+                                    <theme:SettingRow Title="拼写纠错" Hint="猜测按错的邻键。雾凇全拼和小鹤双拼还会检查长句里的漏键、多键和字母颠倒。猜错时可选回原候选。" Keywords="纠错 容错 enable_correction 长句智能纠错">
                                         <CheckBox x:Name="EnableCorrectionCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
                                     <theme:SettingRow Title="退格改词时停在原来的词" Hint="确认一个词后按退格可以重新选它。关闭时高亮回到第一个候选，打开后停在刚才选的那个词。" Keywords="退格 高亮 高光 改选 回退">

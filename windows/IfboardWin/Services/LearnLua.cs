@@ -15,6 +15,8 @@ internal static class LearnLua
     public const string FileName = "ifb_learn.lua";
     public const string CandidatesFileName = "ifb_candidates.lua";
     public static string CandidatesSource { get; } = Read(CandidatesFileName);
+    public const string SentenceFileName = "ifb_sentence.lua";
+    public static string SentenceSource { get; } = Read(SentenceFileName);
     public const string ProcessorFileName = "ifb_learn_processor.lua";
     /// <summary>常用英文词的使用频率，给英文补全排序用</summary>
     public const string RankFileName = "ifb_en_rank.lua";

@@ -471,6 +471,15 @@ local function rank(input, env, yield)
         emit(learned)
         learned = nil
       end
+      if env.sentence and s == 0 and e == #code and has_hanzi(cand.text) and cand.type ~= "ifb_codes" then
+        local text, promote = env.sentence(env, code, cand, SYLLABLES, is_blocked)
+        if text and not seen[text] and text ~= cand.text then
+          seen[text] = true
+          local fix = Candidate("ifb_sentence", s, e, text, "")
+          fix.preedit = cand._end == e and cand.preedit or code
+          if promote then yield(fix) else yield(cand); cand = fix end
+        end
+      end
       yield(cand)
       emit_comps()
     else
@@ -677,6 +686,10 @@ local function on_commit(env, ctx)
 end
 
 local function init(env)
+  -- 仅 Windows 加载该处理器。安卓使用带触点的 TypoCorrector。
+  if package.loaded["ifb_learn_processor"] and env.engine.schema.config:get_bool("translator/enable_correction") then
+    env.sentence = require("ifb_sentence")
+  end
   M.refs = M.refs + 1
   open_db()
   reload_manual(true)

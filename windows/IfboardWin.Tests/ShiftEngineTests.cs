@@ -1,11 +1,11 @@
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using IfboardWin.Models;
 using IfboardWin.Services;
 using Xunit;
 using Xunit.Abstractions;
+using static IfboardWin.Tests.TestRime;
 
 namespace IfboardWin.Tests;
 
@@ -18,38 +18,6 @@ namespace IfboardWin.Tests;
 public class ShiftEngineTests(ITestOutputHelper log)
 {
     private const int ShiftL = 0xffe1, ShiftR = 0xffe2, ShiftMask = 1, Release = 1 << 30;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Traits
-    {
-        public int DataSize;
-        public IntPtr Shared, User, DistName, DistCode, DistVersion, App, Modules;
-        public int MinLogLevel;
-        public IntPtr LogDir, Prebuilt, Staging;
-    }
-
-    [DllImport("rime")] private static extern void RimeSetup(ref Traits t);
-    [DllImport("rime")] private static extern void RimeInitialize(ref Traits t);
-    [DllImport("rime")] private static extern void RimeFinalize();
-    [DllImport("rime")] private static extern int RimeStartMaintenance(int full);
-    [DllImport("rime")] private static extern void RimeJoinMaintenanceThread();
-    [DllImport("rime")] private static extern UIntPtr RimeCreateSession();
-    [DllImport("rime")] private static extern int RimeDestroySession(UIntPtr s);
-    [DllImport("rime")] private static extern int RimeProcessKey(UIntPtr s, int key, int mask);
-    [DllImport("rime")] private static extern void RimeClearComposition(UIntPtr s);
-    [DllImport("rime")] private static extern int RimeSelectSchema(UIntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string id);
-    [DllImport("rime")] private static extern int RimeGetOption(UIntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
-    [DllImport("rime")] private static extern void RimeSetOption(UIntPtr s, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int on);
-
-    private static bool _ready;
-
-    private static string? EngineDir()
-    {
-        var dir = AppContext.BaseDirectory;
-        while (dir != null && !File.Exists(Path.Combine(dir, "installer", "IfboardSetup.iss"))) dir = Path.GetDirectoryName(dir);
-        var engine = dir == null ? null : Path.Combine(dir, "engine");
-        return engine != null && File.Exists(Path.Combine(engine, "rime.dll")) ? engine : null;
-    }
 
     private const string Engine = "engine:\n  processors:\n    - ascii_composer\n    - recognizer\n    - key_binder\n    - speller\n    - selector\n    - express_editor\n" +
         "  segmentors:\n    - abc_segmentor\n    - fallback_segmentor\n  translators:\n    - table_translator\n" +
@@ -95,48 +63,26 @@ public class ShiftEngineTests(ITestOutputHelper log)
         File.WriteAllText(Path.Combine(user, "default.custom.yaml"), custom, new UTF8Encoding(false));
         RimeConfigService.SyncShiftIntoSchemas(prefs, user);
 
-        if (!_ready) NativeLibrary.SetDllImportResolver(typeof(ShiftEngineTests).Assembly,
-            (n, _, _) => n == "rime" ? NativeLibrary.Load(Path.Combine(engine, "rime.dll")) : IntPtr.Zero);
-        var strings = new List<IntPtr>();
-        IntPtr U(string s) { var p = Marshal.StringToCoTaskMemUTF8(s); strings.Add(p); return p; }
-        var t = new Traits
-        {
-            DataSize = Marshal.SizeOf<Traits>() - sizeof(int),
-            Shared = U(Path.Combine(engine, "data")), User = U(user), DistName = U("test"), DistCode = U("test"), DistVersion = U("1"),
-            App = U("rime.ifbtest"), MinLogLevel = 3, LogDir = U(""),
-        };
-        if (!_ready) { RimeSetup(ref t); _ready = true; }
-        RimeInitialize(ref t);
+        using var runtime = new Runtime(engine, Path.Combine(engine, "data"), user, string.IsNullOrEmpty(copy));
         var bad = new List<string>();
-        try
+        foreach (var id in ids)
         {
-            RimeStartMaintenance(1);
-            RimeJoinMaintenanceThread();
-            foreach (var id in ids)
+            var s = RimeCreateSession();
+            Assert.NotEqual(UIntPtr.Zero, s);
+            if (RimeSelectSchema(s, id) == 0) { bad.Add($"{id} 打不开"); continue; }
+            foreach (var typing in new[] { false, true })
             {
-                var s = RimeCreateSession();
-                Assert.NotEqual(UIntPtr.Zero, s);
-                if (RimeSelectSchema(s, id) == 0) { bad.Add($"{id} 打不开"); continue; }
-                foreach (var typing in new[] { false, true })
-                {
-                    Check(s, $"{id} 左{(typing ? "·打字中" : "")}", ShiftL, typing, left);
-                    Check(s, $"{id} 右{(typing ? "·打字中" : "")}", ShiftR, typing, right);
-                }
-                // Shift+字母是打大写，任何选项下都不切换
-                RimeSetOption(s, "ascii_mode", 0);
-                RimeProcessKey(s, ShiftL, ShiftMask);
-                RimeProcessKey(s, 'A', ShiftMask);
-                RimeProcessKey(s, 'A', ShiftMask | Release);
-                RimeProcessKey(s, ShiftL, ShiftMask | Release);
-                if (RimeGetOption(s, "ascii_mode") != 0) bad.Add($"{id} Shift+A 切换了");
-                RimeDestroySession(s);
+                Check(s, $"{id} 左{(typing ? "·打字中" : "")}", ShiftL, typing, left);
+                Check(s, $"{id} 右{(typing ? "·打字中" : "")}", ShiftR, typing, right);
             }
-        }
-        finally
-        {
-            RimeFinalize();
-            strings.ForEach(Marshal.FreeCoTaskMem);
-            if (string.IsNullOrEmpty(copy)) try { Directory.Delete(user, true); } catch (IOException) { }
+            // Shift+字母是打大写，任何选项下都不切换
+            RimeSetOption(s, "ascii_mode", 0);
+            RimeProcessKey(s, ShiftL, ShiftMask);
+            RimeProcessKey(s, 'A', ShiftMask);
+            RimeProcessKey(s, 'A', ShiftMask | Release);
+            RimeProcessKey(s, ShiftL, ShiftMask | Release);
+            if (RimeGetOption(s, "ascii_mode") != 0) bad.Add($"{id} Shift+A 切换了");
+            RimeDestroySession(s);
         }
         log.WriteLine($"{ids.Count} 个方案：{string.Join("、", ids)}");
         Assert.True(bad.Count == 0, string.Join("\n", bad));

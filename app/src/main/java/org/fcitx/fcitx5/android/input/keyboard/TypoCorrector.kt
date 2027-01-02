@@ -34,7 +34,9 @@ object TypoCorrector {
         val word: String,
         val code: String,
         val promotePrimary: Boolean,
-        val score: Float
+        val score: Float,
+        /** 只学习本次修正的词，不把整句作为新词写入用户词典。 */
+        val wordCode: String = code
     )
 
     // ------------------------------------------------------------------ spatial model
@@ -94,8 +96,10 @@ object TypoCorrector {
     private const val LEARN_RATE = 0.06f
     private const val MAX_OFFSET = 0.32f
 
-    private const val MAX_TAPS = 16
+    private const val MAX_TAPS = 64
     private val taps = ArrayList<Tap>(MAX_TAPS)
+    // 超长时停用，绝不能拿截断的尾巴替换整段组字。退格到上限后可继续。
+    private var overflow = 0
     private var lastGeometry: GlideTyping.Geometry? = null
     private var updatedAt = 0L
     private var resetAt = 0L
@@ -128,7 +132,7 @@ object TypoCorrector {
 
     @Synchronized
     fun prepare(context: Context, mode: GlideTyping.Mode) {
-        if (mode != this.mode) taps.clear()
+        if (mode != this.mode) clear()
         this.mode = mode
         GlideTyping.prepare(context, mode)
         ensureLoadedFromPrefs(context)
@@ -189,7 +193,10 @@ object TypoCorrector {
             lastGeometry = g
         }
         val geom = g ?: lastGeometry
-        if (taps.size >= MAX_TAPS) taps.removeAt(0)
+        if (taps.size >= MAX_TAPS) {
+            overflow++
+            return
+        }
         val ki = lower - 'a'
         val (gx, gy) = if (geom != null && geom.keyW > 0f && geom.keyH > 0f && !rawX.isNaN() && !rawY.isNaN()) {
             (rawX / geom.keyW) to (rawY / geom.keyH)
@@ -205,7 +212,7 @@ object TypoCorrector {
     @Synchronized
     internal fun setModeForTest(mode: GlideTyping.Mode) {
         this.mode = mode
-        taps.clear()
+        clear()
     }
 
     /** 测试用：直接写入网格坐标系下的触点 */
@@ -217,12 +224,15 @@ object TypoCorrector {
 
     @Synchronized
     fun popLast() {
-        if (taps.isNotEmpty()) taps.removeAt(taps.lastIndex)
+        if (overflow > 0) overflow--
+        else if (taps.isNotEmpty()) taps.removeAt(taps.lastIndex)
     }
 
     @Synchronized
     fun clear() {
         taps.clear()
+        overflow = 0
+        promoted = null
     }
 
     // ------------------------------------------------------------------ 用户否掉的纠正
@@ -235,7 +245,12 @@ object TypoCorrector {
     private const val PREFS_DECLINED = "declined_v1"
     private const val MAX_DECLINED = 200
 
-    private fun declinedKey(typed: String, code: String) = "${mode.name}:$typed>$code"
+    private fun declinedKey(typed: String, code: String): String {
+        // 长句仅记住改动词附近的键，不保存整句原文。
+        if (typed.length <= (if (mode == GlideTyping.Mode.Flypy) 8 else 14)) return "${mode.name}:$typed>$code"
+        val start = (typed.commonPrefixWith(code).length - 4).coerceAtLeast(0)
+        return "${mode.name}:~${typed.drop(start).take(9)}>${code.drop(start).take(9)}"
+    }
 
     private fun rememberDeclined(typed: String, word: String) {
         val (t, s) = promoted ?: return
@@ -251,6 +266,7 @@ object TypoCorrector {
     /** 选中了 Rime 自己的候选：优先反查词典真实编码以兼容 Rime 自带纠错，再退回合法音节直学 */
     @Synchronized
     fun onEngineCandidateSelected(word: String) {
+        if (overflow > 0) return clear()
         if (word.isEmpty() || taps.isEmpty()) return
         if (mode == GlideTyping.Mode.Pinyin) {
             val dict = GlideTyping.dictFor(GlideTyping.Mode.Pinyin)
@@ -285,18 +301,20 @@ object TypoCorrector {
 
     /** 选中了纠错词条：按纠正后的编码学习（这是最有价值的样本：用户真实的偏差方向） */
     @Synchronized
-    fun onCorrectionSelected(code: String) {
+    fun onCorrectionSelected(code: String, wordCode: String = code) {
+        if (overflow > 0) return clear()
         if (code.length == taps.size) learn(code)
         if (code.isNotEmpty()) {
             declined.remove(declinedKey(typedNow(), code))
-            GlideTyping.dictFor(mode)?.let { d -> d.codeToIdx?.get(code)?.let { GlideLearner.onTyped(mode, code, d.outputs[it]) } }
+            GlideTyping.dictFor(mode)?.let { d -> d.codeToIdx?.get(wordCode)?.let { GlideLearner.onTyped(mode, wordCode, d.outputs[it]) } }
         }
-        taps.clear()
+        clear()
     }
 
     /** 空格直接上屏 Rime 首选前调用 */
     @Synchronized
     fun onLiteralCommitted() {
+        if (overflow > 0) return clear()
         if (mode == GlideTyping.Mode.Pinyin) {
             val typed = typedNow()
             if (taps.size >= 2 && pinyinSyllableCount(typed) > 0) learn(typed)
@@ -332,7 +350,7 @@ object TypoCorrector {
     }
 
     private fun findBestMatchingCode(word: String, len: Int, dict: GlideTyping.Dict?): String? {
-        if (dict == null || len <= 0 || len > taps.size) return null
+        if (dict == null || len <= 0 || len > taps.size || word.length > 4) return null
         val codes = reverseMap(dict)[word] ?: return null
         val geom = lastGeometry
         var bestCode: String? = null
@@ -365,7 +383,7 @@ object TypoCorrector {
     }
 
     @Synchronized
-    internal fun typedNow() = String(CharArray(taps.size) { taps[it].ch })
+    internal fun typedNow() = if (overflow > 0) "" else String(CharArray(taps.size) { taps[it].ch })
 
     /** 有字母是猜的时，返回手指实际按到的那一串；没有猜过返回 null */
     private fun hitCode(): String? =
@@ -610,7 +628,9 @@ object TypoCorrector {
 
     /** ln P(tap | key)（省略常数项） */
     private fun tapLogLik(t: Tap, k: Int, g: GlideTyping.Geometry?): Float {
-        val (cx, cy) = center(k, g)
+        val measured = g != null && g.present[k] && g.keyW > 0f && g.keyH > 0f
+        val cx = if (measured) g.cx[k] / g.keyW else defaultGx[k]
+        val cy = if (measured) g.cy[k] / g.keyH else defaultGy[k]
         val dx = (t.gx - cx - offX[k]) / SIGMA_X
         val dy = (t.gy - cy - offY[k]) / SIGMA_Y
         return -0.5f * (dx * dx + dy * dy)
@@ -650,11 +670,30 @@ object TypoCorrector {
      * 原串本身合法时只在明显更可能的情况下插到第 2 位，最多 2 个。
      */
     @Synchronized
-    fun suggest(rimeCandidates: Array<CandidateWord>, g: GlideTyping.Geometry? = null): List<Suggestion> =
+    fun suggest(rimeCandidates: Array<CandidateWord>, g: GlideTyping.Geometry? = null, preedit: String? = null): List<Suggestion> {
+        promoted = null
+        if (overflow > 0 || taps.isEmpty()) return emptyList()
+        val typed = typedNow()
         // 正好是导入词库里的编码（小鹤音形的 aaod）：不是打错的拼音
-        (if (org.fcitx.fcitx5.android.ifboard.UserDicts.isUserCode(typedNow())) emptyList()
-        else if (mode == GlideTyping.Mode.Pinyin) suggestPinyin(rimeCandidates, g) else suggestFlypy(rimeCandidates, g))
-            .also { list -> promoted = list.firstOrNull()?.takeIf { it.promotePrimary }?.let { typedNow() to it } }
+        if (org.fcitx.fcitx5.android.ifboard.UserDicts.isUserCode(typed)) return emptyList()
+        val list = when {
+            typed.length > (if (mode == GlideTyping.Mode.Flypy) 8 else 14) -> {
+                val dict = GlideTyping.dictFor(mode) ?: return emptyList()
+                val geom = g ?: lastGeometry
+                val literal = FloatArray(taps.size) { tapLogLik(taps[it], typed[it] - 'a', geom) }
+                val ambiguous = literal.any { it < -0.6f }
+                SentenceCorrector.suggest(typed, mode, dict, rimeCandidates.firstOrNull()?.text.orEmpty(), preedit, ambiguous) { i, c ->
+                    literal[i] - tapLogLik(taps[i], c - 'a', geom)
+                }.map {
+                    if (declinedKey(typed, it.code) in declined) it.copy(promotePrimary = false) else it
+                }
+            }
+            mode == GlideTyping.Mode.Pinyin -> suggestPinyin(rimeCandidates, g)
+            else -> suggestFlypy(rimeCandidates, g)
+        }
+        promoted = list.firstOrNull()?.takeIf { it.promotePrimary }?.let { typed to it }
+        return list
+    }
 
     private fun suggestFlypy(rimeCandidates: Array<CandidateWord>, g: GlideTyping.Geometry?): List<Suggestion> {
         val dict = GlideTyping.flypyDict ?: return emptyList()

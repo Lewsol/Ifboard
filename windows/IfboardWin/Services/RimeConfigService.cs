@@ -312,6 +312,7 @@ public static class RimeConfigService
         Directory.CreateDirectory(dir);
         File.WriteAllText(Path.Combine(dir, LearnLua.FileName), LearnLua.Source, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, LearnLua.CandidatesFileName), LearnLua.CandidatesSource, new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(dir, LearnLua.SentenceFileName), LearnLua.SentenceSource, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, LearnLua.ProcessorFileName), LearnLua.ProcessorSource, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, LearnLua.RankFileName), LearnLua.RankSource, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource.Replace("\r\n", "\n"), new UTF8Encoding(false));
@@ -367,6 +368,7 @@ public static class RimeConfigService
         var luaDir = Path.Combine(Paths.RimeUserDir, "lua");
         if (FileDiffers(Path.Combine(luaDir, LearnLua.FileName), LearnLua.Source) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.CandidatesFileName), LearnLua.CandidatesSource) ||
+            FileDiffers(Path.Combine(luaDir, LearnLua.SentenceFileName), LearnLua.SentenceSource) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.ProcessorFileName), LearnLua.ProcessorSource) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.RankFileName), LearnLua.RankSource) ||
             FileDiffers(Path.Combine(luaDir, UserDictService.CodesLuaName), UserDictService.CodesLuaSource) ||

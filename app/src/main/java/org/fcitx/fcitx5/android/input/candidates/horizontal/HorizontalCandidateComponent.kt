@@ -322,8 +322,9 @@ class HorizontalCandidateComponent :
     private var english = false
     private var typoCorrection = false
     private var primaryCorrectionWord: String? = null
-    // 纠错词条 -> 纠正后的小鹤编码（用于触摸习惯学习）
-    private var correctionCodes: Map<String, String> = emptyMap()
+    private var correctionInput = ""
+    private var panelPreedit = FormattedText.Empty
+    private var corrections: Map<String, TypoCorrector.Suggestion> = emptyMap()
     private val spell by lazy { GboardSpell(context) }
     // maps displayed position -> engine candidate index (-1 for injected corrections, -2 for Flypy typos)
     private var engineIdx: IntArray = IntArray(0)
@@ -392,15 +393,17 @@ class HorizontalCandidateComponent :
 
     fun commitPrimaryCorrection(): Boolean {
         val word = primaryCorrectionWord ?: return false
-        commitCorrection(word)
-        return true
+        return commitCorrection(word)
     }
 
-    private fun commitCorrection(word: String) {
+    private fun commitCorrection(word: String): Boolean {
+        val correction = corrections[word] ?: return false
+        if (correctionInput != TypoCorrector.typedNow()) return false
         primaryCorrectionWord = null
-        TypoCorrector.onCorrectionSelected(correctionCodes[word].orEmpty())
+        TypoCorrector.onCorrectionSelected(correction.code, correction.wordCode)
         service.commitCandidate(word)
         fcitx.launchOnReady { it.reset() }
+        return true
     }
 
     fun learnLiteralOnSpace() {
@@ -432,6 +435,7 @@ class HorizontalCandidateComponent :
     }
 
     override fun onInputPanelUpdate(data: FcitxEvent.InputPanelEvent.Data) {
+        panelPreedit = data.preedit
         if (typoCorrection) {
             val clientEmpty = cachedClientPreedit.isEmpty()
             if (data.preedit.isEmpty() && data.auxUp.isEmpty() && clientEmpty) {
@@ -444,14 +448,19 @@ class HorizontalCandidateComponent :
         GlideAlternates.composing = !empty
         if (empty) {
             cachedClientPreedit = FormattedText.Empty
+            panelPreedit = FormattedText.Empty
             GlideAlternates.clear()
             primaryCorrectionWord = null
+            corrections = emptyMap()
+            correctionInput = ""
             lastEngineData = null
             TypoCorrector.clear()
         }
     }
 
     override fun onCandidateUpdate(data: FcitxEvent.CandidateListEvent.Data) {
+        corrections = emptyMap()
+        correctionInput = ""
         val fixedEnd = data.candidates.indexOfLast { it.comment.startsWith("↑") } + 1
         val mode = GlideAlternates.mode.takeIf { GlideAlternates.current.isNotEmpty() } ?: TypoCorrector.mode
         val schema = if (mode == GlideTyping.Mode.Flypy) "double_pinyin_flypy" else "rime_ice"
@@ -485,9 +494,13 @@ class HorizontalCandidateComponent :
         primaryCorrectionWord = null
         engineIdx = IntArray(data.candidates.size) { it }
         if (typoCorrection) {
-            val sugs = TypoCorrector.suggest(data.candidates).filterNot { adjusted(it.word) }
+            val preedit = panelPreedit.toString().ifEmpty { cachedClientPreedit.toString() }
+            // 直接提交额外候选会重置整段组字，不可覆盖已选的前半句。
+            val sugs = if (preedit.any { it != ' ' && it !in 'a'..'z' }) emptyList()
+                else TypoCorrector.suggest(data.candidates, preedit = preedit).filterNot { adjusted(it.word) }
             if (sugs.isNotEmpty()) {
-                correctionCodes = sugs.associate { it.word to it.code }
+                correctionInput = TypoCorrector.typedNow()
+                corrections = sugs.associateBy { it.word }
                 val sugWords = sugs.map { it.word }.toSet()
                 val promote = fixedEnd == 0 && sugs[0].promotePrimary
                 val merged = ArrayList<CandidateWord>(data.candidates.size + sugs.size)
