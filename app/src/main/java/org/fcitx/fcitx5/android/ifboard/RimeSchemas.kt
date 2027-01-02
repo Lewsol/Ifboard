@@ -110,6 +110,10 @@ object RimeSchemas {
         "stroke" to BuiltinMeta(Category.Stroke, "按横、竖、撇、点、折的笔顺打字，不会拼音也能用")
     )
 
+    internal val builtinPinyin = builtinMeta.filterValues {
+        it.category == Category.FullPinyin || it.category == Category.DoublePinyin
+    }.keys
+
     /** 方案文件里写的是繁体名字，界面上统一用简体 */
     private val plainNames = mapOf("stroke" to "五笔画", "luna_pinyin" to "明月拼音（繁体）")
 

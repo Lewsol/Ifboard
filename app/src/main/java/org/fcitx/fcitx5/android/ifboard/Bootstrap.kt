@@ -110,8 +110,8 @@ object Bootstrap {
         runCatching {
             rimeDir.mkdirs()
             WordLearner.ensureManualPlaceholder(rimeDir)
-            // 两个自带方案一定要有；其它方案只给已经挂了 ifb_learn 的补上忘记词
-            val own = listOf("rime_ice", "double_pinyin_flypy").map { "$it.custom.yaml" }
+            // 内置拼音方案升级时也补全过滤器，保留已有的词库、键位和语法配置。
+            val own = RimeSchemas.builtinPinyin.map { "$it.custom.yaml" }
             val others = rimeDir.listFiles { f -> f.isFile && f.name.endsWith(".custom.yaml") && f.name !in own }.orEmpty()
             // 旧版给部分方案追加过这个处理器，升级或同步后去掉原行，避免加载已删除的脚本
             val obsolete = Regex("""(?m)^  engine/processors/@next: lua_processor@\*ifb_private(?:\r?\n|\z)""")
@@ -119,7 +119,8 @@ object Bootstrap {
             for (f in own.map { File(rimeDir, it) } + others) {
                 val old = if (f.exists()) f.readText() else ""
                 val cleaned = old.replace(obsolete, "")
-                val updated = if (f.name in own || LEARN_FILTER in cleaned) addLearn(cleaned) ?: cleaned else cleaned
+                val updated = if (f.name in own || LEARN_FILTER in cleaned)
+                    addLearn(cleaned, f.name == "luna_pinyin.custom.yaml") ?: cleaned else cleaned
                 if (updated == old) continue
 
                 SettingsSync.writeAtomically(f, updated.toByteArray(), 0L)
@@ -130,13 +131,15 @@ object Bootstrap {
     }
 
     /** @return 补好的全文；不是常规写法、没法安全修改时返回 null */
-    internal fun addLearn(old: String): String? {
-        if (old.isBlank()) return "patch:\n  engine/filters/+: [ $LEARN_FILTER ]\n$FORGET_LINE"
-        var text = old
+    internal fun addLearn(old: String, luna: Boolean = false): String? {
+        var text = old.ifBlank { "patch:\n" }
         val block = Regex("(?m)^patch:[ \\t]*\\r?$").containsMatchIn(text)
         if (LEARN_FILTER !in text) {
             val list = Regex("(?m)^(\\s*engine/filters/\\+:\\s*\\[)\\s*").find(text)
             text = when {
+                // 朙月要让后面的繁简 / 地区字形转换也处理纠错候选。
+                luna && block && "engine/filters/@before 0" !in text ->
+                    text.ensureNewline() + "  engine/filters/@before 0: $LEARN_FILTER@ifb_sentence\n"
                 list != null -> text.replaceRange(list.range, list.groupValues[1] + " $LEARN_FILTER, ")
                 block -> text.ensureNewline() + "  engine/filters/+: [ $LEARN_FILTER ]\n"
                 else -> return null

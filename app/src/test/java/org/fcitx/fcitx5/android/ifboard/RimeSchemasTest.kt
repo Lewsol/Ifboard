@@ -167,6 +167,22 @@ class RimeSchemasTest {
     }
 
     @Test
+    fun everyBuiltinPinyinGetsTheCorrectionFilterOnUpgrade() {
+        val dir = tmp.newFolder()
+        val natural = File(dir, "double_pinyin.custom.yaml")
+        natural.writeText("patch:\n  engine/filters/+: [ custom_filter ]\n")
+        assertTrue(Bootstrap.ensureLearnFilter(dir))
+        assertTrue("custom_filter" in natural.readText())
+        for (id in RimeSchemas.builtinPinyin) {
+            val text = File(dir, "$id.custom.yaml").readText()
+            assertTrue(id, "lua_filter@*ifb_learn" in text && "lua_processor@*ifb_forget" in text)
+        }
+        assertTrue("engine/filters/@before 0:" in File(dir, "luna_pinyin.custom.yaml").readText())
+        assertFalse(File(dir, "ifb_moqi_xh.custom.yaml").exists())
+        assertFalse(Bootstrap.ensureLearnFilter(dir))
+    }
+
+    @Test
     fun obsoleteProcessorIsRemovedWithoutChangingOtherSchemaSettings() {
         val dir = tmp.newFolder()
         val patch = File(dir, "wubi.custom.yaml")

@@ -3,9 +3,14 @@ package org.fcitx.fcitx5.android.input.keyboard
 
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.daemon.FcitxDaemon
 import org.fcitx.fcitx5.android.input.dialog.InputMethodSwitchWindow
 import org.junit.Assert.*
@@ -13,10 +18,93 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 
-/** 独立调试包。真实 Rime 首选与同一次组字额外加入触点纠错后的首选对照，不提交或写入用户词库。 */
+/** 独立调试包。雾凇和小鹤对照触点纠错，其余方案走引擎并核对空格提交。 */
 class SentenceCorrectionDeviceTest {
     @Test fun pinyin() = exercise(GlideTyping.Mode.Pinyin, "雾凇拼音")
     @Test fun flypy() = exercise(GlideTyping.Mode.Flypy, "小鹤双拼")
+
+    @Test fun otherLayouts(): Unit = runBlocking {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val app = inst.targetContext
+        assumeTrue(app.packageName.endsWith(".debug"))
+        assumeTrue(File(app.applicationInfo.nativeLibraryDir, "librime.so").isFile)
+        // 默认菜单没有朙月、14 和 18 键。全量测试先在调试包启用所有方案，再传 -e allLayouts true。
+        val allLayouts = InstrumentationRegistry.getArguments().getString("allLayouts") == "true"
+        val rows = inst.context.assets.open("sentence_layouts.tsv").bufferedReader().useLines { lines ->
+            lines.filter { it.isNotBlank() && !it.startsWith('#') }.map { it.split('\t') }.toList()
+        }
+        val connection = FcitxDaemon.connect("SentenceLayouts")
+        try {
+            withTimeout(240_000) {
+                connection.runOnReady {
+                    activate(app.applicationInfo.uid, app.packageName)
+                    activateIme("rime")
+                    focus()
+                    var original = ""
+                    val failures = mutableListOf<String>()
+                    var t9Hits = 0
+                    var t9Count = 0
+                    try {
+                        suspend fun options() = InputMethodSwitchWindow.extractRimeSchemas(statusArea()).orEmpty()
+                        while (options().isEmpty() || TextKeyboard.isRimeStatusText(currentIme().subMode.name)) delay(500)
+                        original = currentIme().subMode.name
+                        Log.i("IfbSentence", "layouts=" + options().map { it.name })
+                        for ((id, name, clean, typo, want) in rows) {
+                            reset()
+                            val option = options().firstOrNull { name in it.name }
+                            if (option == null) {
+                                if (!allLayouts && id in setOf("luna_pinyin", "ifb_pinyin_14", "ifb_pinyin_18")) continue
+                                failures += "找不到 $name"
+                                continue
+                            }
+                            if (currentIme().subMode.name != option.name) {
+                                activateAction(option.actionId)
+                                delay(150)
+                            }
+                            assertEquals(option.name, currentIme().subMode.name)
+                            suspend fun enter(code: String): List<String> {
+                                reset()
+                                for (c in code) sendKey(c)
+                                return getCandidates(0, 16).map { it.text }
+                            }
+                            val good = enter(clean).firstOrNull()
+                            val choices = enter(typo)
+                            val preedit = inputPanelCached.preedit.toString().ifEmpty { clientPreeditCached.toString() }
+                            Log.i("IfbSentence", "$id $typo [$preedit] clean=$good choices=${choices.take(3)} want=$want")
+                            assertEquals("$id $clean", want, good)
+                            assertTrue("$id $typo", choices.isNotEmpty() && preedit.isNotEmpty())
+                            if (id == "t9") {
+                                // 九键有多种合法切分，保留整组错例统计，逐条检查正确输入不变。
+                                t9Count++
+                                if (choices.first() != want) continue
+                                t9Hits++
+                            }
+                            if (choices.first() != want || choices.size < 2) {
+                                failures += "$id $typo"
+                                continue
+                            }
+                            val commit = async(start = CoroutineStart.UNDISPATCHED) {
+                                eventFlow.filterIsInstance<FcitxEvent.CommitStringEvent>().first().data.text
+                            }
+                            sendKey(' ')
+                            assertEquals(want, withTimeout(5000) { commit.await() })
+                        }
+                        Log.i("IfbSentence", "T9 first=$t9Hits/$t9Count failures=$failures")
+                        assertTrue(failures.toString(), failures.isEmpty())
+                        assertTrue("九键首选 $t9Hits/$t9Count", t9Hits * 2 > t9Count)
+                    } finally {
+                        reset()
+                        InputMethodSwitchWindow.extractRimeSchemas(statusArea())?.firstOrNull { it.name == original }
+                            ?.let { activateAction(it.actionId) }
+                        focus(false)
+                        deactivate(app.applicationInfo.uid)
+                    }
+                }
+            }
+        } finally {
+            FcitxDaemon.disconnect("SentenceLayouts")
+        }
+    }
 
     private fun exercise(mode: GlideTyping.Mode, schema: String): Unit = runBlocking {
         val inst = InstrumentationRegistry.getInstrumentation()

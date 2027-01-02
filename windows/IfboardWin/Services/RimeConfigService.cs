@@ -63,7 +63,7 @@ public static class RimeConfigService
 
         // 墨奇音形和用户自己的方案没有模糊音、语法模型这些项，设置从雾凇 / 小鹤的补丁里读
         var candidates = new List<string>();
-        if (RimeSchemaCatalog.Find(prefs.PrimarySchema) is { } known && known.Id != RimeSchemaCatalog.Moqi)
+        if (RimeSchemaCatalog.Find(prefs.PrimarySchema) is { } known && (known.IsDoublePinyin || known.Id == RimeSchemaCatalog.RimeIce))
             candidates.Add(RimeSchemaCatalog.CustomFile(known.Id));
         candidates.Add(Paths.RimeIceCustomYaml);
         candidates.Add(Paths.FlypyCustomYaml);
@@ -112,7 +112,35 @@ public static class RimeConfigService
         WriteFlypyCustomYaml(prefs);
         foreach (var id in RimeSchemaCatalog.OtherDoublePinyin.Where(RimeSchemaCatalog.Installed))
             File.WriteAllText(RimeSchemaCatalog.CustomFile(id), BuildDoublePinyinCustomYaml(prefs), new UTF8Encoding(false));
+        SyncLunaCorrection(Paths.RimeUserDir, prefs.EnableCorrection);
         SyncShiftIntoSchemas(prefs, Paths.RimeUserDir);
+    }
+
+    // 朙月由 Rime 引擎提供，保留它的词典和繁简转换。只管理自己的过滤器这一行。
+    internal static bool SyncLunaCorrection(string dir, bool enabled)
+    {
+        const string line = "  engine/filters/@before 0: " + LearnLua.Filter + "@ifb_sentence";
+        var path = RimeSchemaCatalog.CustomFile("luna_pinyin", dir);
+        var text = File.Exists(path) ? File.ReadAllText(path) : "";
+        if (string.IsNullOrWhiteSpace(text) && !enabled) return false;
+        var nl = text.Contains("\r\n") ? "\r\n" : "\n";
+        if (string.IsNullOrWhiteSpace(text)) text = "patch:" + nl;
+        if (enabled)
+        {
+            if (text.Contains(LearnLua.Filter) || text.Contains("engine/filters/@before 0")) return false;
+            var patch = System.Text.RegularExpressions.Regex.Match(text, @"(?m)^patch:[ \t]*(?=\r?$)");
+            if (!patch.Success) return false;
+            text = text.Insert(patch.Index + patch.Length, nl + line);
+        }
+        else
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(text,
+                @"\r?\n" + System.Text.RegularExpressions.Regex.Escape(line) + @"(?=\r?\n|$)");
+            if (!match.Success) return false;
+            text = text.Remove(match.Index, match.Length);
+        }
+        File.WriteAllText(path, text, new UTF8Encoding(false));
+        return true;
     }
 
     private const string ShiftKeyPath = "ascii_composer/switch_key/";
@@ -449,7 +477,12 @@ public static class RimeConfigService
             }
         }
         // 新导入的方案、同步下来的设置，都让 Shift 跟总设置一致
-        if (File.Exists(Paths.DefaultCustomYaml)) patched |= SyncShiftIntoSchemas(LoadPreferences(), Paths.RimeUserDir);
+        if (File.Exists(Paths.DefaultCustomYaml))
+        {
+            var prefs = LoadPreferences();
+            patched |= SyncLunaCorrection(Paths.RimeUserDir, prefs.EnableCorrection);
+            patched |= SyncShiftIntoSchemas(prefs, Paths.RimeUserDir);
+        }
         // Lua 内容变了也要重新部署，Rime 才会重新加载脚本
         return patched || luaChanged;
     }

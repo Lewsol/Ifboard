@@ -72,5 +72,8 @@ public static class RimeSchemaCatalog
 
     public static bool Installed(string id) => Installed(id, null);
     public static bool Installed(string id, string? rimeDir) =>
-        id is RimeIce or Flypy || File.Exists(SchemaFile(id, rimeDir));
+        id is RimeIce or Flypy || File.Exists(SchemaFile(id, rimeDir)) ||
+        // 朙月随引擎放在共享目录，不一定在用户目录另有副本。
+        (id == "luna_pinyin" && (rimeDir == null || rimeDir == Paths.RimeUserDir) &&
+         Paths.FindEngineDir() is { } engine && File.Exists(SchemaFile(id, Path.Combine(engine, "data"))));
 }

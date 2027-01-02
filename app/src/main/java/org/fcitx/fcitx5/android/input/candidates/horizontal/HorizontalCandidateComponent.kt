@@ -422,9 +422,10 @@ class HorizontalCandidateComponent :
     override fun onImeUpdate(ime: InputMethodEntry) {
         english = KeyboardCatalog.isEnglish(ime.uniqueName)
         if (english) WordLearner.prepare(context)
-        // 邻键纠错覆盖 Rime 的小鹤双拼与全拼（其他双拼方案没有对应词典），与 TextKeyboard.glideMode 的判定一致
-        typoCorrection = ime.uniqueName == "rime" &&
-            TextKeyboard.rimeGlideMode(ime.subMode.run { "$name $label" }) != null
+        // 朙月使用引擎内的繁体词库纠错，避免简体触摸词典再次覆盖首选。
+        val schema = ime.subMode.run { "$name $label" }
+        typoCorrection = ime.uniqueName == "rime" && "朙月拼音" !in schema && "明月拼音" !in schema &&
+            TextKeyboard.rimeGlideMode(schema) != null
         primaryCorrectionWord = null
         if (!typoCorrection) TypoCorrector.clear()
         if (!english) spell.close()

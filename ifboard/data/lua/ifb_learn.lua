@@ -686,8 +686,13 @@ local function on_commit(env, ctx)
 end
 
 local function init(env)
-  -- 仅 Windows 加载该处理器。安卓使用带触点的 TypoCorrector。
-  if package.loaded["ifb_learn_processor"] and env.engine.schema.config:get_bool("translator/enable_correction") then
+  -- 安卓雾凇和小鹤继续使用带触点的 TypoCorrector，其余拼音方案走当前引擎。
+  -- Windows 跟随拼写纠错开关。朙月的过滤器只在启用时插到繁简转换之前。
+  local schema = env.engine.schema
+  local mobile = package.loaded["ifb_forget"]
+  if env.name_space == "ifb_sentence"
+      or (mobile and schema.schema_id ~= "rime_ice" and schema.schema_id ~= "double_pinyin_flypy")
+      or (package.loaded["ifb_learn_processor"] and schema.config:get_bool("translator/enable_correction")) then
     env.sentence = require("ifb_sentence")
   end
   M.refs = M.refs + 1

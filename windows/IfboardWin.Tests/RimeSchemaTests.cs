@@ -1,3 +1,4 @@
+using System.IO;
 using IfboardWin.Models;
 using IfboardWin.Services;
 using Xunit;
@@ -6,6 +7,25 @@ namespace IfboardWin.Tests;
 
 public class RimeSchemaTests
 {
+    [Fact]
+    public void LunaCorrectionPreservesCustomSettings()
+    {
+        var dir = Directory.CreateTempSubdirectory("ifbluna");
+        try
+        {
+            var path = RimeSchemaCatalog.CustomFile("luna_pinyin", dir.FullName);
+            const string original = "# user\r\npatch:\r\n  menu/page_size: 8\r\n  engine/filters/+: [ my_filter ]\r\n";
+            File.WriteAllText(path, original);
+            Assert.True(RimeConfigService.SyncLunaCorrection(dir.FullName, true));
+            Assert.Contains("engine/filters/@before 0: " + LearnLua.Filter + "@ifb_sentence", File.ReadAllText(path));
+            Assert.False(RimeConfigService.SyncLunaCorrection(dir.FullName, true));
+            Assert.True(RimeConfigService.SyncLunaCorrection(dir.FullName, false));
+            Assert.Equal(original, File.ReadAllText(path));
+            Assert.False(RimeConfigService.SyncLunaCorrection(dir.FullName, false));
+        }
+        finally { dir.Delete(true); }
+    }
+
     [Fact]
     public void SchemaListKeepsPrimaryFirstAndUserSchemas()
     {
