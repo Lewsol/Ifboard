@@ -577,11 +577,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     private fun handleFcitxEvent(event: FcitxEvent<*>) {
         when (event) {
             is FcitxEvent.ReadyEvent -> onEngineReady()
-            is FcitxEvent.CommitStringEvent -> {
-                if (event.data.cursor == -1) commitTyped(event.data.text)
-                else commitText(event.data.text, event.data.cursor)
-                if (inputDeviceMgr.isVirtualKeyboard) inputView?.onCommitted(event.data.text)
-            }
+            is FcitxEvent.CommitStringEvent -> commitCandidate(event.data.text, event.data.cursor)
             is FcitxEvent.KeyEvent -> event.data.let event@{
                 inputView?.endPredict()
                 settleInk()
@@ -1150,6 +1146,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private val autoPairSymbols by prefs.keyboard.autoPairSymbols
     private val autoPair = AutoPair()
+
+    /** 引擎提交和键盘直接提交的中文候选都在写入后通知联想，粘贴和联想词自身不走这里。 */
+    fun commitCandidate(text: String, cursor: Int = -1) {
+        if (cursor == -1) commitTyped(text) else commitText(text, cursor)
+        if (inputDeviceMgr.isVirtualKeyboard) inputView?.onCommitted(text)
+    }
 
     /** 用户自己打出来的字符：结尾是括号、引号时按需要成对补全。粘贴、语音等整段的文字不走这里 */
     fun commitTyped(text: String) {

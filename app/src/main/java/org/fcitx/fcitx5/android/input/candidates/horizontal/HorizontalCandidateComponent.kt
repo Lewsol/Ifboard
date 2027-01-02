@@ -123,15 +123,10 @@ class HorizontalCandidateComponent :
                         GlideAlternates.clear()
                         primaryCorrectionWord = null
                         TypoCorrector.clear()
-                        service.commitText(word)
+                        service.commitCandidate(word)
                         fcitx.launchOnReady { it.reset() }
                     } else if (engineIndex == -2) {
-                        // 小鹤双拼邻键容错纠错词条：直接上屏中文词（不追加空格）并重置引擎
-                        val word = holder.candidate.text
-                        primaryCorrectionWord = null
-                        TypoCorrector.onCorrectionSelected(correctionCodes[word].orEmpty())
-                        service.commitText(word)
-                        fcitx.launchOnReady { it.reset() }
+                        commitCorrection(holder.candidate.text)
                     } else if (engineIndex == -4) {
                         // 学到的词 / 个人补全词条：整个替换正在打的词
                         val word = holder.candidate.text
@@ -380,11 +375,15 @@ class HorizontalCandidateComponent :
 
     fun commitPrimaryCorrection(): Boolean {
         val word = primaryCorrectionWord ?: return false
+        commitCorrection(word)
+        return true
+    }
+
+    private fun commitCorrection(word: String) {
         primaryCorrectionWord = null
         TypoCorrector.onCorrectionSelected(correctionCodes[word].orEmpty())
-        service.commitText(word)
+        service.commitCandidate(word)
         fcitx.launchOnReady { it.reset() }
-        return true
     }
 
     fun learnLiteralOnSpace() {
