@@ -221,6 +221,7 @@ public partial class MainWindow : Window
             SemicolonSelectCheck.IsChecked = _rimePrefs.SemicolonQuoteSelect;
             KeepHighlightCheck.IsChecked = _rimePrefs.KeepHighlightOnBack;
             EnableCorrectionCheck.IsChecked = _rimePrefs.EnableCorrection;
+            MixedSpaceCheck.IsChecked = _rimePrefs.MixedSpace;
             AsciiAutoSpaceCheck.IsChecked = _rimePrefs.AsciiAutoSpace;
             AsciiPunctDefaultCheck.IsChecked = _rimePrefs.AsciiPunctDefault;
 
@@ -907,6 +908,7 @@ public partial class MainWindow : Window
         MenuKey = _rimePrefs.MenuKey,
         GrammarEnabled = GrammarEnabledCheck.IsChecked == true,
         EnableCorrection = EnableCorrectionCheck.IsChecked == true,
+        MixedSpace = MixedSpaceCheck.IsChecked == true,
         AsciiAutoSpace = AsciiAutoSpaceCheck.IsChecked == true,
         AsciiPunctDefault = AsciiPunctDefaultCheck.IsChecked == true
     };

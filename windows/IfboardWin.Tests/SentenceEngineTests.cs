@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 using IfboardWin.Models;
 using IfboardWin.Services;
 using Xunit;
@@ -12,54 +11,6 @@ namespace IfboardWin.Tests;
 [Collection("rime engine")]
 public class SentenceEngineTests(ITestOutputHelper log)
 {
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Composition
-    {
-        public int Length, Cursor, Start, End;
-        public IntPtr Preedit;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Menu
-    {
-        public int PageSize, Page, Last, Highlighted, Count;
-        public IntPtr Candidates, SelectKeys;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Context
-    {
-        public int DataSize;
-        public Composition Composition;
-        public Menu Menu;
-        public IntPtr Preview, Labels;
-    }
-
-    [DllImport("rime")] private static extern int RimeGetContext(UIntPtr s, ref Context ctx);
-    [DllImport("rime")] private static extern int RimeFreeContext(ref Context ctx);
-
-    private static string[] Page(UIntPtr s)
-    {
-        var ctx = new Context { DataSize = Marshal.SizeOf<Context>() - sizeof(int) };
-        Assert.NotEqual(0, RimeGetContext(s, ref ctx));
-        try
-        {
-            return Enumerable.Range(0, ctx.Menu.Count).Select(i =>
-                Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(ctx.Menu.Candidates, 3 * i * IntPtr.Size))!).ToArray();
-        }
-        finally { RimeFreeContext(ref ctx); }
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Commit
-    {
-        public int DataSize;
-        public IntPtr Text;
-    }
-
-    [DllImport("rime")] private static extern int RimeGetCommit(UIntPtr s, ref Commit commit);
-    [DllImport("rime")] private static extern int RimeFreeCommit(ref Commit commit);
-
     [Fact]
     public void LongSentenceCorrections()
     {
@@ -70,20 +21,9 @@ public class SentenceEngineTests(ITestOutputHelper log)
         var rows = File.ReadAllLines(Path.Combine(engine, "..", "..", "ifboard", "testdata", "long_sentence.tsv"))
             .Where(l => l.Length > 0 && !l.StartsWith('#')).Select(l => l.Split('\t')).ToArray();
         var user = Directory.CreateTempSubdirectory("ifbsentence").FullName;
-        var lua = Directory.CreateDirectory(Path.Combine(user, "lua")).FullName;
-        void Write(string name, string src) => File.WriteAllText(Path.Combine(lua, name), src);
-        Write(LearnLua.FileName, LearnLua.Source);
-        Write(LearnLua.ProcessorFileName, LearnLua.ProcessorSource);
-        Write(LearnLua.CandidatesFileName, LearnLua.CandidatesSource);
-        Write(LearnLua.SegmentorFileName, LearnLua.SegmentorSource);
-        Write(LearnLua.RankFileName, LearnLua.RankSource);
         // 仅测试目录加对照开关。两轮均开启 Rime 自带拼写纠错，共用词库与进程。
-        Write(LearnLua.SentenceFileName, "local fix = (function()\n" + LearnLua.SentenceSource +
+        WriteScripts(user, "local fix = (function()\n" + LearnLua.SentenceSource +
             "\nend)()\nreturn function(env, ...) if not env.engine.context:get_option('_baseline') then return fix(env, ...) end end\n");
-        Write(ContextLua.FileName, ContextLua.Source);
-        Write(UserDictService.CodesLuaName, UserDictService.CodesLuaSource);
-        Write(SelectAllLua.FileName, SelectAllLua.Source);
-        Write(SelectAllLua.FilterFileName, SelectAllLua.FilterSource);
         var prefs = new RimePreferences { EnableCorrection = true, AsciiAutoSpace = false, KeepBothSchemas = true };
         prefs.ExtraSchemas = [.. RimeSchemaCatalog.OtherDoublePinyin, "luna_pinyin"];
         foreach (var id in RimeSchemaCatalog.OtherDoublePinyin)
@@ -114,10 +54,7 @@ public class SentenceEngineTests(ITestOutputHelper log)
             void CommitFirst(string expected)
             {
                 RimeProcessKey(s, ' ', 0);
-                var commit = new Commit { DataSize = Marshal.SizeOf<Commit>() - sizeof(int) };
-                Assert.NotEqual(0, RimeGetCommit(s, ref commit));
-                try { Assert.Equal(expected, Marshal.PtrToStringUTF8(commit.Text)); }
-                finally { RimeFreeCommit(ref commit); }
+                Assert.Equal(expected, Committed(s));
             }
 
             var layouts = File.ReadAllLines(Path.Combine(engine, "..", "..", "ifboard", "testdata", "sentence_layouts.tsv"))

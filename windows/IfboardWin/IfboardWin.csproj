@@ -45,6 +45,9 @@
     <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_learn.lua" LogicalName="IfboardWin.Lua.ifb_learn.lua" />
     <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_candidates.lua" LogicalName="IfboardWin.Lua.ifb_candidates.lua" />
     <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_sentence.lua" LogicalName="IfboardWin.Lua.ifb_sentence.lua" />
+    <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_pinyin.lua" LogicalName="IfboardWin.Lua.ifb_pinyin.lua" />
+    <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_mixed.lua" LogicalName="IfboardWin.Lua.ifb_mixed.lua" />
+    <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_learn_segmentor.lua" LogicalName="IfboardWin.Lua.ifb_learn_segmentor.lua" />
     <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_learn_processor.lua" LogicalName="IfboardWin.Lua.ifb_learn_processor.lua" />
     <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_codes.lua" LogicalName="IfboardWin.Lua.ifb_codes.lua" />
     <EmbeddedResource Include="..\..\ifboard\data\lua\ifb_context.lua" LogicalName="IfboardWin.Lua.ifb_context.lua" />

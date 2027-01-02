@@ -13,6 +13,7 @@
 
 local M = {}
 local order = require("ifb_candidates")
+local mixed = require("ifb_mixed")
 
 local DB_NAME = "ifb_learn"
 local MIN_LEARNED_SHOW = 2   -- 打过几次才拿来补全
@@ -47,28 +48,18 @@ end
 
 -- ---------------------------------------------------------------- 全拼判断（纯拼音串不学，免得把没选字的拼音记成新词）
 
-local SYLLABLES = {}
-do
-  local list = "a ai an ang ao ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu ca cai can cang cao ce cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chua chuai chuan chuang chui chun chuo ci cong cou cu cuan cui cun cuo da dai dan dang dao de dei den deng di dia dian diao die ding diu dong dou du duan dui dun duo e ei en eng er fa fan fang fei fen feng fo fou fu ga gai gan gang gao ge gei gen geng gong gou gu gua guai guan guang gui gun guo ha hai han hang hao he hei hen heng hong hou hu hua huai huan huang hui hun huo ji jia jian jiang jiao jie jin jing jiong jiu ju juan jue jun ka kai kan kang kao ke kei ken keng kong kou ku kua kuai kuan kuang kui kun kuo la lai lan lang lao le lei leng li lia lian liang liao lie lin ling liu lo long lou lu luan lun luo lv lve ma mai man mang mao me mei men meng mi mian miao mie min ming miu mo mou mu na nai nan nang nao ne nei nen neng ni nian niang niao nie nin ning niu nong nou nu nuan nun nuo nv nve o ou pa pai pan pang pao pei pen peng pi pian piao pie pin ping po pou pu qi qia qian qiang qiao qie qin qing qiong qiu qu quan que qun ran rang rao re ren reng ri rong rou ru rua ruan rui run ruo sa sai san sang sao se sen seng sha shai shan shang shao she shei shen sheng shi shou shu shua shuai shuan shuang shui shun shuo si song sou su suan sui sun suo ta tai tan tang tao te teng ti tian tiao tie ting tong tou tu tuan tui tun tuo wa wai wan wang wei wen weng wo wu xi xia xian xiang xiao xie xin xing xiong xiu xu xuan xue xun ya yan yang yao ye yi yin ying yo yong you yu yuan yue yun za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhei zhen zheng zhi zhong zhou zhu zhua zhuai zhuan zhuang zhui zhun zhuo zi zong zou zu zuan zui zun zuo"
-  for s in string.gmatch(list, "%S+") do SYLLABLES[s] = true end
-end
+local pinyin = require("ifb_pinyin")
 
 -- 整串能切成全拼音节（允许最后一个音节只打了一半，如 "nih"）
 local function is_pinyin(s)
   local n = #s
-  local ok = { [0] = true }
-  for i = 1, n do
-    for len = 1, 6 do
-      local j = i - len
-      if j >= 0 and ok[j] and SYLLABLES[string.sub(s, j + 1, i)] then ok[i] = true break end
-    end
-  end
+  local ok = pinyin.boundaries(s, pinyin.syllables, 6)
   if ok[n] then return true end
   -- 末尾残缺音节：前面能切开，剩下 1~2 个字母是某个音节的开头
   for j = n - 1, math.max(n - 3, 1), -1 do
     if ok[j] then
       local tail = string.sub(s, j + 1)
-      for syl in pairs(SYLLABLES) do
+      for syl in pairs(pinyin.syllables) do
         if string.sub(syl, 1, #tail) == tail then return true end
       end
     end
@@ -114,7 +105,9 @@ local function open_db()
   return db
 end
 
+local prefixes, cached = {}, 0
 local function close_db()
+  prefixes, cached = {}, 0
   if M.db then
     -- 查询留下的游标要赶在关库之前回收掉。关了库再回收，游标会去碰已经没了的数据库，整个输入法跟着闪退
     collectgarbage()
@@ -143,6 +136,7 @@ local function reload_block(force)
     end
   end
   M.blocked = set
+  prefixes, cached = {}, 0
 end
 
 local function is_blocked(word)
@@ -150,6 +144,11 @@ local function is_blocked(word)
   return M.blocked[string.lower(word)] == true
 end
 M.is_blocked = is_blocked
+
+-- 拼音中间的英文也用相同的学习次数和大小写权重。按前三键缓存有限的查询结果。
+local function invalidate(word)
+  prefixes[word:sub(1, MIN_PREFIX):lower()] = nil
+end
 
 function M.add(word, inc, at_least)
   if is_blocked(word) then return end
@@ -160,7 +159,7 @@ function M.add(word, inc, at_least)
   local nc = c + (inc or 1)
   if at_least and at_least > nc then nc = at_least end
   if nc > 9999 then nc = 9999 end
-  if nc ~= c then db:update(key, pack(nc)) end
+  if nc ~= c then db:update(key, pack(nc)); invalidate(word) end
 end
 
 function M.learn(word, schema_id)
@@ -214,6 +213,16 @@ local function lookup_learned(prefix, limit)
   end)
   while #out > limit do table.remove(out) end
   return out
+end
+
+local function mixed_words(prefix)
+  if #prefix < MIN_PREFIX then return {} end
+  if prefixes[prefix] then return prefixes[prefix] end
+  if cached >= 128 then prefixes, cached = {}, 0 end
+  local words = {}
+  for _, w in ipairs(lookup_learned(prefix, 64)) do words[w.text:lower()] = w.text end
+  prefixes[prefix], cached = words, cached + 1
+  return words
 end
 
 -- ---------------------------------------------------------------- 个人补全词条
@@ -448,6 +457,25 @@ local function rank(input, env, yield)
     held, since = {}, 0
   end
 
+  local raw
+  local function mix(top)
+    if s ~= 0 or e ~= #code or not seg then return end
+    local text, preedit, promote = mixed.suggest(env, code, top, mixed_words, word_rank, is_blocked)
+    if not text and (top or not mixed.supported(schema_id) or not mixed.numeric(code)) then return end
+    if not seen[code] and not is_blocked(code) then
+      raw = Candidate("ifb_raw", s, e, code, "")
+      raw.preedit = code
+      seen[code] = true
+    end
+    if not text or seen[text] then return end
+    seen[text] = true
+    local c = Candidate("ifb_mixed", s, e, text, "")
+    c.preedit = preedit
+    -- 手动分词仍应生效，即使用户词典学过不带分词符的整句。
+    local reserved = top and (top.type == "ifb_codes" or top.type == "user_phrase" and not code:find("'"))
+    return c, promote and not reserved
+  end
+
   local first, starts_chinese = true, false
   local function put(cand)
     if #held > 0 and (since >= EMOJI_AFTER or cand._end < held[1]._end) then release() end
@@ -471,8 +499,10 @@ local function rank(input, env, yield)
         emit(learned)
         learned = nil
       end
-      if env.sentence and s == 0 and e == #code and has_hanzi(cand.text) and cand.type ~= "ifb_codes" then
-        local text, promote = env.sentence(env, code, cand, SYLLABLES, is_blocked)
+      local alt, promote = mix(cand)
+      if alt and promote then yield(alt) end
+      if not alt and env.sentence and s == 0 and e == #code and has_hanzi(cand.text) and cand.type ~= "ifb_codes" then
+        local text, promote = env.sentence(env, code, cand, is_blocked)
         if text and not seen[text] and text ~= cand.text then
           seen[text] = true
           local fix = Candidate("ifb_sentence", s, e, text, "")
@@ -481,6 +511,8 @@ local function rank(input, env, yield)
         end
       end
       yield(cand)
+      if alt and not promote then yield(alt) end
+      if raw then yield(raw) end
       emit_comps()
     else
       -- 中文原本就在前面时，等词典真的给出同码英文再记改选，不用提前取整页。
@@ -551,7 +583,13 @@ local function rank(input, env, yield)
   end
   for cand in input:iter() do take(cand) end
   flush()
+  -- 型号由分段器合为一段，可能没有原生词典候选。
+  if first then
+    local alt = mix(nil)
+    if alt then yield(alt) end
+  end
   emit_comps()
+  if first and raw then yield(raw) end
   release()
 end
 
@@ -624,6 +662,7 @@ local function block_word(text)
 end
 
 local function erase_learned(word)
+  invalidate(word)
   local db = open_db()
   if not db then return end
   local low = string.lower(word)
@@ -676,6 +715,9 @@ end
 
 local function on_commit(env, ctx)
   if ctx:get_property("ifb_split") ~= "" then ctx:set_property("ifb_split", "") end
+  local seg = ctx.composition:back()
+  local cand = seg and seg:get_selected_candidate()
+  if cand and (cand.type == "ifb_raw" or cand.type == "ifb_mixed") then return end
   local text = ctx:get_commit_text()
   if not text or text == "" then return end
   local schema = env.engine.schema and env.engine.schema.schema_id or nil
@@ -690,6 +732,7 @@ local function init(env)
   -- Windows 跟随拼写纠错开关。朙月的过滤器只在启用时插到繁简转换之前。
   local schema = env.engine.schema
   local mobile = package.loaded["ifb_forget"]
+  env.mixed_space = not mobile and schema.config and schema.config:get_bool("ifboard/mixed_space") ~= false
   if env.name_space == "ifb_sentence"
       or (mobile and schema.schema_id ~= "rime_ice" and schema.schema_id ~= "double_pinyin_flypy")
       or (package.loaded["ifb_learn_processor"] and schema.config:get_bool("translator/enable_correction")) then

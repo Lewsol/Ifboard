@@ -98,6 +98,7 @@ object Bootstrap {
     }
 
     private const val LEARN_FILTER = "lua_filter@*ifb_learn"
+    private const val SEGMENTOR_LINE = "  engine/segmentors/@before 2: lua_segmentor@*ifb_learn_segmentor\n"
     private const val FORGET_LINE = "  engine/processors/@before 0: lua_processor@*ifb_forget\n"
 
     /**
@@ -119,8 +120,9 @@ object Bootstrap {
             for (f in own.map { File(rimeDir, it) } + others) {
                 val old = if (f.exists()) f.readText() else ""
                 val cleaned = old.replace(obsolete, "")
+                val mixed = f.name in own && (f.name == "rime_ice.custom.yaml" || f.name.startsWith("double_pinyin"))
                 val updated = if (f.name in own || LEARN_FILTER in cleaned)
-                    addLearn(cleaned, f.name == "luna_pinyin.custom.yaml") ?: cleaned else cleaned
+                    addLearn(cleaned, f.name == "luna_pinyin.custom.yaml", mixed) ?: cleaned else cleaned
                 if (updated == old) continue
 
                 SettingsSync.writeAtomically(f, updated.toByteArray(), 0L)
@@ -131,7 +133,7 @@ object Bootstrap {
     }
 
     /** @return 补好的全文；不是常规写法、没法安全修改时返回 null */
-    internal fun addLearn(old: String, luna: Boolean = false): String? {
+    internal fun addLearn(old: String, luna: Boolean = false, mixed: Boolean = false): String? {
         var text = old.ifBlank { "patch:\n" }
         val block = Regex("(?m)^patch:[ \\t]*\\r?$").containsMatchIn(text)
         if (LEARN_FILTER !in text) {
@@ -147,6 +149,9 @@ object Bootstrap {
         }
         // 用户自己已经在最前面插了处理器的，不去动它
         if ("ifb_forget" !in text && "engine/processors/@before 0" !in text && block) text = text.ensureNewline() + FORGET_LINE
+        if (mixed && block && "ifb_learn_segmentor" !in text && "engine/segmentors/@before 2" !in text) {
+            text = text.ensureNewline() + SEGMENTOR_LINE
+        }
         return text
     }
 

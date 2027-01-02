@@ -673,6 +673,9 @@ object TypoCorrector {
     fun suggest(rimeCandidates: Array<CandidateWord>, g: GlideTyping.Geometry? = null, preedit: String? = null): List<Suggestion> {
         promoted = null
         if (overflow > 0 || taps.isEmpty()) return emptyList()
+        // 整句混输已由 Rime 分段，不把中间的英文再当作按错的拼音。
+        val first = rimeCandidates.firstOrNull()?.text.orEmpty()
+        if (first.any { it in 'a'..'z' || it in 'A'..'Z' } && first.any { it in '\u3400'..'\u9fff' }) return emptyList()
         val typed = typedNow()
         // 正好是导入词库里的编码（小鹤音形的 aaod）：不是打错的拼音
         if (org.fcitx.fcitx5.android.ifboard.UserDicts.isUserCode(typed)) return emptyList()

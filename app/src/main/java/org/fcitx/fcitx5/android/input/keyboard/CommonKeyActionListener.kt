@@ -11,6 +11,8 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
+import org.fcitx.fcitx5.android.core.KeyStates
+import org.fcitx.fcitx5.android.core.KeySym
 import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.ifboard.JapaneseDict
@@ -45,6 +47,17 @@ import org.mechdancer.dependency.UniqueComponent
 import org.mechdancer.dependency.manager.ManagedHandler
 import org.mechdancer.dependency.manager.managedHandler
 import org.mechdancer.dependency.manager.must
+
+/** 符号页发送的是字面数字。先让 ifb_forget 尝试接在型号后，未接收时沿用直接上屏流程。 */
+internal suspend fun FcitxAPI.appendMixedNumber(text: String): Boolean {
+    val c = text.singleOrNull() ?: return false
+    if (c !in "0123456789." || inputMethodEntryCached.uniqueName != "rime") return false
+    fun preedit() = inputPanelCached.preedit.toString().ifEmpty { clientPreeditCached.toString() }
+    val before = preedit()
+    if (before.isEmpty()) return false
+    sendKey(KeySym(0x0F170000 + c.code), KeyStates.Virtual)
+    return preedit() != before
+}
 
 class CommonKeyActionListener :
     UniqueComponent<CommonKeyActionListener>(), Dependent, ManagedHandler by managedHandler() {
@@ -167,6 +180,7 @@ class CommonKeyActionListener :
                     }
                 }
                 is CommitAction -> service.postFcitxJob {
+                    if (appendMixedNumber(action.text)) return@postFcitxJob
                     if (!commitRawForCompletion(action.text)) commitAndReset()
                     service.lifecycleScope.launch {
                         // 符号页点出来的单个符号算打字，表情和整段的不算

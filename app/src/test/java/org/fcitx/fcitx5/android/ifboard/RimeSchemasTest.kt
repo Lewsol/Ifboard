@@ -176,6 +176,8 @@ class RimeSchemasTest {
         for (id in RimeSchemas.builtinPinyin) {
             val text = File(dir, "$id.custom.yaml").readText()
             assertTrue(id, "lua_filter@*ifb_learn" in text && "lua_processor@*ifb_forget" in text)
+            assertEquals(id, id == "rime_ice" || id.startsWith("double_pinyin"),
+                "lua_segmentor@*ifb_learn_segmentor" in text)
         }
         assertTrue("engine/filters/@before 0:" in File(dir, "luna_pinyin.custom.yaml").readText())
         assertFalse(File(dir, "ifb_moqi_xh.custom.yaml").exists())

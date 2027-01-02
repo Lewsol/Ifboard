@@ -1,0 +1,27 @@
+# 方案	输入	紧凑候选	开启混排空格	首选或备选
+rime_ice	wozaiyongchatgptxiedaima	我在用ChatGPT写代码	我在用 ChatGPT 写代码	first
+rime_ice	wozaiyong'chatgpt'xiedaima	我在用ChatGPT写代码	我在用 ChatGPT 写代码	first
+rime_ice	woaini	我AI你	我 AI 你	alt
+rime_ice	wo'ai'ni	我AI你	我 AI 你	first
+rime_ice	wo'xyz'ni	我xyz你	我 xyz 你	first
+rime_ice	helloshijie	hello世界	hello 世界	first
+rime_ice	woyongGitHub	我用GitHub	我用 GitHub	first
+rime_ice	woyonggithub	我用GitHub	我用 GitHub	first
+rime_ice	woyongpythonxiedaima	我用Python写代码	我用 Python 写代码	first
+rime_ice	woyonggithubhechatgpt	我用GitHub和ChatGPT	我用 GitHub 和 ChatGPT	first
+rime_ice	iphone17pro	iPhone 17 Pro	iPhone 17 Pro	first
+rime_ice	wozaiyongiphone17proxiedaima	我在用iPhone 17 Pro写代码	我在用 iPhone 17 Pro 写代码	first
+rime_ice	banbenv1.2.3	版本v1.2.3	版本 v1.2.3	first
+rime_ice	woyongrtx4090	我用RTX 4090	我用 RTX 4090	first
+rime_ice	woyongX100	我用X100	我用 X100	first
+rime_ice	wo'x100'ni	我x100你	我 x100 你	first
+rime_ice	banben'3.14	版本3.14	版本 3.14	first
+double_pinyin_flypy	woyschatgptxpddma	我用ChatGPT写代码	我用 ChatGPT 写代码	first
+double_pinyin_flypy	woysiphone17pro	我用iPhone 17 Pro	我用 iPhone 17 Pro	first
+double_pinyin_flypy	woaini	我AI你	我 AI 你	alt
+double_pinyin	woysiphone17pro	我用iPhone 17 Pro	我用 iPhone 17 Pro	first
+double_pinyin_mspy	woysiphone17pro	我用iPhone 17 Pro	我用 iPhone 17 Pro	first
+double_pinyin_sogou	woysiphone17pro	我用iPhone 17 Pro	我用 iPhone 17 Pro	first
+double_pinyin_abc	woysiphone17pro	我用iPhone 17 Pro	我用 iPhone 17 Pro	first
+double_pinyin_ziguang	woyhiphone17pro	我用iPhone 17 Pro	我用 iPhone 17 Pro	first
+double_pinyin_jiajia	woyyiphone17pro	我用iPhone 17 Pro	我用 iPhone 17 Pro	first

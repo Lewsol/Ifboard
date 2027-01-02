@@ -42,7 +42,8 @@ object SettingsSync {
         "translator/enable_correction: true",
         "translator/enable_correction: false",
         "engine/filters/+: [ lua_filter@*ifb_learn ]",
-        "engine/processors/@before 0: lua_processor@*ifb_forget"
+        "engine/processors/@before 0: lua_processor@*ifb_forget",
+        "engine/segmentors/@before 2: lua_segmentor@*ifb_learn_segmentor"
     )
 
     enum class Scope(val subdir: String, val files: List<String>) {
@@ -153,7 +154,7 @@ object SettingsSync {
         return lines.isNotEmpty() && lines.all { it in legacyPublicLines }
     }
 
-    private val autoLine = Regex("(?m)^\\s*engine/(filters/\\+: *\\[ *]|processors/@before 0: *lua_processor@\\*ifb_forget) *\\r?\\n?")
+    private val autoLine = Regex("(?m)^\\s*engine/(filters/\\+: *\\[ *]|processors/@before 0: *lua_processor@\\*ifb_forget|segmentors/@before 2: *lua_segmentor@\\*ifb_learn_segmentor) *\\r?\\n?")
 
     private fun sameButAuto(fileName: String, a: ByteArray, b: ByteArray): Boolean {
         if (!fileName.endsWith(".custom.yaml", ignoreCase = true)) return false

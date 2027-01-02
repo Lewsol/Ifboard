@@ -242,6 +242,9 @@
                                     <theme:SettingRow x:Name="AsciiPunctRow" Title="中文输入默认用英文标点" Hint="关闭时打出 ，。？；打开后默认打出 , . ?。随时可按 Ctrl+. 临时切换。" Keywords="标点 半角 全角 符号">
                                         <CheckBox x:Name="AsciiPunctDefaultCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>
+                                    <theme:SettingRow Title="混输时在汉字和英文之间加空格" Hint="整句混输时显示「用 AI 写代码」。关闭后显示「用AI写代码」，型号内部的空格保留。" Keywords="中文 英文 混排 空格 型号">
+                                        <CheckBox x:Name="MixedSpaceCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
+                                    </theme:SettingRow>
                                     <theme:SettingRow Title="英文模式下「.」「,」后自动加空格" Hint="接着打下一个单词时自动补空格；3.14、1,000、e.g.、网址和句末回车不受影响。" Keywords="空格 英文 句点 逗号 autospace">
                                         <CheckBox x:Name="AsciiAutoSpaceCheck" Style="{StaticResource PillSwitchStyle}" Checked="RimeControl_Changed" Unchecked="RimeControl_Changed" />
                                     </theme:SettingRow>

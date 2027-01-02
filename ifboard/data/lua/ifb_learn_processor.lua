@@ -13,6 +13,7 @@
 -- 6) 「参考刚打的字」：见 ifb_context.lua。
 
 local core = require("ifb_learn")
+local mixed = require("ifb_mixed")
 local context = require("ifb_context")
 
 local IDLE_RESET = 8  -- 秒：两次按键隔太久就当作换了地方打字
@@ -141,6 +142,7 @@ local function func(key, env)
       core.adjust(env, commands[code])
       return 1
     end
+    if mixed.push(env, key) then return 1 end
     if not key:ctrl() and not key:alt() and not key:super() and not key:shift()
         and code >= 0x30 and code <= 0x39 then
       local cur = ctx.input or ""

@@ -74,6 +74,7 @@ public static class RimeConfigService
             var txt = File.ReadAllText(activeYaml, Encoding.UTF8);
             ParseFuzzyPinyinIntoPrefs(txt, prefs);
             prefs.GrammarEnabled = txt.Contains("language: wanxiang-lts-zh-hans", StringComparison.Ordinal);
+            prefs.MixedSpace = !txt.Contains(MixedSpaceKey + ": false", StringComparison.Ordinal);
             prefs.AsciiAutoSpace = txt.Contains(AsciiAutoSpaceProcessor, StringComparison.Ordinal);
             prefs.ArrowsSelectHorizontally = !txt.Contains(LinearArrowsKey + ": false", StringComparison.Ordinal);
             prefs.KeepHighlightOnBack = txt.Contains(KeepHighlightKey + ": true", StringComparison.Ordinal);
@@ -205,6 +206,7 @@ public static class RimeConfigService
 
     /// <summary>引擎自己读的开关，不是 Rime 原有的</summary>
     private const string ExpandCandidatesKey = "ifboard/expand_candidates";
+    private const string MixedSpaceKey = "ifboard/mixed_space";
     private const string LinearArrowsKey = "ifboard/linear_arrows";
     private const string KeepHighlightKey = "ifboard/keep_highlight_on_back";
 
@@ -324,6 +326,7 @@ public static class RimeConfigService
         sb.AppendLine("  # 自己导入的词库，和其中自带编码的字词");
         sb.AppendLine(UserDictService.PackPatchLine);
         sb.AppendLine(UserDictService.CodesPatchLine(schemaId));
+        sb.AppendLine($"  {MixedSpaceKey}: {(prefs.MixedSpace ? "true" : "false")}");
         sb.AppendLine("  # 候选栏：方向键左右选词；退格改选时高亮是否停在原来的词上");
         sb.AppendLine($"  {LinearArrowsKey}: {(prefs.ArrowsSelectHorizontally ? "true" : "false")}");
         sb.AppendLine($"  {KeepHighlightKey}: {(prefs.KeepHighlightOnBack ? "true" : "false")}");
@@ -340,10 +343,12 @@ public static class RimeConfigService
         Directory.CreateDirectory(dir);
         File.WriteAllText(Path.Combine(dir, LearnLua.FileName), LearnLua.Source, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, LearnLua.CandidatesFileName), LearnLua.CandidatesSource, new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(dir, LearnLua.PinyinFileName), LearnLua.PinyinSource, new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(dir, LearnLua.MixedFileName), LearnLua.MixedSource, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, LearnLua.SentenceFileName), LearnLua.SentenceSource, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, LearnLua.ProcessorFileName), LearnLua.ProcessorSource, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, LearnLua.RankFileName), LearnLua.RankSource, new UTF8Encoding(false));
-        File.WriteAllText(Path.Combine(dir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource.Replace("\r\n", "\n"), new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(dir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, UserDictService.CodesLuaName), UserDictService.CodesLuaSource, new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(dir, ContextLua.FileName), ContextLua.Source, new UTF8Encoding(false));
         LearnLua.EnsureCompletionsPlaceholder();
@@ -396,12 +401,14 @@ public static class RimeConfigService
         var luaDir = Path.Combine(Paths.RimeUserDir, "lua");
         if (FileDiffers(Path.Combine(luaDir, LearnLua.FileName), LearnLua.Source) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.CandidatesFileName), LearnLua.CandidatesSource) ||
+            FileDiffers(Path.Combine(luaDir, LearnLua.PinyinFileName), LearnLua.PinyinSource) ||
+            FileDiffers(Path.Combine(luaDir, LearnLua.MixedFileName), LearnLua.MixedSource) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.SentenceFileName), LearnLua.SentenceSource) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.ProcessorFileName), LearnLua.ProcessorSource) ||
             FileDiffers(Path.Combine(luaDir, LearnLua.RankFileName), LearnLua.RankSource) ||
             FileDiffers(Path.Combine(luaDir, UserDictService.CodesLuaName), UserDictService.CodesLuaSource) ||
             FileDiffers(Path.Combine(luaDir, ContextLua.FileName), ContextLua.Source) ||
-            FileDiffers(Path.Combine(luaDir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource.Replace("\r\n", "\n")))
+            FileDiffers(Path.Combine(luaDir, LearnLua.SegmentorFileName), LearnLua.SegmentorSource))
         {
             WriteLearnLua();
             luaChanged = true;

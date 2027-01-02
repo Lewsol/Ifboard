@@ -1,6 +1,7 @@
 -- Ifboard（安卓）：长按候选「忘记词汇」时，先于 Rime 的词典处理英文词、表情和词库自带的词。
 -- 还有「参考刚打的字」（ifb_context.lua）。具体做法见 ifb_learn.lua。电脑上由 ifb_learn_processor 负责。
 local core = require("ifb_learn")
+local mixed = require("ifb_mixed")
 local context = require("ifb_context")
 
 local function init(env)
@@ -15,7 +16,10 @@ local function func(key, env)
   if n >= 0 and n < 16 * STEP then
     if key:release() then return 1 end
     local op, arg = math.floor(n / STEP), n % STEP
-    if op == 0 then
+    -- 符号页的数字只能续写型号，不能把普通拼音当成按序号选字。
+    if op == 7 then
+      mixed.push(env, key, arg)
+    elseif op == 0 then
       if arg == 256 then env.extra = ""
       elseif arg < 256 and env.extra and #env.extra < 512 then env.extra = env.extra .. string.char(arg)
       else env.extra = nil end
@@ -36,6 +40,7 @@ local function func(key, env)
   end
   env.extra = nil
   context.before_key(env)
+  if mixed.push(env, key) then return 1 end
   return 2
 end
 
