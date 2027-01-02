@@ -12,6 +12,7 @@
 --       Windows 再在 ascii_composer 之前加 lua_processor@*ifb_learn_processor，学习英文模式下直接打出的词。
 
 local M = {}
+local order = require("ifb_candidates")
 
 local DB_NAME = "ifb_learn"
 local MIN_LEARNED_SHOW = 2   -- 打过几次才拿来补全
@@ -374,7 +375,7 @@ local function record_choice(ctx, choice, text)
   M.db:update(choice.key, choice.lang .. count)
 end
 
-local function filter(input, env)
+local function rank(input, env, yield)
   local ctx = env.engine.context
   local code = ctx.input or ""
   local lowcode = string.lower(code)
@@ -387,7 +388,6 @@ local function filter(input, env)
   local plain = false     -- 整串是一个分段，没有选过字
   env.choice = nil
 
-  if code ~= "" then reload_block(false) end
   if seg then s, e = seg.start, seg._end end
   if seg and s == 0 and e == #code and #code >= 2 and #code <= MAX_WORD
       and string.match(code, "^[%a][%w%-_'@%.]*$") then
@@ -546,6 +546,44 @@ local function filter(input, env)
   release()
 end
 
+local function filter(input, env)
+  local ctx = env.engine.context
+  local split = ctx:get_property("ifb_split")
+  if split and split ~= "" then
+    for _, cp in utf8.codes(split) do
+      yield(Candidate("ifb_char", 0, #ctx.input, utf8.char(cp), ""))
+    end
+    return
+  end
+  reload_block(false)
+  local put, finish = order.output(env, is_blocked)
+  rank(input, env, put)
+  if finish then finish() end
+end
+
+function M.add_phrase(code, text)
+  local trigger = code:lower():gsub("[^a-z0-9]", "")
+  if #trigger == 1 then trigger = trigger .. trigger end
+  if #trigger < 2 then return false end
+  reload_manual(true)
+  for _, m in ipairs(M.manual) do
+    if m.trigger == trigger and m.value == text then return true end
+  end
+  local path = user_dir() .. "/ifb_completions.txt"
+  local old = read_file(path) or ""
+  local f = io.open(path, "ab")
+  if not f then return false end
+  local ok = f:write(old ~= "" and old:sub(-1) ~= "\n" and "\n" or "", trigger, "\t", text, "\n")
+  local closed = f:close()
+  if not ok or not closed then return false end
+  reload_manual(true)
+  return true
+end
+
+function M.adjust(env, op, index, extra)
+  return order.act(env, M, op, index, extra)
+end
+
 -- ---------------------------------------------------------------- 忘记候选词
 --
 -- 安卓长按候选「忘记词汇」、电脑按 Ctrl+Delete 都会走到 Rime 的 delete_notifier：
@@ -628,6 +666,7 @@ local function on_delete_last(env, ctx)
 end
 
 local function on_commit(env, ctx)
+  if ctx:get_property("ifb_split") ~= "" then ctx:set_property("ifb_split", "") end
   local text = ctx:get_commit_text()
   if not text or text == "" then return end
   local schema = env.engine.schema and env.engine.schema.schema_id or nil

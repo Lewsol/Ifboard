@@ -60,7 +60,8 @@ object SettingsSync {
                 "custom_phrase.txt",
                 "custom_phrase_double.txt",
                 WordLearner.MANUAL_FILE,
-                WordLearner.BLOCK_FILE
+                WordLearner.BLOCK_FILE,
+                CandidateOrder.FILE
             )
         )
     }
@@ -230,7 +231,7 @@ object SettingsSync {
             if (if (now == null) expected != null else !now.contentEquals(expected)) return false
             writeAtomically(target, bytes, 0L)
         }
-        if (target.name in MERGE_FILES) WordLearner.onSynced(target)
+        if (target.name in MERGE_FILES || target.name == CandidateOrder.FILE) WordLearner.onSynced(target)
         return true
     }
 
@@ -243,7 +244,9 @@ object SettingsSync {
     internal fun shouldMerge(
         fileName: String, local: ByteArray?, remote: ByteArray?, lastSync: LocalSyncRecord?
     ): Boolean {
-        if (fileName !in MERGE_FILES || local == null || remote == null) return false
+        if (local == null || remote == null) return false
+        if (fileName == CandidateOrder.FILE) return !local.contentEquals(remote)
+        if (fileName !in MERGE_FILES) return false
         // 一边是用户清空的：只去掉清空时已经有的词，另一边后来新加的留下。新装、还没有词的不算清空
         val localEmpty = isEffectivelyEmpty(fileName, local)
         val remoteEmpty = isEffectivelyEmpty(fileName, remote)
@@ -433,9 +436,11 @@ object SettingsSync {
                     if (shouldMerge(fileName, localBytes, remoteBytes, state[stateKey])) {
                         val base = baseFile(stateFile, fileName).takeIf { it.isFile }?.readBytes()
                             ?.takeIf { sha256Hex(it) == state[stateKey]?.sha256 }
-                        val merged = CompletionsStore.merge(
+                        val merged = (if (fileName == CandidateOrder.FILE) {
+                            CandidateOrder.merge(stripBomUtf8(localBytes!!), stripBomUtf8(remoteBytes!!))
+                        } else CompletionsStore.merge(
                             base?.let(::stripBomUtf8), stripBomUtf8(localBytes!!), stripBomUtf8(remoteBytes!!)
-                        ).toByteArray(Charsets.UTF_8)
+                        )).toByteArray(Charsets.UTF_8)
                         val sha = sha256Hex(merged)
                         backupBytes(rimeDir, fileName, localBytes, "local", nowMs)
                         backedUp++
@@ -453,7 +458,7 @@ object SettingsSync {
                         state[stateKey] = LocalSyncRecord(sha, localFile.lastModified(), ts)
                         stateDirty = true
                         changed += fileName
-                        runCatching { writeAtomically(baseFile(stateFile, fileName), merged, 0L) }
+                        if (fileName in MERGE_FILES) runCatching { writeAtomically(baseFile(stateFile, fileName), merged, 0L) }
                         continue
                     }
 

@@ -112,8 +112,7 @@ class HorizontalCandidateComponent :
                 }
                 holder.itemView.setOnLongClickListener {
                     val engineIndex = engineIdx.getOrElse(holder.idx) { holder.idx }
-                    if (engineIndex >= 0)
-                        inputView.showCandidateActionMenu(engineIndex, holder.candidate.text, holder.ui.root)
+                    showActions(holder, engineIndex)
                     true
                 }
             }
@@ -123,6 +122,16 @@ class HorizontalCandidateComponent :
                 holder.itemView.setOnLongClickListener(null)
                 super.onViewRecycled(holder)
             }
+        }
+    }
+
+    fun showActions(holder: CandidateViewHolder, index: Int) {
+        if (index < 0 && index != -2 && index != -3) return
+        val word = holder.candidate
+        val position = if (index >= 0) index else adapter.candidates.indexOfFirst { it.text == word.text }
+        inputView.showCandidateActionMenu(index, word, holder.ui.root, position) {
+            // 只有额外备选发生变化时，Rime 可能不会发新事件。
+            lastEngineData?.let(::onCandidateUpdate)
         }
     }
 
@@ -443,22 +452,28 @@ class HorizontalCandidateComponent :
     }
 
     override fun onCandidateUpdate(data: FcitxEvent.CandidateListEvent.Data) {
-        val alts = GlideAlternates.current
+        val fixedEnd = data.candidates.indexOfLast { it.comment.startsWith("↑") } + 1
+        val mode = GlideAlternates.mode.takeIf { GlideAlternates.current.isNotEmpty() } ?: TypoCorrector.mode
+        val schema = if (mode == GlideTyping.Mode.Flypy) "double_pinyin_flypy" else "rime_ice"
+        val code = GlideAlternates.bestCode.ifEmpty { if (typoCorrection) TypoCorrector.typedNow() else "" }
+        fun adjusted(word: String) = WordLearner.adjusted(schema, code, word) ||
+            (fixedEnd > 0 && (0 until fixedEnd).any { data.candidates[it].text == word })
+        val alts = GlideAlternates.current.filterNot { adjusted(it.word) }
         if (alts.isNotEmpty() && data.candidates.isNotEmpty()) {
             // 滑行输入：Rime 首选之后插入解码器的其他候选词（Gboard 式一键改选）
             lastEngineData = data
             primaryCorrectionWord = null
-            val first = data.candidates[0]
+            val keep = maxOf(1, fixedEnd)
             val merged = ArrayList<CandidateWord>(data.candidates.size + alts.size)
             val idx = ArrayList<Int>(data.candidates.size + alts.size)
-            merged.add(first); idx.add(0)
+            for (i in 0 until keep) { merged.add(data.candidates[i]); idx.add(i) }
             val altWords = HashSet<String>()
             alts.forEach {
-                if (it.word != first.text && altWords.add(it.word)) {
+                if (it.word != data.candidates[0].text && altWords.add(it.word)) {
                     merged.add(CandidateWord("", it.word, "")); idx.add(-3)
                 }
             }
-            for (i in 1 until data.candidates.size) {
+            for (i in keep until data.candidates.size) {
                 val c = data.candidates[i]
                 if (c.text !in altWords) { merged.add(c); idx.add(i) }
             }
@@ -470,11 +485,11 @@ class HorizontalCandidateComponent :
         primaryCorrectionWord = null
         engineIdx = IntArray(data.candidates.size) { it }
         if (typoCorrection) {
-            val sugs = TypoCorrector.suggest(data.candidates)
+            val sugs = TypoCorrector.suggest(data.candidates).filterNot { adjusted(it.word) }
             if (sugs.isNotEmpty()) {
                 correctionCodes = sugs.associate { it.word to it.code }
                 val sugWords = sugs.map { it.word }.toSet()
-                val promote = sugs[0].promotePrimary
+                val promote = fixedEnd == 0 && sugs[0].promotePrimary
                 val merged = ArrayList<CandidateWord>(data.candidates.size + sugs.size)
                 val idx = ArrayList<Int>(data.candidates.size + sugs.size)
                 if (promote) {
@@ -484,11 +499,10 @@ class HorizontalCandidateComponent :
                     }
                     primaryCorrectionWord = sugs[0].word
                 } else {
-                    if (data.candidates.isNotEmpty()) {
-                        merged.add(data.candidates[0]); idx.add(0)
-                    }
+                    val keep = minOf(data.candidates.size, maxOf(1, fixedEnd))
+                    for (i in 0 until keep) { merged.add(data.candidates[i]); idx.add(i) }
                     sugs.forEach { merged.add(CandidateWord("", it.word, "")); idx.add(-2) }
-                    for (i in 1 until data.candidates.size) {
+                    for (i in keep until data.candidates.size) {
                         val c = data.candidates[i]
                         if (c.text !in sugWords) { merged.add(c); idx.add(i) }
                     }

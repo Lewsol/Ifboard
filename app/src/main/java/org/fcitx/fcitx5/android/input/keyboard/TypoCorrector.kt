@@ -364,7 +364,8 @@ object TypoCorrector {
         return bestCode
     }
 
-    private fun typedNow() = String(CharArray(taps.size) { taps[it].ch })
+    @Synchronized
+    internal fun typedNow() = String(CharArray(taps.size) { taps[it].ch })
 
     /** 有字母是猜的时，返回手指实际按到的那一串；没有猜过返回 null */
     private fun hitCode(): String? =

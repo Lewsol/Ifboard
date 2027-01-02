@@ -70,6 +70,7 @@ object WordLearner {
     @Volatile private var remote: Map<String, Pair<String, Int>> = emptyMap()
     @Volatile private var manual: List<Manual> = emptyList()
     @Volatile private var blocked: Set<String> = emptySet()
+    @Volatile private var adjusted: Set<String> = emptySet()
     private var blockObserver: FileObserver? = null
     @Volatile private var loaded = false
     private var dir: File? = null
@@ -111,6 +112,7 @@ object WordLearner {
         }
         reloadManual(d, force = true)
         reloadBlocked(d, force = true)
+        reloadOrder(d)
         reloadRemoteNoRebuild(d, force = true)
         synchronized(local) {
             local.clear()
@@ -201,6 +203,8 @@ object WordLearner {
         blockObserver = object : FileObserver(d.path, mask) {
             override fun onEvent(event: Int, path: String?) {
                 if (path == BLOCK_FILE) handler.post { reloadBlocked(d, force = true) }
+                if (path == CandidateOrder.FILE) handler.post { reloadOrder(d) }
+                if (path == MANUAL_FILE) handler.post { reloadManual(d, force = true) }
             }
         }.also { it.startWatching() }
     }
@@ -209,6 +213,16 @@ object WordLearner {
     internal fun isBlocked(word: String): Boolean {
         val words = blocked
         return words.isNotEmpty() && word.lowercase() in words
+    }
+
+    // 有手动位置的词由引擎提供，不能被同名的纠错或滑行备选顶掉；隐藏也仅限对应方案和编码。
+    internal fun adjusted(schema: String, code: String, word: String) =
+        adjusted.isNotEmpty() && "$schema\t$code\t$word" in adjusted
+
+    internal fun reloadOrder(d: File) {
+        val file = File(d, CandidateOrder.FILE)
+        val text = if (file.isFile) runCatching { file.readText() }.getOrNull() ?: return else ""
+        adjusted = CandidateOrder.parse(text).filter { it.position != 0 }.mapTo(HashSet()) { it.key }
     }
 
     private fun reloadBlocked(d: File, force: Boolean) {
@@ -230,6 +244,7 @@ object WordLearner {
             when (file.name) {
                 MANUAL_FILE -> reloadManual(d, force = true)
                 BLOCK_FILE -> reloadBlocked(d, force = true)
+                CandidateOrder.FILE -> reloadOrder(d)
             }
         }
     }

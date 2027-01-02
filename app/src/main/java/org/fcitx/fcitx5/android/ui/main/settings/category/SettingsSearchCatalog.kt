@@ -2229,6 +2229,15 @@ object SettingsSearchCatalog {
             keywords = "万象 词库 更新 检查更新 wanxiang wx ciku ck gx"
         ),
         SearchableSettingItem(
+            id = "dict_candidate_order",
+            category = SettingsCategory.Dictionary,
+            sectionTitle = "补全与短语",
+            title = "候选词置顶与调序",
+            subtitle = "按方案和编码拖动排序、取消固定或恢复隐藏的词",
+            targetKey = "ifb_candidate_order",
+            keywords = "候选词 置顶 固定 调序 优先级 排序 隐藏 恢复 首选 编码"
+        ),
+        SearchableSettingItem(
             id = "dict_completions",
             category = SettingsCategory.Dictionary,
             sectionTitle = "补全与短语",

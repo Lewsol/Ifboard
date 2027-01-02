@@ -107,6 +107,10 @@ end
 -- 供 ifb_learn_segmentor 复用，保持分段判断与按键拦截一致
 core.has_completion_prefix = has_completion_prefix
 
+-- Ctrl+Shift 加 Home / End / ↑ / ↓ / Delete / Enter / → 操作高亮词。
+local commands = { [0xff50]=1, [0xff57]=2, [0xff52]=3, [0xff54]=4,
+                   [0xffff]=5, [0xff0d]=6, [0xff53]=7 }
+
 local function func(key, env)
   local ctx = env.engine.context
   if key:release() then return 2 end
@@ -115,9 +119,28 @@ local function func(key, env)
   local code = key.keycode
   env.back = code == 0xff08 and not env.keep_highlight
 
+  if ctx:get_property("ifb_split") ~= "" then
+    -- 方向键、翻页、数字和空格仍走 Rime 选字。Esc 只退出取字，保留原编码。
+    if not ctx:is_composing() or code == 0xff1b or code == 0xff08
+        or is_alpha(code) or (key:ctrl() and commands[code]) then
+      ctx:set_property("ifb_split", "")
+      if ctx:is_composing() then
+        ctx:refresh_non_confirmed_composition()
+        if code == 0xff1b or code == 0xff08 then return 1 end
+      end
+    else
+      return 2
+    end
+  end
+
   -- 组字中按数字键：若拼上数字后仍是个人词条或已学词前缀，则并入组字串而非选字
   if not ctx:get_option("ascii_mode") and ctx:is_composing() then
     reset(env)
+    if commands[code] and key:ctrl() and key:shift() and not key:alt() and not key:super()
+        and ctx:has_menu() then
+      core.adjust(env, commands[code])
+      return 1
+    end
     if not key:ctrl() and not key:alt() and not key:super() and not key:shift()
         and code >= 0x30 and code <= 0x39 then
       local cur = ctx.input or ""

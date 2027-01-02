@@ -35,13 +35,19 @@ class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
         /** 九键、拼音提示等写在候选后面的纯拼音（yi yang、~ang、nǐ hǎo）；错音提示等别的注释不算 */
         fun looksLikePinyin(comment: String): Boolean = PINYIN.matches(comment.trim())
 
-        /** 后面的注释显示不显示 */
-        fun showsComment(candidate: CandidateWord, showPinyin: Boolean): Boolean =
-            candidate.comment.isNotBlank() && (showPinyin || !looksLikePinyin(candidate.comment))
+        private fun visibleComment(candidate: CandidateWord, showPinyin: Boolean): String {
+            val comment = candidate.comment
+            if (comment.isBlank()) return ""
+            if (showPinyin || !looksLikePinyin(comment.removePrefix("↑"))) return comment
+            return if (comment.startsWith("↑")) "↑" else ""
+        }
 
         /** 屏幕上真正会出现的文字；量宽度要用它，藏起来的注释不能占地方 */
-        fun visibleText(candidate: CandidateWord, showPinyin: Boolean): String =
-            CompletionsStore.singleLine(if (showsComment(candidate, showPinyin)) candidate.textWithComment() else candidate.text)
+        fun visibleText(candidate: CandidateWord, showPinyin: Boolean): String {
+            val comment = visibleComment(candidate, showPinyin)
+            val space = if (comment.isNotEmpty() && candidate.spaceBetweenComment) " " else ""
+            return CompletionsStore.singleLine(candidate.text + space + comment)
+        }
     }
 
     private val text = view(::AutoScaleTextView) {
@@ -104,17 +110,17 @@ class CandidateItemUi(override val ctx: Context, val theme: Theme) : Ui {
     fun updateCandidate(candidate: CandidateWord) {
         val fg = theme.candidateTextColor
         val altFg = theme.candidateCommentColor
-        val showComment = showsComment(candidate, showPinyin)
+        val comment = visibleComment(candidate, showPinyin)
         text.text = buildSpannedString {
             color(fg) {
                 append(CompletionsStore.singleLine(candidate.text))
             }
-            if (showComment) {
+            if (comment.isNotEmpty()) {
                 if (candidate.spaceBetweenComment) {
                     append(" ")
                 }
                 color(altFg) {
-                    append(candidate.comment)
+                    append(comment)
                 }
             }
         }

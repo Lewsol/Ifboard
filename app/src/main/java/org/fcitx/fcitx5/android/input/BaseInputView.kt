@@ -9,16 +9,25 @@ import android.view.View
 import android.os.Build
 import android.view.WindowInsets
 import android.widget.PopupMenu
+import android.widget.Toast
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.text.bold
 import androidx.core.text.buildSpannedString
 import androidx.core.text.color
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.FcitxEvent
+import org.fcitx.fcitx5.android.core.CandidateWord
+import org.fcitx.fcitx5.android.ifboard.CandidateOrder
+import org.fcitx.fcitx5.android.ifboard.CompletionsStore
+import org.fcitx.fcitx5.android.ifboard.IfboardSync
+import org.fcitx.fcitx5.android.ifboard.WordLearner
+import org.fcitx.fcitx5.android.input.candidates.CandidateCommand
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
@@ -74,12 +83,50 @@ abstract class BaseInputView(
 
     val themedContext = context.withTheme(R.style.Theme_InputViewTheme)
 
-    fun showCandidateActionMenu(idx: Int, text: String, view: View) {
+    fun showCandidateActionMenu(
+        idx: Int, candidate: CandidateWord, view: View, position: Int = idx,
+        paged: Boolean = false, onOrderChanged: (() -> Unit)? = null
+    ) {
         candidateActionMenu?.dismiss()
         candidateActionMenu = null
+        val text = candidate.text
+        val editor = service.currentInputEditorInfo
         service.lifecycleScope.launch {
-            val actions = fcitx.runOnReady { getCandidateActions(idx) }
-            if (actions.isEmpty()) return@launch
+            val ime = fcitx.runImmediately { inputMethodEntryCached }
+            val rime = ime.uniqueName == "rime" && WordLearner.allowedFor(editor) &&
+                position >= 0 && text.isNotEmpty() && text.none { it.isISOControl() }
+            val actions = if (idx >= 0) fcitx.runOnReady { getCandidateActions(idx) } else emptyArray()
+            if ((!rime && actions.isEmpty()) || !view.isAttachedToWindow) return@launch
+            val preedit = fcitx.runImmediately { clientPreeditCached to inputPanelCached.preedit }
+            fun current() = editor === service.currentInputEditorInfo && view.isAttachedToWindow &&
+                fcitx.runImmediately { ime == inputMethodEntryCached && preedit == (clientPreeditCached to inputPanelCached.preedit) }
+            fun adjust(command: CandidateCommand) {
+                if (!current()) return
+                service.postFcitxJob {
+                    if (ime != inputMethodEntryCached) return@postFcitxJob
+                    if (!paged && idx >= 0 && getCandidates(idx, 1).firstOrNull()?.text != text) return@postFcitxJob
+                    val dir = WordLearner.rimeDir(context)
+                    val file = dir.resolve(CandidateOrder.FILE)
+                    val before = file.length()
+                    command.send(this, if (idx < 0) position else idx, text.takeIf { idx < 0 }, paged)
+                    val phrase = command == CandidateCommand.Phrase
+                    val saved = if (phrase) runCatching {
+                        CompletionsStore.parse(WordLearner.readManual(context)).entries.any { it.value == text }
+                    }.getOrDefault(false) else file.length() != before
+                    if (saved) {
+                        if (!phrase) WordLearner.reloadOrder(dir)
+                        IfboardSync.requestLightPush(context)
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (editor !== service.currentInputEditorInfo) return@withContext
+                        when {
+                            !saved -> Toast.makeText(context, "当前方案或编码无法执行此操作", Toast.LENGTH_SHORT).show()
+                            phrase -> Toast.makeText(context, "已添加到常用语", Toast.LENGTH_SHORT).show()
+                            idx < 0 || command == CandidateCommand.Hide -> onOrderChanged?.invoke()
+                        }
+                    }
+                }
+            }
             InputFeedbacks.hapticFeedback(view, longPress = true)
             val menuContext = service.keyboardMenuContext()
             candidateActionMenu = KeyboardPopupMenu(service, view).apply {
@@ -92,9 +139,36 @@ abstract class BaseInputView(
                 }).apply {
                     isEnabled = false
                 }
+                if (rime) {
+                    val fixed = candidate.comment.startsWith("↑")
+                    if (position > 0 || !fixed || paged) menu.item("置顶") { adjust(CandidateCommand.Pin) }
+                    if (fixed) menu.item("取消固定") { adjust(CandidateCommand.Reset) }
+                    if (position > 0 || paged) menu.item("提高优先级") { adjust(CandidateCommand.Up) }
+                    menu.item("降低优先级") { adjust(CandidateCommand.Down) }
+                    menu.item("添加到常用语") { adjust(CandidateCommand.Phrase) }
+                    if (text.codePointCount(0, text.length) > 1) {
+                        val chars = menu.addSubMenu("取字")
+                        val boundaries = java.text.BreakIterator.getCharacterInstance()
+                        boundaries.setText(text)
+                        var start = boundaries.first()
+                        var end = boundaries.next()
+                        while (end != java.text.BreakIterator.DONE) {
+                            val part = text.substring(start, end)
+                            chars.item(part) {
+                                if (current()) {
+                                    service.commitCandidate(part)
+                                    service.postFcitxJob { reset() }
+                                }
+                            }
+                            start = end
+                            end = boundaries.next()
+                        }
+                    }
+                    menu.item("此编码下不再显示") { adjust(CandidateCommand.Hide) }
+                }
                 actions.forEach { action ->
                     menu.item(action.text) {
-                        triggerCandidateAction(idx, action.id)
+                        if (current()) triggerCandidateAction(idx, action.id)
                     }
                 }
                 setOnDismissListener {

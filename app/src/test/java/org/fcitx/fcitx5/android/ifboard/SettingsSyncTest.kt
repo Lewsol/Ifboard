@@ -86,6 +86,51 @@ class SettingsSyncTest {
     }
 
     @Test
+    fun candidate_order_survives_offline_edits_and_resync() {
+        val store = InMemoryRemoteStore()
+        val a = tmp.newFolder("deviceA")
+        val b = tmp.newFolder("deviceB")
+        val name = CandidateOrder.FILE
+        fun sync(dir: File) = SettingsSync.syncAll(dir, File(dir, "state.json"), store, "Ifboard",
+            dir.name, only = setOf(name))
+        fun entries(dir: File) = CandidateOrder.visible(CandidateOrder.parse(File(dir, name).readText()))
+        val first = "rime_ice\twx\t微信\t1\t2\t10\n"
+        File(a, name).writeText(first + "rime_ice\twx\t无锡\t1\t2\t11\nrime_ice\twx\t无线\t3\t2\t12\n")
+        sync(a)
+        sync(b)
+        assertEquals(listOf("无锡", "微信", "无线"), entries(b).map { it.word })
+        val rows = entries(b)
+        val moved = CandidateOrder.edit(File(b, name).readText(), rows[2], rows[0], 20)!!
+        File(b, name).writeText(moved)
+        File(a, name).appendText("rime_ice\twx\t微信\t0\t2\t30\ndouble_pinyin_flypy\twx\t微信\t1\t2\t31\n")
+        sync(a)
+        sync(b)
+        sync(a)
+        assertArrayEquals(File(a, name).readBytes(), File(b, name).readBytes())
+        assertEquals(listOf("微信", "无线", "无锡"), entries(a).map { it.word })
+        assertEquals("double_pinyin_flypy", entries(a).first().schema)
+        assertEquals(0, sync(b).uploaded)
+        val result = File(a, name).readText()
+        assertEquals("double_pinyin_flypy\twx\t微信\t1\t2\t31\nrime_ice\twx\t微信\t0\t2\t30\n" +
+            "rime_ice\twx\t无线\t1\t2\t20\nrime_ice\twx\t无锡\t2\t2\t20\n", result)
+        assertEquals(result, CandidateOrder.merge(first, result))
+        assertEquals(result, CandidateOrder.merge(result, first))
+        assertNull(CandidateOrder.edit(result, rows[1], null, 40))
+    }
+
+    @Test
+    fun restoringHiddenWordWinsOverConcurrentHide() {
+        val hidden = "rime_ice\twx\t微信\t-1\t2\t55\n"
+        val row = CandidateOrder.parse(hidden).single()
+        assertTrue(row.hidden)
+        val restored = CandidateOrder.edit(hidden, row, null, 56)!!
+        val concurrent = hidden.replace("55", "56")
+        assertEquals(restored, CandidateOrder.merge(concurrent, restored))
+        assertEquals(restored, CandidateOrder.merge(restored, concurrent))
+        assertTrue(CandidateOrder.visible(CandidateOrder.parse(restored)).isEmpty())
+    }
+
+    @Test
     fun empty_cloud_uploads_only_non_default_non_empty_files() {
         val rimeDir = tmp.newFolder("rime1")
         val stateFile = File(tmp.root, "state1.json")
@@ -109,7 +154,7 @@ class SettingsSyncTest {
         val out = SettingsSync.syncAll(rimeDir, stateFile, store, "Ifboard", "Android-test", nowMs = 1000L)
         assertEquals(2, out.uploaded)
         assertEquals(0, out.downloaded)
-        assertEquals(5, out.skipped) // 含不存在的 ifb_completions.txt 与 ifb_learn_block.txt
+        assertEquals(6, out.skipped) // 两份默认设置、一份占位短语、三份不存在的共享词表
         assertTrue(store.files.containsKey("Ifboard/_settings/android/default.custom.yaml"))
         assertFalse(store.files.containsKey("Ifboard/_settings/android/double_pinyin_flypy.custom.yaml"))
         assertFalse(store.files.containsKey("Ifboard/_settings/android/rime_ice.custom.yaml"))

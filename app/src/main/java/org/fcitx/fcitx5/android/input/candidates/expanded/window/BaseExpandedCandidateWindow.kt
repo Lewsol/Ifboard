@@ -177,7 +177,7 @@ abstract class BaseExpandedCandidateWindow<T : BaseExpandedCandidateWindow<T>> :
             horizontalCandidate.selectCandidate(holder.idx, holder.candidate.text)
         }
         holder.itemView.setOnLongClickListener {
-            if (holder.idx >= 0) inputView.showCandidateActionMenu(holder.idx, holder.candidate.text, holder.ui.root)
+            horizontalCandidate.showActions(holder, holder.idx)
             true
         }
     }

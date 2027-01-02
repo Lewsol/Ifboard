@@ -19,11 +19,14 @@ function Candidate(kind, start, stop, text)
   return { type = kind, start = start, _end = stop, text = text }
 end
 
+package.path = "ifboard/data/lua/?.lua;" .. package.path
+rime_api = { get_user_data_dir = function() return "." end }
 local learn = dofile("ifboard/data/lua/ifb_learn.lua")
 package.preload.ifb_en_rank = function() return "th: there=150" end
 local commit, selected
 local seg = { start = 0, get_selected_candidate = function() return selected end }
 local ctx = {
+  get_property = function() return "" end,
   composition = { back = function() return seg end },
   get_commit_text = function() return selected.text end,
   commit_notifier = { connect = function(_, cb) commit = cb end },

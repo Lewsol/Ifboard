@@ -418,7 +418,7 @@ object StorageClassifier {
             when (fileName) {
                 WordLearner.LEARN_FILE, WordLearner.BLOCK_FILE ->
                     return FileClassification(StorageCategory.LEARNED_AND_PERSONAL, SUB_LEARNED_WORDS)
-                WordLearner.MANUAL_FILE ->
+                WordLearner.MANUAL_FILE, CandidateOrder.FILE ->
                     return FileClassification(StorageCategory.LEARNED_AND_PERSONAL, SUB_PERSONAL_PHRASES)
                 "ifb_user.dict.yaml", "ifb_codes.txt", "custom_phrase.txt" ->
                     return FileClassification(StorageCategory.LEARNED_AND_PERSONAL, SUB_PERSONAL_DICTS)

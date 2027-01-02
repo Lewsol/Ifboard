@@ -278,9 +278,9 @@ public static class IfboardSync
     /// <summary>同步正在写个人词条 / 屏蔽表：这段时间里的文件变动是自己造成的</summary>
     public static DateTime LightFilesIgnoreUntilUtc = DateTime.MinValue;
 
-    /// <summary>轻量同步只管个人补全词条和学词屏蔽表：不导出词库、不重新部署（Lua 每 15 秒按修改时间重读）</summary>
+    /// <summary>轻量同步个人补全词条、学词屏蔽表和候选偏好，无需重新部署。</summary>
     public static readonly IReadOnlySet<string> LightFiles =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { LearnLua.CompletionsFile, LearnLua.BlockFile };
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { LearnLua.CompletionsFile, LearnLua.BlockFile, CandidateOrder.FileName };
 
     public static async Task<SettingsSyncEngine.SyncOutcome?> SyncLightAsync(CancellationToken ct = default)
     {

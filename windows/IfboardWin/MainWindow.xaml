@@ -352,6 +352,9 @@
                             <TextBlock Text="短语与学词" Style="{StaticResource SectionTitleStyle}" />
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
+                                    <theme:SettingRow Title="候选词置顶与调序" Hint="选中候选后按 Ctrl+Shift+Home 置顶，按 Ctrl+Shift+↑ 或 ↓ 调序。按方案和编码保存。" Keywords="置顶 首选 固定 候选词 优先级 调序 隐藏 取字 快捷键">
+                                        <Button Style="{StaticResource GhostButtonStyle}" Content="管理" Click="CandidateOrder_Click" />
+                                    </theme:SettingRow>
                                     <theme:SettingRow Title="全拼短语" Hint="自己加的常用短语（全拼用），保存后点左下角「重新部署」。" Keywords="短语 自定义 custom_phrase">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditFullPhrase_Click" />
                                     </theme:SettingRow>

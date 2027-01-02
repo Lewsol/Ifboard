@@ -225,15 +225,15 @@ object IfboardSync {
 
     // ---------------------------------------------------------------- 个人补全词条 / 屏蔽表：改完马上同步
 
-    /** 轻量同步只管这两个文件：不用导出词库、也不用重新部署（键盘和 Lua 按修改时间自己重读） */
-    val LIGHT_FILES = setOf(WordLearner.MANUAL_FILE, WordLearner.BLOCK_FILE)
+    /** 这几份词表和候选偏好不用导出词库或重新部署。 */
+    val LIGHT_FILES = setOf(WordLearner.MANUAL_FILE, WordLearner.BLOCK_FILE, CandidateOrder.FILE)
     private const val LIGHT_PUSH_DELAY_MS = 1_500L
     private const val LIGHT_PULL_DELAY_MS = 2_000L
     @Volatile
     private var lightJob: Job? = null
 
     /**
-     * 只同步个人补全词条和学词屏蔽表。上传后中转会通知其他在线设备「文件变了」，它们随即拉取。
+     * 只同步个人补全词条、学词屏蔽表和候选偏好。上传后中转会通知其他在线设备「文件变了」，它们随即拉取。
      * @return null 表示没配置同步或还没有设备号
      */
     suspend fun syncLight(ctx: Context): SettingsSync.SyncOutcome? = withContext(Dispatchers.IO) {

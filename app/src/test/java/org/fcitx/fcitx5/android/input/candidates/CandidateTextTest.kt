@@ -18,6 +18,13 @@ class CandidateTextTest {
     }
 
     @Test
+    fun fixedMarkRespectsPinyinSetting() {
+        val word = CandidateWord("", "微信", "↑wēi xìn", true)
+        assertEquals("微信 ↑", CandidateItemUi.visibleText(word, showPinyin = false))
+        assertEquals("微信 ↑wēi xìn", CandidateItemUi.visibleText(word, showPinyin = true))
+    }
+
+    @Test
     fun otherHintsAreStillMeasured() {
         assertEquals("角色 (jué sè)", CandidateItemUi.visibleText(hint, showPinyin = false))
     }

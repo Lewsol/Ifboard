@@ -44,7 +44,7 @@ public static class SettingsSyncEngine
     [
         new("windows", ["default.custom.yaml", "double_pinyin_flypy.custom.yaml", "rime_ice.custom.yaml",
             .. RimeSchemaCatalog.OtherDoublePinyin.Select(id => id + ".custom.yaml")]),
-        new("shared", ["custom_phrase.txt", "custom_phrase_double.txt", LearnLua.CompletionsFile, LearnLua.BlockFile])
+        new("shared", ["custom_phrase.txt", "custom_phrase_double.txt", LearnLua.CompletionsFile, LearnLua.BlockFile, CandidateOrder.FileName])
     ];
 
     public sealed record RemoteBlob(byte[] Bytes, long LastModifiedMs);
@@ -219,6 +219,7 @@ public static class SettingsSyncEngine
     internal static bool ShouldMerge(string fileName, byte[]? local, byte[]? remote, LocalSyncRecord? lastSync)
     {
         if (!IfboardSync.LightFiles.Contains(fileName) || local == null || remote == null) return false;
+        if (fileName == CandidateOrder.FileName) return !local.AsSpan().SequenceEqual(remote);
         // 一边是用户清空的：只去掉清空时已经有的词，另一边后来新加的留下。新装、还没有词的不算清空
         bool Counts(byte[] b) => !IsEffectivelyEmpty(fileName, b) || (lastSync != null && IsCleared(fileName, b));
         if (!Counts(local) || !Counts(remote)) return false;
@@ -444,6 +445,8 @@ public static class SettingsSyncEngine
                     ct.ThrowIfCancellationRequested();
                     var stateKey = $"{scope.Subdir}/{fileName}";
                     var localPath = Path.Combine(rimeDir, fileName);
+                    var remoteFilePath = $"{remoteDir}/{fileName}";
+                    var remoteBlob = await store.GetWithMetaAsync(remoteFilePath, ct);
                     byte[]? localBytes = null;
                     long localMtime = 0L;
                     if (File.Exists(localPath))
@@ -452,8 +455,6 @@ public static class SettingsSyncEngine
                         localMtime = new DateTimeOffset(File.GetLastWriteTimeUtc(localPath)).ToUnixTimeMilliseconds();
                     }
 
-                    var remoteFilePath = $"{remoteDir}/{fileName}";
-                    var remoteBlob = await store.GetWithMetaAsync(remoteFilePath, ct);
                     var remoteBytes = remoteBlob?.Bytes;
                     var remoteSha = remoteBytes != null ? Sha256Hex(remoteBytes) : null;
                     var remoteEffectiveMtime = (remoteBlob != null && remoteSha != null)
@@ -470,13 +471,15 @@ public static class SettingsSyncEngine
                             var b = await File.ReadAllBytesAsync(basePath, ct);
                             if (Sha256Hex(b) == state.GetValueOrDefault(stateKey)?.Sha256) baseText = StripBomUtf8(b);
                         }
-                        var merged = new UTF8Encoding(false).GetBytes(
-                            CompletionsService.Merge(baseText, StripBomUtf8(localBytes!), StripBomUtf8(remoteBytes!)));
+                        var merged = new UTF8Encoding(false).GetBytes(fileName == CandidateOrder.FileName
+                            ? CandidateOrder.Merge(StripBomUtf8(localBytes!), StripBomUtf8(remoteBytes!))
+                            : CompletionsService.Merge(baseText, StripBomUtf8(localBytes!), StripBomUtf8(remoteBytes!)));
                         var mergedSha = Sha256Hex(merged);
                         BackupBytes(rimeDir, fileName, localBytes!, "local", nowMs);
                         backedUp++;
                         if (mergedSha != Sha256Hex(localBytes!))
                         {
+                            if (fileName == CandidateOrder.FileName && !File.ReadAllBytes(localPath).AsSpan().SequenceEqual(localBytes)) continue;
                             WriteAtomically(localPath, merged, 0L);
                             downloaded++;
                         }
@@ -491,7 +494,8 @@ public static class SettingsSyncEngine
                         state[stateKey] = new LocalSyncRecord(mergedSha, mergedMtime, mergedMtime);
                         stateDirty = true;
                         changed.Add(fileName);
-                        try { WriteAtomically(basePath, merged, 0L); } catch { }
+                        if (fileName != CandidateOrder.FileName)
+                            try { WriteAtomically(basePath, merged, 0L); } catch { }
                         continue;
                     }
 
@@ -597,7 +601,7 @@ public static class SettingsSyncEngine
                         }
                     }
 
-                    if (IfboardSync.LightFiles.Contains(fileName) && File.Exists(localPath))
+                    if (fileName != CandidateOrder.FileName && IfboardSync.LightFiles.Contains(fileName) && File.Exists(localPath))
                     {
                         try
                         {

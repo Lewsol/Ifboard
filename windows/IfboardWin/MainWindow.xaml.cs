@@ -3085,6 +3085,9 @@ public partial class MainWindow : Window
 
     private void EditDoublePhrase_Click(object sender, RoutedEventArgs e) => OpenPhraseFile("custom_phrase_double.txt");
 
+    private void CandidateOrder_Click(object sender, RoutedEventArgs e) =>
+        new CandidateOrderWindow { Owner = this }.ShowDialog();
+
     private void EditCompletions_Click(object sender, RoutedEventArgs e)
     {
         var win = new CompletionsWindow { Owner = this };

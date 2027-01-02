@@ -158,6 +158,13 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
 
         screen.addSection("补全与短语") {
             addKeyedPreference(
+                key = "ifb_candidate_order",
+                title = "候选词置顶与调序",
+                summary = "按方案和编码拖动排序、取消固定或恢复隐藏的词"
+            ) {
+                org.fcitx.fcitx5.android.ifboard.CandidateOrderDialog().show(childFragmentManager, "candidate_order")
+            }
+            addKeyedPreference(
                 key = "ifb_dict_completions",
                 title = "常用语",
                 summary = "邮箱、地址等，打出前 4 个字母就出现在候选里"

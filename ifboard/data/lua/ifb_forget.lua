@@ -8,7 +8,33 @@ local function init(env)
   context.init(env)
 end
 
-local function func(_, env)
+-- 与 CandidateCommand.kt 配对。普通候选用全局序号，纠错和滑行备选没有引擎序号，另传 UTF-8。
+local BASE, STEP = 0x0F100000, 0x10000
+local function func(key, env)
+  local n = key.keycode - BASE
+  if n >= 0 and n < 16 * STEP then
+    if key:release() then return 1 end
+    local op, arg = math.floor(n / STEP), n % STEP
+    if op == 0 then
+      if arg == 256 then env.extra = ""
+      elseif arg < 256 and env.extra and #env.extra < 512 then env.extra = env.extra .. string.char(arg)
+      else env.extra = nil end
+    else
+      local extra = env.extra
+      env.extra = nil
+      -- 实体键盘的悬浮候选窗给的是当前页内序号。
+      if op >= 8 then
+        local seg = env.engine.context.composition:back()
+        local size = env.engine.schema.page_size
+        if not seg or not size or size < 1 then return 1 end
+        arg = arg + seg.selected_index - seg.selected_index % size
+        op = op - 8
+      end
+      core.adjust(env, op, arg, extra)
+    end
+    return 1
+  end
+  env.extra = nil
   context.before_key(env)
   return 2
 end

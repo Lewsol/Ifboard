@@ -288,6 +288,58 @@ public class CloudAndBackupTests
     }
 
     [Fact]
+    public async Task CandidateOrderMergesOfflineDragAndUnpinAcrossDevices()
+    {
+        var root = Directory.CreateTempSubdirectory("ifb-candidates");
+        try
+        {
+            var store = new MemoryStore();
+            var a = root.CreateSubdirectory("a").FullName;
+            var b = root.CreateSubdirectory("b").FullName;
+            string FileOf(string d) => Path.Combine(d, CandidateOrder.FileName);
+            Task<SettingsSyncEngine.SyncOutcome> Sync(string d) => SettingsSyncEngine.SyncAllAsync(
+                d, Path.Combine(d, "state.json"), store, "test", only: IfboardSync.LightFiles);
+            const string first = "rime_ice\twx\t微信\t1\t2\t10\n";
+            File.WriteAllText(FileOf(a), first + "rime_ice\twx\t无锡\t1\t2\t11\nrime_ice\twx\t无线\t3\t2\t12\n");
+            await Sync(a);
+            await Sync(b);
+            var raw = File.ReadAllText(FileOf(b));
+            var rows = CandidateOrder.Visible(CandidateOrder.Parse(raw));
+            Assert.Equal(new[] { "无锡", "微信", "无线" }, rows.Select(r => r.Word));
+            File.WriteAllText(FileOf(b), CandidateOrder.Edit(raw, rows[2], rows[0], 20));
+            File.AppendAllText(FileOf(a), "rime_ice\twx\t微信\t0\t2\t30\ndouble_pinyin_flypy\twx\t微信\t1\t2\t31\n");
+            await Sync(a);
+            await Sync(b);
+            await Sync(a);
+            var result = File.ReadAllText(FileOf(a));
+            Assert.Equal(result, File.ReadAllText(FileOf(b)));
+            Assert.Equal("double_pinyin_flypy\twx\t微信\t1\t2\t31\nrime_ice\twx\t微信\t0\t2\t30\n" +
+                "rime_ice\twx\t无线\t1\t2\t20\nrime_ice\twx\t无锡\t2\t2\t20\n", result);
+            var final = CandidateOrder.Visible(CandidateOrder.Parse(result));
+            Assert.Equal(new[] { "微信", "无线", "无锡" }, final.Select(r => r.Word));
+            Assert.Equal("double_pinyin_flypy", final[0].Schema);
+            Assert.Equal(0, (await Sync(b)).Uploaded);
+            Assert.Equal(result, CandidateOrder.Merge(first, result));
+            Assert.Equal(result, CandidateOrder.Merge(result, first));
+            Assert.Null(CandidateOrder.Edit(result, rows[1], null, 40));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public void RestoringHiddenWordWinsOverConcurrentHide()
+    {
+        const string hidden = "rime_ice\twx\t微信\t-1\t2\t55\n";
+        var row = Assert.Single(CandidateOrder.Parse(hidden));
+        Assert.True(row.Hidden);
+        var restored = CandidateOrder.Edit(hidden, row, null, 56)!;
+        var concurrent = hidden.Replace("55", "56");
+        Assert.Equal(restored, CandidateOrder.Merge(concurrent, restored));
+        Assert.Equal(restored, CandidateOrder.Merge(restored, concurrent));
+        Assert.Empty(CandidateOrder.Visible(CandidateOrder.Parse(restored)));
+    }
+
+    [Fact]
     public async Task CompletionsEditedOnTwoComputersAreMergedLineByLine()
     {
         var root = Directory.CreateTempSubdirectory("ifb-merge").FullName;

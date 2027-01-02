@@ -1,0 +1,45 @@
+<Window x:Class="IfboardWin.CandidateOrderWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="候选词置顶与调序" Width="640" Height="560" MinWidth="480" MinHeight="380"
+        WindowStartupLocation="CenterOwner" UseLayoutRounding="True"
+        Background="{DynamicResource WpCanvasBrush}" Foreground="{DynamicResource WpTextBrush}"
+        FontFamily="{StaticResource WpUiFont}" Icon="pack://application:,,,/Assets/ifboard.ico">
+    <DockPanel Margin="22,18">
+        <TextBlock DockPanel.Dock="Top" FontFamily="{StaticResource WpSerifFont}" FontSize="22"
+                   Text="候选词置顶与调序" />
+        <TextBlock DockPanel.Dock="Top" Style="{StaticResource HintTextStyle}" Margin="0,6,0,12" TextWrapping="Wrap"
+                   Text="打字时选中候选，按住 Ctrl+Shift 再按以下按键。&#10;Home 置顶　End 取消固定　↑ / ↓ 调整顺序　Delete 在此编码下隐藏&#10;Enter 添加到常用语　→ 取字，再按数字选字，Esc 返回" />
+        <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource HintTextStyle}" Margin="0,10,0,0"
+                   Text="拖动同一方案、同一编码下的词，或选中后按 Alt+↑ / Alt+↓ 调序。" />
+        <TextBox DockPanel.Dock="Top" x:Name="Search" Style="{StaticResource SearchBoxStyle}" Margin="0,0,0,10"
+                 Tag="搜索方案、编码或候选词…" />
+        <Border Style="{StaticResource CardStyle}" Padding="8" Margin="0">
+            <Grid>
+                <TextBlock x:Name="Empty" Style="{StaticResource HintTextStyle}" HorizontalAlignment="Center"
+                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                <ListBox x:Name="Records" Background="Transparent" BorderThickness="0"
+                         Foreground="{DynamicResource WpTextBrush}" HorizontalContentAlignment="Stretch"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" AllowDrop="True"
+                         PreviewMouseMove="Move" PreviewKeyDown="Key" DragOver="Over" Drop="Dropped">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel Margin="6,5">
+                                <TextBlock DockPanel.Dock="Left" Width="32" VerticalAlignment="Center" Opacity="0.6"
+                                           Text="{Binding Handle}" Cursor="SizeAll" PreviewMouseLeftButtonDown="Begin" />
+                                <Button DockPanel.Dock="Right" Style="{StaticResource TextButtonStyle}" Click="Reset"
+                                        Content="{Binding Action}" Padding="12,0" />
+                                <StackPanel>
+                                    <TextBlock FontSize="15" FontWeight="SemiBold" Text="{Binding Entry.Word}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Style="{StaticResource HintTextStyle}" Text="{Binding Detail}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </Border>
+    </DockPanel>
+</Window>
