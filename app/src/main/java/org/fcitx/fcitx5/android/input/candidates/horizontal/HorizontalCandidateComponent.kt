@@ -41,6 +41,7 @@ import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.TransitionEve
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
 import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
 import org.fcitx.fcitx5.android.input.candidates.CandidateViewHolder
+import org.fcitx.fcitx5.android.input.candidates.expanded.CandidatesPagingSource
 import org.fcitx.fcitx5.android.input.candidates.expanded.decoration.FlexboxVerticalDecoration
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateMode.AlwaysFillWidth
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateMode.AutoFillWidth
@@ -107,38 +108,7 @@ class HorizontalCandidateComponent :
                 holder.ui.setLead(if (position == 0) lead else null)
                 holder.itemView.setOnClickListener {
                     val engineIndex = engineIdx.getOrElse(holder.idx) { holder.idx }
-                    if (engineIndex >= 0) {
-                        if (typoCorrection) TypoCorrector.onEngineCandidateSelected(holder.candidate.text)
-                        if (english && WordLearner.allowedFor(service.currentInputEditorInfo)) WordLearner.learn(holder.candidate.text)
-                        org.fcitx.fcitx5.android.data.RecentlyUsed.recordEmojiCandidate(holder.candidate.text)
-                        fcitx.launchOnReady { it.select(engineIndex) }
-                    } else if (engineIndex == -3) {
-                        // 滑行输入的备选词：直接上屏并清空当前 Rime 输入
-                        val word = holder.candidate.text
-                        val glideMode = GlideAlternates.mode
-                        GlideAlternates.current.firstOrNull { it.word == word }?.let { alt ->
-                            // 滑行猜错被改选：记住，下次同样的手势更偏向这个词
-                            if (glideMode != null) org.fcitx.fcitx5.android.input.keyboard.GlideLearner.onPicked(glideMode, alt.code, alt.word)
-                        }
-                        GlideAlternates.clear()
-                        primaryCorrectionWord = null
-                        TypoCorrector.clear()
-                        service.commitCandidate(word)
-                        fcitx.launchOnReady { it.reset() }
-                    } else if (engineIndex == -2) {
-                        commitCorrection(holder.candidate.text)
-                    } else if (engineIndex == -4) {
-                        // 学到的词 / 个人补全词条：整个替换正在打的词
-                        val word = holder.candidate.text
-                        WordLearner.learn(word)
-                        service.commitText(if ('\n' in word) word else "$word ")
-                        fcitx.launchOnReady { it.reset() }
-                    } else {
-                        // Gboard style correction from the system spell checker
-                        val word = holder.candidate.text
-                        service.commitText("$word ")
-                        fcitx.launchOnReady { it.reset() }
-                    }
+                    selectCandidate(engineIndex, holder.candidate.text)
                 }
                 holder.itemView.setOnLongClickListener {
                     val engineIndex = engineIdx.getOrElse(holder.idx) { holder.idx }
@@ -153,6 +123,39 @@ class HorizontalCandidateComponent :
                 holder.itemView.setOnLongClickListener(null)
                 super.onViewRecycled(holder)
             }
+        }
+    }
+
+    /** 首行和展开面板按同一份引擎索引处理点选。 */
+    fun selectCandidate(engineIndex: Int, word: String) {
+        if (engineIndex >= 0) {
+            if (typoCorrection) TypoCorrector.onEngineCandidateSelected(word)
+            if (english && WordLearner.allowedFor(service.currentInputEditorInfo)) WordLearner.learn(word)
+            org.fcitx.fcitx5.android.data.RecentlyUsed.recordEmojiCandidate(word)
+            fcitx.launchOnReady { it.select(engineIndex) }
+        } else if (engineIndex == -3) {
+            // 滑行输入的备选词：直接上屏并清空当前 Rime 输入
+            val glideMode = GlideAlternates.mode
+            GlideAlternates.current.firstOrNull { it.word == word }?.let { alt ->
+                // 滑行猜错被改选：记住，下次同样的手势更偏向这个词
+                if (glideMode != null) org.fcitx.fcitx5.android.input.keyboard.GlideLearner.onPicked(glideMode, alt.code, alt.word)
+            }
+            GlideAlternates.clear()
+            primaryCorrectionWord = null
+            TypoCorrector.clear()
+            service.commitCandidate(word)
+            fcitx.launchOnReady { it.reset() }
+        } else if (engineIndex == -2) {
+            commitCorrection(word)
+        } else if (engineIndex == -4) {
+            // 学到的词 / 个人补全词条：整个替换正在打的词
+            WordLearner.learn(word)
+            service.commitText(if ('\n' in word) word else "$word ")
+            fcitx.launchOnReady { it.reset() }
+        } else {
+            // Gboard style correction from the system spell checker
+            service.commitText("$word ")
+            fcitx.launchOnReady { it.reset() }
         }
     }
 
@@ -188,6 +191,11 @@ class HorizontalCandidateComponent :
     private var fetched = 0
     private var exhausted = false
     private var loading: Job? = null
+
+    fun expandedSource(shown: Int) = CandidatesPagingSource(
+        adapter.candidates, engineIdx, shown, fetched,
+        total = if (exhausted) fetched else lastEngineData?.total ?: 0
+    ) { from, limit -> fcitx.runOnReady { getCandidates(from, limit) } }
 
     private fun hasMore(): Boolean {
         val data = lastEngineData ?: return false
@@ -455,7 +463,7 @@ class HorizontalCandidateComponent :
                 if (c.text !in altWords) { merged.add(c); idx.add(i) }
             }
             engineIdx = idx.toIntArray()
-            show(merged.toTypedArray(), if (data.total < 0) -1 else data.total + altWords.size)
+            show(merged.toTypedArray())
             return
         }
         lastEngineData = data
@@ -486,12 +494,12 @@ class HorizontalCandidateComponent :
                     }
                 }
                 engineIdx = idx.toIntArray()
-                show(merged.toTypedArray(), if (data.total < 0) -1 else data.total + sugs.size)
+                show(merged.toTypedArray())
                 return
             }
         }
         if (!english) {
-            show(data.candidates, data.total)
+            show(data.candidates)
             return
         }
         // 英文键盘：学到的词与个人补全词条插在首选之后（像 Gboard 那样补全整个词）
@@ -512,10 +520,10 @@ class HorizontalCandidateComponent :
                 if (c.text.lowercase() !in compSet) { baseCands.add(c); baseIdx.add(i) }
             }
             engineIdx = baseIdx.toIntArray()
-            show(baseCands.toTypedArray(), if (data.total < 0) -1 else data.total + comps.size)
+            show(baseCands.toTypedArray())
         } else {
             data.candidates.forEachIndexed { i, c -> baseCands.add(c); baseIdx.add(i) }
-            show(data.candidates, data.total)
+            show(data.candidates)
         }
         val word = data.candidates.firstOrNull()?.text ?: return
         if (word.length < 2 || !word.all { it.isLetter() || it == '\'' }) return
@@ -530,18 +538,20 @@ class HorizontalCandidateComponent :
             sugs.forEach { merged.add(CandidateWord("", it, "")); idx.add(-1) }
             for (i in 1 until baseCands.size) { merged.add(baseCands[i]); idx.add(baseIdx[i]) }
             engineIdx = idx.toIntArray()
-            show(merged.toTypedArray(), if (data.total < 0) -1 else data.total + comps.size + sugs.size)
+            show(merged.toTypedArray())
         }
     }
 
-    private fun show(candidates: Array<CandidateWord>, total: Int) {
+    private fun show(candidates: Array<CandidateWord>) {
         // 候选换了，滑到一半的位置不再作数
         if (adapter.pickedIndex >= 0 || layoutManager.first != 0) slider.cancel()
         resetScroll()
         loading?.cancel()
         fetched = lastEngineData?.candidates?.size ?: 0
         exhausted = false
-        adapter.updateCandidates(candidates, total)
+        // 额外候选可能同时取代了原有项，总数只加合并后的净变化。
+        val total = lastEngineData?.total ?: 0
+        adapter.updateCandidates(candidates, if (total < 0) total else total + candidates.size - fetched)
         // 没有候选时不会走到布局
         if (candidates.isEmpty()) {
             refreshExpanded(0)

@@ -7,30 +7,38 @@ package org.fcitx.fcitx5.android.input.candidates.expanded
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import org.fcitx.fcitx5.android.core.CandidateWord
-import org.fcitx.fcitx5.android.daemon.FcitxConnection
-import timber.log.Timber
 
-class CandidatesPagingSource(val fcitx: FcitxConnection, val total: Int, val offset: Int) :
-    PagingSource<Int, CandidateWord>() {
+/** 首行和展开面板共用合并后的候选。分页键只记录已经从引擎读到了哪里。 */
+class CandidatesPagingSource(
+    private val words: Array<CandidateWord>,
+    private val indices: IntArray,
+    private val shown: Int,
+    private val fetched: Int,
+    private val total: Int,
+    private val fetch: suspend (Int, Int) -> Array<CandidateWord>
+) : PagingSource<Int, IndexedValue<CandidateWord>>() {
 
-    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, CandidateWord> {
-        // use candidate index for key, null means load from beginning (with offset)
-        val startIndex = params.key ?: offset
-        val pageSize = params.loadSize
-        Timber.d("getCandidates(offset=$startIndex, limit=$pageSize)")
-        val candidates = fcitx.runOnReady {
-            getCandidates(startIndex, pageSize)
+    private val injected = words.indices.filter { indices[it] < 0 }.mapTo(HashSet()) { words[it].text }
+
+    override suspend fun load(params: LoadParams<Int>): LoadResult.Page<Int, IndexedValue<CandidateWord>> {
+        val page = mutableListOf<IndexedValue<CandidateWord>>()
+        if (params.key == null) {
+            // 首行放不下的额外候选也要保留，负数索引标识对应的上屏操作。
+            for (i in shown until words.size) page.add(IndexedValue(indices[i], words[i]))
         }
-        val prevKey = if (startIndex >= pageSize) startIndex - pageSize else null
-        val nextKey = if (total > 0) {
-            if (startIndex + pageSize + 1 >= total) null else startIndex + pageSize
-        } else {
-            if (candidates.size < pageSize) null else startIndex + pageSize
+        val from = params.key ?: fetched
+        val limit = params.loadSize - page.size
+        if (total >= 0 && from >= total) return LoadResult.Page(page, null, null)
+        if (limit <= 0) return LoadResult.Page(page, null, from)
+
+        val more = fetch(from, limit)
+        more.forEachIndexed { i, word ->
+            if (word.text !in injected) page.add(IndexedValue(from + i, word))
         }
-        return LoadResult.Page(candidates.toList(), prevKey, nextKey)
+        val next = from + more.size
+        val hasMore = more.size == limit && (total < 0 || next < total)
+        return LoadResult.Page(page, null, next.takeIf { hasMore })
     }
 
-    // always reload from beginning
-    override fun getRefreshKey(state: PagingState<Int, CandidateWord>) = null
-
+    override fun getRefreshKey(state: PagingState<Int, IndexedValue<CandidateWord>>) = null
 }

@@ -37,7 +37,7 @@ abstract class GridPagingCandidateViewAdapter(theme: Theme) : PagingCandidateVie
     private val showPinyin = AppPrefs.getInstance().keyboard.candidateShowPinyin.getValue()
 
     fun measureWidth(position: Int): Float {
-        val candidate = getItem(position) ?: return 0f
+        val candidate = getItem(position)?.value ?: return 0f
         return measuredWidths[CandidateItemUi.visibleText(candidate, showPinyin)]
     }
 

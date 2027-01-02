@@ -27,7 +27,6 @@ import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
 import org.fcitx.fcitx5.android.input.broadcast.ReturnKeyDrawableComponent
 import org.fcitx.fcitx5.android.input.candidates.CandidateViewHolder
 import org.fcitx.fcitx5.android.input.candidates.expanded.CandidateTabActionsAdapter
-import org.fcitx.fcitx5.android.input.candidates.expanded.CandidatesPagingSource
 import org.fcitx.fcitx5.android.input.candidates.expanded.ExpandedCandidateLayout
 import org.fcitx.fcitx5.android.input.candidates.expanded.PagingCandidateViewAdapter
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateComponent
@@ -139,11 +138,7 @@ abstract class BaseExpandedCandidateWindow<T : BaseExpandedCandidateWindow<T>> :
                 enablePlaceholders = false
             ),
             pagingSourceFactory = {
-                CandidatesPagingSource(
-                    fcitx,
-                    total = horizontalCandidate.adapter.total,
-                    offset = adapter.offset
-                )
+                horizontalCandidate.expandedSource(adapter.offset)
             }
         )
     }
@@ -179,12 +174,10 @@ abstract class BaseExpandedCandidateWindow<T : BaseExpandedCandidateWindow<T>> :
 
     fun bindCandidateUiViewHolder(holder: CandidateViewHolder) {
         holder.itemView.setOnClickListener {
-            org.fcitx.fcitx5.android.input.keyboard.TypoCorrector.onEngineCandidateSelected(holder.candidate.text)
-            org.fcitx.fcitx5.android.data.RecentlyUsed.recordEmojiCandidate(holder.candidate.text)
-            fcitx.launchOnReady { it.select(holder.idx) }
+            horizontalCandidate.selectCandidate(holder.idx, holder.candidate.text)
         }
         holder.itemView.setOnLongClickListener {
-            inputView.showCandidateActionMenu(holder.idx, holder.candidate.text, holder.ui.root)
+            if (holder.idx >= 0) inputView.showCandidateActionMenu(holder.idx, holder.candidate.text, holder.ui.root)
             true
         }
     }
