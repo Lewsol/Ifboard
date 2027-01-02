@@ -1,5 +1,6 @@
 -- Ifboard: 自学习新词 + 个人补全词条（安卓与 Windows 共用）
 --
+-- · 中英文同码：完整英文和中文都有时，连续改选三次就交换首选语言。
 -- · 学习：上屏的英文 / 字母数字词（词典里没有的也算，比如 Ifboard）记进用户库 ifb_learn.userdb，
 --   打过两次以上，下次打出前几个字母就会出现在候选里（像 Gboard 那样补全）。
 --   这个库和 Rime 自己的用户词库一样走同步（sync/<设备>/ifb_learn.userdb.txt），所以各端互通。
@@ -205,7 +206,11 @@ local function lookup_learned(prefix, limit)
       out[#out + 1] = { text = g.best, total = g.total, exact = true }
     end
   end
-  table.sort(out, function(a, b) return a.total > b.total end)
+  -- 完整匹配保留一个位置，否则两个更常用的长词就会挤掉它，无法再改选。
+  table.sort(out, function(a, b)
+    if a.exact ~= b.exact then return a.exact end
+    return a.total > b.total
+  end)
   while #out > limit do table.remove(out) end
   return out
 end
@@ -337,6 +342,38 @@ local function is_full_chinese(cand, e)
   return cand._end == e and has_hanzi(cand.text)
 end
 
+-- 同一方案、同一串编码，连续改选三次才换首选。只记首选语言和连续改选次数，
+-- 放在 LevelDB 的元数据区，不让它混入英文前缀查询或学词列表。
+local SWITCH_AFTER = 3
+local function read_choice(schema, code)
+  local key = "\1/ifb_choice/" .. (schema or "") .. "/" .. code
+  local value = M.db and M.db:fetch(key) or ""
+  local lang, count = value:match("^([ce])(%d+)$")
+  return { key = key, code = code, lang = lang, count = tonumber(count) or 0 }
+end
+
+local function record_choice(ctx, choice, text)
+  if not choice or not choice.lang or not M.db or ctx.input ~= choice.code then return end
+  local seg = ctx.composition:back()
+  if not seg or seg.start ~= 0 or seg._end ~= #choice.code then return end
+  local cand = seg:get_selected_candidate()
+  if not cand or cand.text ~= text or cand._end ~= seg._end then return end
+  local lang
+  if string.lower(text) == choice.code then
+    lang = "e"
+  elseif cand.type ~= "ifb_learn" and has_hanzi(text) then
+    lang = "c"
+  else
+    return
+  end
+  if lang == choice.lang and choice.count == 0 then return end
+  local count = lang == choice.lang and 0 or choice.count + 1
+  if count >= SWITCH_AFTER then
+    choice.lang, count = lang, 0
+  end
+  M.db:update(choice.key, choice.lang .. count)
+end
+
 local function filter(input, env)
   local ctx = env.engine.context
   local code = ctx.input or ""
@@ -348,6 +385,7 @@ local function filter(input, env)
   local ambiguous = false
   local seen = {}
   local plain = false     -- 整串是一个分段，没有选过字
+  env.choice = nil
 
   if code ~= "" then reload_block(false) end
   if seg then s, e = seg.start, seg._end end
@@ -379,6 +417,21 @@ local function filter(input, env)
     end
   end
 
+  local choice
+  local learned_exact = exact ~= nil
+  if plain and #code >= MIN_PREFIX and code:match("^%l+$") and not is_blocked(code) then
+    choice = read_choice(schema_id, code)
+  end
+  -- 老版本没有分编码的记录，先参考中文词的历史上屏次数；有新记录后只看本编码。
+  local function chinese_first(cand, default_chinese)
+    if not choice then return default_chinese end
+    if not choice.lang then
+      choice.lang = (default_chinese or commit_count(cand) >= SWITCH_AFTER) and "c" or "e"
+    end
+    env.choice = choice
+    return choice.lang == "c"
+  end
+
   local function emit(list)
     for _, t in ipairs(list) do yield(Candidate("ifb_learn", s, e, t, "")) end
   end
@@ -395,7 +448,7 @@ local function filter(input, env)
     held, since = {}, 0
   end
 
-  local first = true
+  local first, starts_chinese = true, false
   local function put(cand)
     if #held > 0 and (since >= EMOJI_AFTER or cand._end < held[1]._end) then release() end
     if is_emoji(cand) and not first then
@@ -405,21 +458,27 @@ local function filter(input, env)
     end
     if first then
       first = false
+      starts_chinese = is_full_chinese(cand, e)
       -- 学到的词放哪儿：
-      --   首选是能盖住整串的中文 → 排在它后面（除非已经完整打出了这个词）；
+      --   首选是能盖住整串的中文 → 完整英文按改选习惯排序，补全仍在中文后面；
       --   首选就是完整打出的英文词 → 排在它后面；
       --   首选只是词典里的英文补全（ipho → iPhone 18 Pro）→ 自己常打的排最前
-      if exact and not (ambiguous and is_full_chinese(cand, e)) then
+      if exact and not (starts_chinese and chinese_first(cand, ambiguous)) then
         emit({ exact })
         exact = nil
       end
-      if learned and not is_full_chinese(cand, e) and string.lower(cand.text) ~= lowcode then
+      if learned and not starts_chinese and string.lower(cand.text) ~= lowcode then
         emit(learned)
         learned = nil
       end
       yield(cand)
       emit_comps()
     else
+      -- 中文原本就在前面时，等词典真的给出同码英文再记改选，不用提前取整页。
+      if choice and not env.choice and starts_chinese and cand._end == e and string.lower(cand.text) == code then
+        choice.lang = choice.lang or "c"
+        env.choice = choice
+      end
       yield(cand)
     end
     if #held > 0 then since = since + 1 end
@@ -441,7 +500,7 @@ local function filter(input, env)
 
   local function take(cand)
     local text = cand.text
-    if seen[text] then return end
+    if seen[text] or (learned_exact and string.lower(text) == lowcode) then return end
     if next(M.blocked) then
       if is_forgotten(text, lowcode) then return end
       -- 词忘掉了，跟着它出来的表情也不留
@@ -459,17 +518,26 @@ local function filter(input, env)
     put(cand)
   end
 
-  -- 双拼里奇数个字母的串（there、total）本来就凑不成整字，打全的常用英文词排到生僻组合前面；
-  -- 自己打过几次的中文（commit_count）仍然优先
-  if plain and not exact and #code >= 5 and #code % 2 == 1 and is_double_pinyin(schema_id)
-      and (word_rank(lowcode) or 0) >= EXACT_EN then
-    local head, at = {}, nil
+  -- 词典里的完整英文也遵循同一偏好。只在首项是英文或需要前移英文时预读，
+  -- 最多找十项，不把部分匹配的中文、英文补全当作竞争项。
+  if choice and not exact then
+    local common = #code >= 5 and #code % 2 == 1 and is_double_pinyin(schema_id)
+        and (word_rank(lowcode) or 0) >= EXACT_EN
+    local head, cn, en = {}, nil, nil
     for cand in input:iter() do
       head[#head + 1] = cand
-      if string.lower(cand.text) == lowcode then at = #head; break end
-      if #head >= 10 or (#head == 1 and commit_count(cand) >= 3) then break end
+      if not en and cand._end == e and string.lower(cand.text) == code then en = #head end
+      if not cn and is_full_chinese(cand, e) and not is_forgotten(cand.text, code) then cn = #head end
+      if (cn and en) or #head >= 10 then break end
+      if #head == 1 then
+        local promote_english = cn and (common or choice.lang == "e")
+        if not en and not promote_english then break end
+      end
     end
-    if at and at > 1 then table.insert(head, 1, table.remove(head, at)) end
+    if cn and en then
+      local at = chinese_first(head[cn], cn == 1 and not common) and cn or en
+      if at > 1 then table.insert(head, 1, table.remove(head, at)) end
+    end
     for _, cand in ipairs(head) do take(cand) end
   end
   for cand in input:iter() do take(cand) end
@@ -548,9 +616,14 @@ function M.on_delete_first(ctx)
 end
 
 -- 过滤器（后于词典创建）挂这个：重新出一遍候选
-local function on_delete_last(ctx)
+local function on_delete_last(env, ctx)
   if not M.delete_handled then return end
   M.delete_handled = false
+  local choice = env.choice
+  if choice and M.blocked[choice.code] and M.db then
+    M.db:erase(choice.key)
+    env.choice = nil
+  end
   ctx:refresh_non_confirmed_composition()
 end
 
@@ -561,6 +634,7 @@ local function on_commit(env, ctx)
   -- 整段上屏的英文 / 字母数字词
   local word = string.match(text, "^%s*(%a[%w'%-_]*)%s*$")
   if word then M.learn(word, schema) end
+  record_choice(ctx, env.choice, text)
 end
 
 local function init(env)
@@ -573,7 +647,7 @@ local function init(env)
     pcall(on_commit, env, ctx)
   end)
   env.ifb_del = env.engine.context.delete_notifier:connect(function(ctx)
-    pcall(on_delete_last, ctx)
+    pcall(on_delete_last, env, ctx)
   end)
 end
 
