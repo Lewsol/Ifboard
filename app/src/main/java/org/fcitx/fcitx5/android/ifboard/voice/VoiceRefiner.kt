@@ -13,6 +13,7 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
 import org.fcitx.fcitx5.android.ifboard.ai.AiEndpoint
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 import timber.log.Timber
 
 /** 说完一句后 AI 做什么 */
@@ -96,14 +97,24 @@ internal object VoiceRefiner {
     fun planShort(ctx: Context): String =
         if (activeAi(ctx) == VoiceAi.Off) "离线" else AiEndpoint.shortName(AiEndpoint.url(ctx))
 
+    private var hotwordRevision = -1L
+    private var loadedWords: String? = null
+
     fun load(ctx: Context) {
-        if (recognizer != null || !preciseEnabled(ctx) || !roomy(ctx)) return
+        if (!preciseReady(ctx)) return
         synchronized(lock) {
-            if (recognizer != null) return
+            val enabled = PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean(VoiceHotwords.PREF, true)
+            val revision = if (enabled) WordLearner.personalRevision else -1L
+            if (recognizer != null && revision == hotwordRevision) return
             val f = PreciseVoiceModel.files(ctx) ?: return
             val t0 = System.currentTimeMillis()
-            val words = if (PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean(VoiceHotwords.PREF, true))
-                VoiceHotwords.prepare(ctx, f) else null
+            val words = if (enabled) VoiceHotwords.prepare(ctx, f) else null
+            val text = words?.first?.readText()
+            hotwordRevision = revision
+            // 只有实际的热词表变化了才重新加载几百 MB 的识别器。
+            if (recognizer != null && text == loadedWords) return
+            release()
+            loadedWords = text
             recognizer = OfflineRecognizer(null, OfflineRecognizerConfig().apply {
                 featConfig = FeatureConfig().apply { sampleRate = OfflineAsr.SAMPLE_RATE; featureDim = 80 }
                 modelConfig = OfflineModelConfig().apply {
@@ -134,6 +145,7 @@ internal object VoiceRefiner {
     fun release() = synchronized(lock) {
         runCatching { recognizer?.release() }
         recognizer = null
+        loadedWords = null
     }
 
     /** 整句重听一遍；没装模型或出错时返回 null */
@@ -145,7 +157,7 @@ internal object VoiceRefiner {
                 try {
                     s.acceptWaveform(samples, OfflineAsr.SAMPLE_RATE)
                     r.decode(s)
-                    r.getResult(s).text
+                    VoiceHotwords.restoreNames(r.getResult(s).text, loadedWords)
                 } finally {
                     s.release()
                 }

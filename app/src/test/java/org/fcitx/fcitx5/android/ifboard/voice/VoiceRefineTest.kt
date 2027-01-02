@@ -27,6 +27,17 @@ class VoiceRefineTest {
     }
 
     @Test
+    fun restoresEnglishNamesOnlyFromActiveHotwords() {
+        val words = "中 国\nIfboard\niPhone\nGitHub\ncannot\n"
+        assertEquals("I use Ifboard every day. 我用iPhone和GitHub。",
+            VoiceHotwords.restoreNames("I use if board every day. 我用iphone和git hub。", words))
+        val unchanged = "if boards, if, board. if\nboard ifboard.io foo@ifboard.com a/ifboard ifboard2 can not"
+        assertEquals(unchanged, VoiceHotwords.restoreNames(unchanged, words))
+        assertEquals("if board", VoiceHotwords.restoreNames("if board", null))
+        assertEquals("if board", VoiceHotwords.restoreNames("if board", "OtherName\n"))
+    }
+
+    @Test
     fun vocabFromSentencePieceModel() {
         fun piece(s: String, score: Float, extra: Boolean): ByteArray {
             val t = s.toByteArray()

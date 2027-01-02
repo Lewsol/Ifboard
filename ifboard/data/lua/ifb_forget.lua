@@ -5,7 +5,11 @@ local mixed = require("ifb_mixed")
 local context = require("ifb_context")
 
 local function init(env)
-  env.conn = env.engine.context.delete_notifier:connect(function(ctx) core.on_delete_first(ctx) end)
+  env.conn = env.engine.context.delete_notifier:connect(function(ctx)
+    local clear_only = env.clear_only
+    env.clear_only = nil
+    core.on_delete_first(ctx, clear_only)
+  end)
   context.init(env)
 end
 
@@ -15,10 +19,20 @@ local function func(key, env)
   local n = key.keycode - BASE
   if n >= 0 and n < 16 * STEP then
     if key:release() then return 1 end
+    env.clear_only = nil
     local op, arg = math.floor(n / STEP), n % STEP
-    -- 符号页的数字只能续写型号，不能把普通拼音当成按序号选字。
     if op == 7 then
-      mixed.push(env, key, arg)
+      if arg == 256 then
+        -- 安卓刚修改了个人词库，立即刷新当前候选。
+        core.refresh()
+        env.engine.context:refresh_non_confirmed_composition()
+      elseif arg == 257 then
+        -- 只让下一次删除交给 Rime 清词频，不把普通词加入屏蔽表。
+        env.clear_only = true
+      else
+        -- 符号页的数字只能续写型号，不能把普通拼音当成按序号选字。
+        mixed.push(env, key, arg)
+      end
     elseif op == 0 then
       if arg == 256 then env.extra = ""
       elseif arg < 256 and env.extra and #env.extra < 512 then env.extra = env.extra .. string.char(arg)
@@ -39,6 +53,7 @@ local function func(key, env)
     return 1
   end
   env.extra = nil
+  if not key:release() then env.clear_only = nil end
   context.before_key(env)
   if mixed.push(env, key) then return 1 end
   return 2

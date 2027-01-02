@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="学到的词"
-        Width="540" Height="600"
-        MinWidth="440" MinHeight="420"
+        Width="620" Height="600"
+        MinWidth="490" MinHeight="420"
         WindowStartupLocation="CenterOwner"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
@@ -35,7 +35,7 @@
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,4,0,0">
                 <Button x:Name="RefreshBtn" Style="{StaticResource GhostButtonStyle}" Content="刷新" Margin="0,0,8,0" Click="Refresh_Click" />
-                <Button x:Name="ClearAllBtn" Style="{StaticResource DangerButtonStyle}" Content="全部清除" Visibility="Collapsed" Click="ClearAll_Click" />
+                <Button x:Name="ClearAllBtn" Style="{StaticResource DangerButtonStyle}" Content="清除全部英文记录" Visibility="Collapsed" Click="ClearAll_Click" />
             </StackPanel>
         </Grid>
 
@@ -47,7 +47,7 @@
                 <RadioButton x:Name="TabEnglishRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="LearnedLang"
                              Content="英文" Checked="LangTab_Checked" />
                 <RadioButton x:Name="TabForgottenRadio" Style="{StaticResource SegmentRadioStyle}" GroupName="LearnedLang"
-                             Content="已忘记" Checked="LangTab_Checked" />
+                             Content="已屏蔽" Checked="LangTab_Checked" />
             </UniformGrid>
         </Border>
 
@@ -97,14 +97,18 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
-                                    <TextBlock Text="{Binding Word}" FontSize="14.5" FontWeight="SemiBold"
+                                    <TextBlock Text="{Binding Word}" ToolTip="{Binding Word}" FontSize="14.5" FontWeight="SemiBold"
                                                Foreground="{DynamicResource WpTextBrush}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding Detail}" Visibility="{Binding DetailVisibility}" FontSize="12" Foreground="{DynamicResource WpMutedBrush}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding Detail}" Visibility="{Binding LearnedVisibility}" FontSize="12" Foreground="{DynamicResource WpMutedBrush}" Margin="0,2,0,0" />
                                 </StackPanel>
-                                <Button Grid.Column="1" Style="{StaticResource TextButtonStyle}" Content="删除"
-                                        Foreground="{DynamicResource WpErrorBrush}" VerticalAlignment="Center"
-                                        Visibility="{Binding DeleteVisibility}"
-                                        Tag="{Binding Word}" Click="DeleteWord_Click" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                                            Visibility="{Binding LearnedVisibility}">
+                                    <Button Style="{StaticResource TextButtonStyle}" Content="清除学习记录"
+                                            Tag="{Binding Word}" Click="ClearWord_Click" />
+                                    <Button Style="{StaticResource TextButtonStyle}" Content="不再推荐" Margin="8,0,0,0"
+                                            Foreground="{DynamicResource WpErrorBrush}" ToolTip="不再推荐这个词，可在「已屏蔽」页恢复"
+                                            Tag="{Binding Word}" Click="BlockWord_Click" />
+                                </StackPanel>
                                 <Button Grid.Column="1" Style="{StaticResource TextButtonStyle}" Content="恢复"
                                         VerticalAlignment="Center" Visibility="{Binding RestoreVisibility}"
                                         Tag="{Binding Word}" Click="RestoreWord_Click" />

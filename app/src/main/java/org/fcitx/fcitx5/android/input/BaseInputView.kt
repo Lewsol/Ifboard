@@ -28,6 +28,8 @@ import org.fcitx.fcitx5.android.ifboard.CompletionsStore
 import org.fcitx.fcitx5.android.ifboard.IfboardSync
 import org.fcitx.fcitx5.android.ifboard.WordLearner
 import org.fcitx.fcitx5.android.input.candidates.CandidateCommand
+import org.fcitx.fcitx5.android.input.keyboard.KeyboardCatalog
+import org.fcitx.fcitx5.android.ifboard.predict.NextWords
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.data.InputFeedbacks
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
@@ -95,8 +97,10 @@ abstract class BaseInputView(
             val ime = fcitx.runImmediately { inputMethodEntryCached }
             val rime = ime.uniqueName == "rime" && WordLearner.allowedFor(editor) &&
                 position >= 0 && text.isNotEmpty() && text.none { it.isISOControl() }
+            val canBlock = (rime || KeyboardCatalog.isEnglish(ime.uniqueName)) && WordLearner.allowedFor(editor) &&
+                text.codePointCount(0, text.length) > 1 && text.none { it.isISOControl() } && !text.trimStart().startsWith('#')
             val actions = if (idx >= 0) fcitx.runOnReady { getCandidateActions(idx) } else emptyArray()
-            if ((!rime && actions.isEmpty()) || !view.isAttachedToWindow) return@launch
+            if ((!rime && !canBlock && actions.isEmpty()) || !view.isAttachedToWindow) return@launch
             val preedit = fcitx.runImmediately { clientPreeditCached to inputPanelCached.preedit }
             fun current() = editor === service.currentInputEditorInfo && view.isAttachedToWindow &&
                 fcitx.runImmediately { ime == inputMethodEntryCached && preedit == (clientPreeditCached to inputPanelCached.preedit) }
@@ -166,8 +170,37 @@ abstract class BaseInputView(
                     }
                     menu.item("此编码下不再显示") { adjust(CandidateCommand.Hide) }
                 }
+                if (canBlock) menu.item("不再推荐这个词") {
+                    if (!current()) return@item null
+                    service.lifecycleScope.launch {
+                        val saved = withContext(Dispatchers.IO) {
+                            runCatching { WordLearner.blockWords(WordLearner.rimeDir(context), listOf(text)) > 0 }
+                                .getOrDefault(false)
+                        }
+                        if (!saved) {
+                            Toast.makeText(context, "未能保存屏蔽设置", Toast.LENGTH_SHORT).show()
+                        } else {
+                            IfboardSync.requestLightPush(context)
+                            if (current()) {
+                                if (rime) service.postFcitxJob { CandidateCommand.refreshWords(this) }
+                                if (!rime || idx < 0) onOrderChanged?.invoke()
+                            }
+                        }
+                    }
+                }
                 actions.forEach { action ->
-                    menu.item(action.text) {
+                    if (ime.uniqueName == "rime" && action.id == 0) {
+                        // 英文和短语的旧「忘记」会直接屏蔽，不能拿它当作清除词频。
+                        if (rime && text.any { Character.isIdeographic(it.code) }) menu.item("清除学习记录") {
+                            if (!current()) return@item null
+                            service.postFcitxJob {
+                                if (ime != inputMethodEntryCached) return@postFcitxJob
+                                if (!paged && getCandidates(idx, 1).firstOrNull()?.text != text) return@postFcitxJob
+                                CandidateCommand.clearFrequency(this, idx)
+                                NextWords.clearWord(context, text)
+                            }
+                        }
+                    } else menu.item(action.text) {
                         if (current()) triggerCandidateAction(idx, action.id)
                     }
                 }

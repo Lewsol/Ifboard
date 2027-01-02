@@ -9,6 +9,15 @@ import org.fcitx.fcitx5.android.core.KeySym
 internal enum class CandidateCommand(private val op: Int) {
     Pin(1), Reset(2), Up(3), Down(4), Hide(5), Phrase(6);
 
+    companion object {
+        // op 7 的 0..9 留给混输。清除只作用于紧跟的原生删除通知。
+        suspend fun refreshWords(api: FcitxAPI) = api.sendKey(KeySym(0x0F170100), KeyStates.Virtual)
+        suspend fun clearFrequency(api: FcitxAPI, index: Int) {
+            api.sendKey(KeySym(0x0F170101), KeyStates.Virtual)
+            api.triggerCandidateAction(index, 0)
+        }
+    }
+
     suspend fun send(api: FcitxAPI, index: Int, extra: String? = null, paged: Boolean = false) {
         if (index !in 0..65535) return
         suspend fun sendKey(value: Int) = api.sendKey(KeySym(0x0F100000 + value), KeyStates.Virtual)

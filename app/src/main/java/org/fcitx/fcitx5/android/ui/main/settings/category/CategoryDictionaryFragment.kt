@@ -150,7 +150,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             predictLearn = switch(NextWords.PREF_LEARN, "跟着我的习惯", "先出你打过的词，和「学到的词」是同一份；两个词连着打过两次，下次也排在前面。关掉就只用自带的数据", true) {
                 NextWords.reloadHabits(ctx)
             }.also { addPreference(it) }
-            predictHidden = addKeyedPreference("ifb_predict_hidden", "不再显示的词") { editPredictHidden() }
+            predictHidden = addKeyedPreference("ifb_predict_hidden", "已隐藏的接法和联想词") { editPredictHidden() }
             predictClear = addKeyedPreference("ifb_predict_clear", "清空联想记录") { clearPredict() }
             // 没打开时一开始就收着，不然进页面会弹一下再收回去
             showPredict(NextWords.enabled(ctx))
@@ -177,7 +177,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
             addKeyedPreference(
                 key = "ifb_dict_learned_words",
                 title = "学到的词",
-                summary = "查看或删除，删除会同步到其他设备"
+                summary = "清除学习记录、屏蔽或恢复推荐，随词库和设置同步"
             ) {
                 ctx.startActivity(android.content.Intent(ctx, org.fcitx.fcitx5.android.ifboard.LearnedWordsActivity::class.java))
             }
@@ -674,7 +674,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
         val app = ctx.applicationContext
         lifecycleScope.launch {
             val (hidden, learned) = withContext(Dispatchers.IO) { NextWords.hidden(app).size to NextWords.learnedCount(app) }
-            predictHidden?.summary = if (hidden == 0) "长按联想出来的词，可以让它以后不再出现" else "$hidden 个，点按可以放回来"
+            predictHidden?.summary = if (hidden == 0) "长按联想词可忘掉这个接法，不影响其他用法" else "$hidden 个，点按可以放回来"
             predictClear?.summary = if (learned == 0) "还没有记录" else "记了 $learned 条，点按清空"
             predictClear?.isEnabled = learned > 0
         }
@@ -712,7 +712,7 @@ class CategoryDictionaryFragment : CategoryPreferenceFragment() {
         val ctx = requireContext()
         AlertDialog.Builder(ctx)
             .setTitle("清空联想记录？")
-            .setMessage("只忘掉你常接着打的词，打字学到的词和不再显示的词都不受影响。")
+            .setMessage("只清除这台设备的联想学习记录。个人词库、已隐藏的接法和屏蔽设置会保留。")
             .setPositiveButton("清空") { _, _ ->
                 NextWords.clearLearned(ctx)
                 renderPredict()

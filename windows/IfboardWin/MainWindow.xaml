@@ -367,7 +367,7 @@
                                     <theme:SettingRow Title="常用语" Hint="邮箱、常用地址等，打到前 4 个字母就会出现在候选里；也可以写「缩写 = 内容」。和手机共用，保存即生效并马上同步。" Keywords="常用语 个人补全词条 补全词条 补全 邮箱 自学习 个人词条 completions ifb_completions">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="编辑" Click="EditCompletions_Click" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="学到的词" Hint="查看或删除自动学到的中文和英文词，也可以恢复忘记过的词；改动会同步到其他设备。" Keywords="学到的词 自学习 新词 屏蔽 删除 清除 learned block 中文 英文">
+                                    <theme:SettingRow Title="学到的词" Hint="管理个人词库，清除中英文学习记录，屏蔽或恢复推荐。改动会随词库与设置同步。" Keywords="学到的词 个人词库 自学习 新词 屏蔽 删除 清除 learned block 中文 英文">
                                         <Button Style="{StaticResource GhostButtonStyle}" Content="管理" Click="ManageLearnedWords_Click" />
                                     </theme:SettingRow>
                                 </StackPanel>
@@ -514,7 +514,7 @@
                                     <theme:SettingRow Title="打开方案选单" Hint="用 F4 时，Ctrl+` 也能打开。" Keywords="快捷键 方案 菜单 F4">
                                         <theme:HotkeyBox ActionId="ime.menu" />
                                     </theme:SettingRow>
-                                    <theme:SettingRow Title="忘记候选词" Hint="选中不想要的词按下：打过的词先清掉学习记录，再按一次就不再出现。Ctrl+Delete 一直能用。误删了可以到「词库与联想 → 学到的词 → 已忘记」恢复。" Keywords="快捷键 忘记 删除 候选 词汇 屏蔽 不再出现 delete">
+                                    <theme:SettingRow Title="忘记候选词" Hint="按 Ctrl+Delete 屏蔽候选词。学过的中文词先清除学习记录，单字不屏蔽。可在「词库与联想 → 学到的词 → 已屏蔽」恢复。" Keywords="快捷键 忘记 删除 候选 词汇 屏蔽 不再出现 delete">
                                         <theme:HotkeyBox ActionId="ime.forget" />
                                     </theme:SettingRow>
                                 </StackPanel>

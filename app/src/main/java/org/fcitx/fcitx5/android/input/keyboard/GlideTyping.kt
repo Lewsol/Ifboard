@@ -11,6 +11,7 @@
 package org.fcitx.fcitx5.android.input.keyboard
 
 import android.content.Context
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 import timber.log.Timber
 import java.io.BufferedReader
 import java.io.File
@@ -85,7 +86,11 @@ object GlideTyping {
     ) {
         /** 个人习惯加分（与 freq 同单位，按词 id 对齐）；null 表示没有 */
         @Volatile @JvmField var user: FloatArray? = null
-        fun prior(id: Int): Float = freq[id] + (user?.get(id) ?: 0f)
+        fun prior(id: Int): Float {
+            if (!personalAllowed) return freq[id]
+            val boost = if (validSyllables == null) 0f else WordLearner.chineseBoost(outputs[id])
+            return freq[id] + (user?.get(id) ?: 0f) + boost
+        }
     }
 
     /** scoring weights of the fine pass; tuned offline with GlideBenchmarkTest */
@@ -138,6 +143,24 @@ object GlideTyping {
 
     @Volatile
     private var english: Dict? = null
+    @Volatile internal var personalAllowed = true
+
+    // 个人英文单独建小表，补充大词典缺少的词。滑行和逐键纠错都按这份词频及写法打分。
+    @Volatile private var letters: Pair<Long, Dict?>? = null
+    internal fun personalEnglish(): Dict? {
+        if (!personalAllowed) return null
+        val revision = WordLearner.personalRevision
+        letters?.let { if (it.first == revision) return it.second }
+        val words = WordLearner.letterWords().toList()
+        val dict = if (words.isEmpty()) null else buildDict(
+            Array(words.size) { words[it].key }, Array(words.size) { words[it].word },
+            FloatArray(words.size) { 10.5f + 0.35f * min(words[it].count, 8) },
+            HashMap<String, Int>(words.size).apply { words.forEachIndexed { i, c -> put(c.key, i) } }
+        )
+        letters = revision to dict
+        return dict
+    }
+
     private val extraLangDicts = ConcurrentHashMap<String, Dict>()
     private val extraLangLoading = ConcurrentHashMap.newKeySet<String>()
     private val loading = HashSet<Mode>()
@@ -300,7 +323,28 @@ object GlideTyping {
                 }
             }.onFailure { Timber.w(it, "glide user file") }
             rebuildExtraLocked()
+            appliedClears = emptyMap()
             userLoaded = true
+        }
+    }
+
+    // 英文滑行私有统计随词的清除版本失效；屏蔽只影响推荐，解封后仍可用。
+    private fun storedKey(mode: Mode, code: String): String {
+        val version = if (mode == Mode.English) WordLearner.clearVersion(code) else 0L
+        return if (version == 0L) code else "$code~$version"
+    }
+
+    @Volatile private var appliedClears: Map<String, Long> = emptyMap()
+    private fun refreshClears() {
+        val clears = WordLearner.clears
+        if (appliedClears === clears) return
+        synchronized(userBoost) {
+            fun stale(key: String) = storedKey(Mode.English, key.substringBefore('~')) != key
+            userWords[Mode.English]?.keys?.removeAll(::stale)
+            userBoost[Mode.English]?.keys?.removeAll(::stale)
+            rebuildExtraLocked()
+            applyUser(Mode.English)
+            appliedClears = clears
         }
     }
 
@@ -308,14 +352,14 @@ object GlideTyping {
         extraDicts = userWords.mapNotNull { (m, words) ->
             val list = words.entries.filter { it.value.count >= WORD_MIN_COUNT }
             if (list.isEmpty()) null else m to buildDict(
-                Array(list.size) { list[it].key }, Array(list.size) { list[it].value.word },
+                Array(list.size) { list[it].key.substringBefore('~') }, Array(list.size) { list[it].value.word },
                 FloatArray(list.size) { 10.5f + 0.35f * min(list[it].value.count, 8) }
             )
         }.toMap()
     }
 
     private fun applyUser(mode: Mode) {
-        val map = synchronized(userBoost) { userBoost[mode]?.toMap() }
+        val map = synchronized(userBoost) { userBoost[mode]?.mapKeys { it.key.substringBefore('~') } }
         for (d in listOfNotNull(dictFor(mode), extraDicts[mode])) {
             if (map.isNullOrEmpty()) { d.user = null; continue }
             val arr = FloatArray(d.codes.size)
@@ -416,9 +460,12 @@ object GlideTyping {
 
     internal fun learnMissed(g: GlideLearner.Gesture, code: String, word: String) {
         val mode = g.mode
+        if (WordLearner.isBlocked(word.ifEmpty { code })) return
+        if (mode == Mode.English) refreshClears()
+        val key = storedKey(mode, code)
         val known = dictFor(mode)?.let { d -> d.codeToIdx?.containsKey(code) ?: d.codes.contains(code) } == true
         if (!known && word.isNotEmpty()) synchronized(userBoost) {
-            val e = userWords.getOrPut(mode) { LinkedHashMap() }.getOrPut(code) { UserWord(word, 0) }
+            val e = userWords.getOrPut(mode) { LinkedHashMap() }.getOrPut(key) { UserWord(word, 0) }
             e.word = word
             e.count = max(e.count + 1, WORD_MIN_COUNT)
             rebuildExtraLocked()
@@ -430,23 +477,26 @@ object GlideTyping {
         val need = if (top == null) 0f else (top.score - mine) / w + USER_LEAD
         synchronized(userBoost) {
             val m = userBoost.getOrPut(mode) { HashMap() }
-            m[code] = ((m[code] ?: 0f) + max(USER_STEP, need)).coerceAtMost(USER_MAX)
+            m[key] = ((m[key] ?: 0f) + max(USER_STEP, need)).coerceAtMost(USER_MAX)
         }
     }
 
     /** 点打出来的词。返回真表示攒够了，该让它生效并存盘 */
     internal fun noteTyped(mode: Mode, code: String, word: String): Boolean {
+        if (WordLearner.isBlocked(word.ifEmpty { code })) return false
+        if (mode == Mode.English) refreshClears()
+        val key = storedKey(mode, code)
         val d = dictFor(mode) ?: return false
         val known = d.codeToIdx?.containsKey(code) ?: englishCodes(d).contains(code)
         return synchronized(userBoost) {
             if (known) {
                 val m = userBoost.getOrPut(mode) { HashMap() }
-                val v = m[code] ?: 0f
-                if (v < TYPED_MAX) m[code] = min(v + TYPED_STEP, TYPED_MAX)
+                val v = m[key] ?: 0f
+                if (v < TYPED_MAX) m[key] = min(v + TYPED_STEP, TYPED_MAX)
             } else {
                 val fine = if (mode == Mode.English) code.length in 3..16 else word.length in 2..4 && word.all { it in '\u4e00'..'\u9fff' }
                 if (!fine) return false
-                val e = userWords.getOrPut(mode) { LinkedHashMap() }.getOrPut(code) { UserWord(word, 0) }
+                val e = userWords.getOrPut(mode) { LinkedHashMap() }.getOrPut(key) { UserWord(word, 0) }
                 e.word = word
                 e.count++
                 if (e.count == WORD_MIN_COUNT) rebuildExtraLocked()
@@ -959,12 +1009,18 @@ object GlideTyping {
             Mode.Flypy -> flypyDict
             Mode.English -> english
         } ?: return emptyList()
+        if (mode == Mode.English) refreshClears()
         val main = decodeWithDict(xy, n, g, dict, mode, limit)
-        val extra = extraDicts[mode] ?: return main
-        val mine = decodeWithDict(xy, n, g, extra, mode, limit)
-        if (mine.isEmpty()) return main
-        // 同一个编码留有字的那个（「按拐点读出的编码」没有字）
-        return (mine + main.filter { m -> mine.none { it.code == m.code } }).sortedByDescending { it.score }.take(limit)
+        if (!personalAllowed) return main
+        val extra = extraDicts[mode]?.let { decodeWithDict(xy, n, g, it, mode, limit) }.orEmpty()
+        val personal = if (mode == Mode.English)
+            personalEnglish()?.let { decodeWithDict(xy, n, g, it, mode, limit) }.orEmpty() else emptyList()
+        if (extra.isEmpty() && personal.isEmpty()) return main
+        // 同一编码仅保留最高分；拼音优先保留真的有字的条目。
+        val merged = (main + extra + personal).sortedByDescending { it.score }
+        val literal = merged.firstOrNull { it.output.isEmpty() }
+        return merged.filterNot { it === literal && merged.any { w -> w.code == it.code && w.output.isNotEmpty() } }
+            .distinctBy { it.code }.take(limit)
     }
 
     /** 多语言拉丁词典滑行解码（复用到 a..z 折叠编码，输出带变音的原词） */
@@ -1065,6 +1121,8 @@ object GlideTyping {
         val obsTurns = if (turnRules && (w.turnCount > 0f || w.turnPos > 0f)) observedTurnKeys(pts, n, g, h) else null
 
         // Pass 2: high-precision Banded DTW + Full trace coverage + Monotonic key alignment
+        val personal = if (mode == Mode.English && (dict === english || dict === extraDicts[mode]))
+            personalEnglish() else null
         val fineHeap = PriorityQueue<Result>(limit + 1, compareBy { it.score })
         val freqW = when (mode) {
             Mode.Flypy -> w.freqFlypy
@@ -1072,6 +1130,9 @@ object GlideTyping {
             Mode.English -> w.freqEnglish
         }
         for (c in coarseHeap) {
+            val own = personal?.codeToIdx?.get(dict.codes[c.id])
+            val output = if (personal != null && own != null) personal.outputs[own] else dict.outputs[c.id]
+            if (WordLearner.isBlocked(output)) continue
             val ideal = c.ideal
             val L = ideal.keys.size
             val dtwLoc = bandedDtw(gs, ideal.us, dpCur, dpNext)
@@ -1135,9 +1196,9 @@ object GlideTyping {
                 w.end * c.endPen - w.len * lenMis * lenMis - chordDev - repeatPen + freqW * dict.prior(c.id) - turnPen -
                 w.free * freeKeys
 
-            if (fineHeap.size < limit) fineHeap.add(Result(rawCode, dict.outputs[c.id], score))
+            if (fineHeap.size < limit) fineHeap.add(Result(rawCode, output, score))
             else if (score > fineHeap.peek()!!.score) {
-                fineHeap.poll(); fineHeap.add(Result(dict.codes[c.id], dict.outputs[c.id], score))
+                fineHeap.poll(); fineHeap.add(Result(rawCode, output, score))
             }
         }
         val sorted = fineHeap.sortedByDescending { it.score }.toMutableList()

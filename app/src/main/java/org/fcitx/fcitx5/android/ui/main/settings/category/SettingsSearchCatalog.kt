@@ -2196,8 +2196,8 @@ object SettingsSearchCatalog {
             id = "dict_predict_hidden",
             category = SettingsCategory.Dictionary,
             sectionTitle = "自动联想",
-            title = "不再显示的词",
-            subtitle = "把点错的联想词放回来",
+            title = "已隐藏的接法和联想词",
+            subtitle = "恢复忘掉的接法或隐藏的联想词",
             targetKey = "ifb_predict_hidden",
             keywords = "自动联想 联想 屏蔽 隐藏 忘记 恢复 不再显示 predict hidden lx"
         ),
@@ -2260,9 +2260,9 @@ object SettingsSearchCatalog {
             category = SettingsCategory.Dictionary,
             sectionTitle = "补全与短语",
             title = "学到的词",
-            subtitle = "查看、删除或全部清除自动学到的新词（跨设备同步屏蔽）",
+            subtitle = "清除学习记录、屏蔽或恢复推荐，随词库和设置同步",
             targetKey = "ifb_dict_learned_words",
-            keywords = "学到的词 自学习 新词 屏蔽 删除 清除 清理 learned words block xddc zxx sc qc"
+            keywords = "统一个人词库 学到的词 自学习 新词 屏蔽 恢复 删除 清除 清理 learned words block xddc zxx sc qc"
         ),
         SearchableSettingItem(
             id = "dict_custom_phrase",

@@ -24,6 +24,7 @@ import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 import timber.log.Timber
 import java.util.Locale
 
@@ -59,6 +60,9 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
     private val wordBeforeSpace = Regex("(?:^|[^A-Za-z'])([A-Za-z][A-Za-z']{1,30}) $")
 
     fun onStartInput(info: EditorInfo) {
+        handler.removeCallbacksAndMessages(null)
+        pendingWord = null
+        pendingTap = null
         lastSelEnd = if (info.initialSelEnd >= 0) info.initialSelEnd else -1
         typedLettersSinceSel = 0
         lastLetterTime = 0L
@@ -152,8 +156,8 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
                 }
                 lastSpaceTime = now
                 lastCorrection = null
-                val correct = prefs.englishAutoCorrect.getValue() && allowsCorrection
-                val learn = org.fcitx.fcitx5.android.ifboard.WordLearner.allowedFor(service.currentInputEditorInfo)
+                val learn = WordLearner.allowedFor(service.currentInputEditorInfo)
+                val correct = learn && prefs.englishAutoCorrect.getValue() && allowsCorrection
                 if (correct || learn) {
                     // let the engine commit the word first, then check it
                     handler.postDelayed({ checkLastWord(correct, learn) }, 80)
@@ -168,9 +172,9 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
                 val before = ic.getTextBeforeCursor(fixed.length + 1, 0)?.toString()
                 if (before == "$fixed ") {
                     // 撤回了自动纠错：这个词是用户有意打的，直接记成熟词，下次不再改它
-                    if (org.fcitx.fcitx5.android.ifboard.WordLearner.allowedFor(service.currentInputEditorInfo)) {
-                        org.fcitx.fcitx5.android.ifboard.WordLearner.learn(orig)
-                        org.fcitx.fcitx5.android.ifboard.WordLearner.learn(orig)
+                    if (WordLearner.allowedFor(service.currentInputEditorInfo)) {
+                        WordLearner.learn(orig)
+                        WordLearner.learn(orig)
                     }
                     ic.beginBatchEdit()
                     ic.deleteSurroundingText(fixed.length + 1, 0)
@@ -215,14 +219,16 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
             var fixed = (if (tap != null && dict != null) {
                 runCatching { EnglishTapCorrector.pick(tap, dict, strict) }.getOrNull()
             } else null) ?: suggested ?: return@launch
-            if (fixed.equals(word, ignoreCase = true) || fixed.contains(' ')) return@launch
-            if (word[0].isUpperCase()) fixed = fixed.replaceFirstChar { it.titlecase(Locale.US) }
+            if (fixed.equals(word, ignoreCase = true) || fixed.contains(' ') || WordLearner.isBlocked(fixed)) return@launch
+            fixed = WordLearner.preferred(fixed) ?:
+                if (word[0].isUpperCase()) fixed.replaceFirstChar { it.titlecase(Locale.US) } else fixed
             handler.post { applyCorrection(word, fixed) }
         }
     }
 
     private fun applyCorrection(word: String, fixed: String) {
-        if (!enabled) return
+        if (!enabled || !editorAllowsCorrection() || !WordLearner.allowedFor(service.currentInputEditorInfo) ||
+            WordLearner.isBlocked(fixed) || WordLearner.isBlocked(word)) return
         val ic = service.currentInputConnection ?: return
         val before = ic.getTextBeforeCursor(word.length + 1, 0)?.toString()
         if (before != "$word ") return
@@ -234,19 +240,19 @@ class EnglishAssist(private val service: FcitxInputMethodService) {
     }
 
     private fun checkLastWord(correct: Boolean, learn: Boolean) {
-        if (!enabled) return
+        if (!enabled || !WordLearner.allowedFor(service.currentInputEditorInfo)) return
         val ic = service.currentInputConnection ?: return
         val before = ic.getTextBeforeCursor(40, 0)?.toString() ?: return
         val word = wordBeforeSpace.find(before)?.groupValues?.get(1) ?: return
         // 自学习：先看是不是用户常打的词（是就不纠错），再把这次也记上
-        val known = org.fcitx.fcitx5.android.ifboard.WordLearner.isKnown(word)
+        val known = WordLearner.isKnown(word)
         if (learn) {
             val head = before.dropLast(word.length + 1).trimEnd(' ')
             val sentenceStart = head.isEmpty() || head.last() in ".!?\n。！？"
-            org.fcitx.fcitx5.android.ifboard.WordLearner.learn(word, sentenceStart)
+            WordLearner.learn(word, sentenceStart)
         }
         val typed = EnglishTapCorrector.take(word)
-        if (!correct || known) return
+        if (!correct || known || WordLearner.isBlocked(word)) return
         val lead = before.dropLast(word.length + 1)
         val tap = typed?.takeIf {
             prefs.smartTarget.getValue() != SmartTargetLevel.Off && EnglishTapCorrector.eligible(word, lead)

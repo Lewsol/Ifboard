@@ -497,7 +497,8 @@ object LanguagePacks {
         val seen = HashSet<String>()
 
         fun emit(w: String): Boolean {
-            val formatted = applyCase(w)
+            if (WordLearner.isBlocked(w)) return false
+            val formatted = applyCase(WordLearner.preferred(w) ?: w)
             if (seen.add(formatted.lowercase(locale))) {
                 out.add(formatted)
                 return out.size >= limit

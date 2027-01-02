@@ -6,6 +6,7 @@
 package org.fcitx.fcitx5.android.input.keyboard
 
 import android.os.SystemClock
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 
 internal object EnglishTapCorrector {
 
@@ -116,27 +117,41 @@ internal object EnglishTapCorrector {
         val maxEdits = if (n >= 7) 3 else if (n >= 4) 2 else 1
         var best = Float.NEGATIVE_INFINITY
         var second = Float.NEGATIVE_INFINITY
-        var bestId = -1
-        next@ for (id in idsFor(dict, n)) {
-            val code = dict.codes[id]
+        if (WordLearner.isKnown(typed.letters) || WordLearner.isBlocked(typed.letters)) return null
+        val personal = GlideTyping.personalEnglish()
+        var bestWord: String? = null
+        fun consider(d: GlideTyping.Dict, id: Int): Boolean {
+            val code = d.codes[id]
             var sum = 0f
             var edits = 0
             for (i in 0 until n) {
                 val k = code[i] - 'a'
-                if (k !in 0..25) continue@next
+                if (k !in 0..25) return false
                 val s = typed.scores[i][k]
-                if (code[i] != typed.letters[i] && (++edits > maxEdits || s < floor[i])) continue@next
+                if (code[i] != typed.letters[i] && (++edits > maxEdits || s < floor[i])) return false
                 sum += s
             }
-            if (edits == 0) return null
-            val score = sum + t.freq * dict.prior(id)
+            if (edits == 0) return true
+            val word = d.outputs[id]
+            if (WordLearner.isBlocked(word)) return false
+            val score = sum + t.freq * d.prior(id)
             if (score > best) {
-                second = best; best = score; bestId = id
+                second = best
+                best = score
+                bestWord = word
             } else if (score > second) second = score
+            return false
         }
-        if (bestId < 0) return null
+        // 先按编码去重，否则同一个词在两张表里各得一次分，会被误判为难以区分的前两名。
+        if (personal != null) for (id in personal.codes.indices) {
+            if (personal.codes[id].length == n && consider(personal, id)) return null
+        }
+        for (id in idsFor(dict, n)) {
+            if (personal?.codeToIdx?.containsKey(dict.codes[id]) == true) continue
+            if (consider(dict, id)) return null
+        }
         val need = if (strict || n == MIN_LETTERS) t.strictMargin else t.margin
         if (best - second < need) return null
-        return dict.outputs[bestId].takeIf { out -> out.none { it == ' ' } }
+        return bestWord?.takeIf { out -> out.none { it == ' ' } }
     }
 }

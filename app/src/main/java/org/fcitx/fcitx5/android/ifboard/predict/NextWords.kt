@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.ifboard.ChineseUserDict
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 import timber.log.Timber
 import java.io.File
 import java.util.concurrent.Executors
@@ -155,6 +156,14 @@ internal class NextWordMemory(lines: Sequence<String> = emptySequence()) {
 
     fun knows(head: String, word: String) = (head to word) in learned.keys
     fun forget(head: String, word: String) { learned.remove(head to word) }
+    // 旧版「不再显示」仍按词匹配。新记录只针对这一个接法，并在原来的恢复列表里展示。
+    private fun pairKey(head: String, word: String) = "$head → ${word.lowercase()}"
+    fun forgetPair(head: String, word: String) {
+        learned.keys.removeAll { it.first == head && it.second.equals(word, ignoreCase = true) }
+        hidden += pairKey(head, word)
+    }
+    fun isForgotten(head: String, word: String) = pairKey(head, word) in hidden
+    fun clearWord(word: String) { fresh.remove(word) }
     fun hide(word: String) {
         hidden += word
         learned.keys.filter { it.second == word }.forEach { learned.remove(it) }
@@ -184,7 +193,7 @@ object NextWords {
     private const val MIN_WEIGHT = 0.5f
     private const val MAX_REST = 4
 
-    /** @param hideKey 点「以后不再显示」时记下的词：半截的词要连前文一起记，不然会把别处的也藏了 */
+    /** 补齐半个词时，屏蔽整个词，避免把单字也屏蔽掉。 */
     class Suggestion(val head: String, val word: String, val learned: Boolean, val hideKey: String = word)
 
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "ifb-predict").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
@@ -231,7 +240,12 @@ object NextWords {
         val app = ctx.applicationContext
         // 开关的新值要等这次点按处理完才存好
         android.os.Handler(android.os.Looper.getMainLooper()).post {
-            io.execute { habitsCheckedAt = 0L; habitsAt = 0L; runCatching { if (enabled(app)) loadHabits(app) } }
+            io.execute {
+                habitsCheckedAt = 0L
+                habitsAt = 0L
+                habits = TypedWords.None
+                runCatching { if (enabled(app)) loadHabits(app) }
+            }
         }
     }
 
@@ -306,14 +320,19 @@ object NextWords {
     /** 先出用户自己的：打过的词里 [heads] 开头的，和常接着打的；不够再用自带的数据补 */
     internal fun rank(
         table: NextWordTable, memory: NextWordMemory, heads: List<String>, amount: PredictAmount,
-        habits: TypedWords = TypedWords.None
+        habits: TypedWords = TypedWords.None, personalize: Boolean = true,
+        blocked: (String) -> Boolean = WordLearner::isBlocked,
+        preferred: (String) -> String? = WordLearner::preferred
     ): List<Suggestion> {
         val out = LinkedHashMap<String, Suggestion>()
-        fun add(head: String, word: String, learned: Boolean, part: Boolean = word.length == 1) {
-            if (out.size >= amount.most || word in out || memory.isHidden(word) || memory.isHidden(head + word)) return
+        fun add(head: String, word: String, learned: Boolean, part: Boolean = word.length == 1): Boolean {
+            if (out.size >= amount.most || word in out || memory.isHidden(word) || memory.isHidden(head + word)) return false
+            // 短前文的内置结果也不能把刚忘掉、或作为整词屏蔽的长前文联想补回来。
+            if (blocked(word) || heads.any { blocked(it + word) || memory.isForgotten(it, word) }) return false
             out[word] = Suggestion(head, word, learned, if (part) head + word else word)
+            return true
         }
-        for (h in heads) {
+        if (personalize) for (h in heads) {
             // 同一个前文里，打得多的在前；「秘」已经有了就不再出「秘的」，点了「秘」自然会接着猜
             val mine = HashMap<String, Float>()
             habits.after(h) { rest, w -> if (rest.length <= MAX_REST) mine[rest] = w }
@@ -322,14 +341,17 @@ object NextWords {
             }
             mine.values.removeAll { it < MIN_WEIGHT }
             val typed = mine.keys.toSet()
-            val pairs = memory.after(h).toMap()
+            val pairs = HashMap<String, Int>()
+            for ((word, n) in memory.after(h)) {
+                // 接法只提供上下文分数。英文的资格和大小写以当前个人词库为准。
+                val value = if (word.all(::isHan)) word else preferred(word) ?: continue
+                pairs.merge(value, n, Int::plus)
+            }
             for ((w, n) in pairs) mine.merge(w, n.toFloat(), Float::plus)
             val shown = ArrayList<String>()
             for ((w, _) in mine.entries.sortedWith(compareByDescending<Map.Entry<String, Float>> { it.value }.thenBy { it.key })) {
                 if (w !in pairs && shown.any { w.startsWith(it) }) continue
-                shown += w
-                // 打过的词里也有的，光忘掉接法还会出来，菜单里就不给「忘掉」
-                add(h, w, learned = w in pairs && w !in typed, part = w !in pairs || w.length == 1)
+                if (add(h, w, learned = w in pairs && w !in typed, part = w !in pairs || w.length == 1)) shown += w
             }
         }
         for (h in heads) {
@@ -342,10 +364,10 @@ object NextWords {
         return out.values.toList()
     }
 
-    fun suggest(ctx: Context, before: String, committed: String): List<Suggestion> {
+    fun suggest(ctx: Context, before: String, committed: String, personalize: Boolean = true): List<Suggestion> {
         val t = table ?: return emptyList<Suggestion>().also { prepare(ctx) }
         val m = memory(ctx)
-        return synchronized(m) { rank(t, m, heads(before, committed), amount(ctx), if (learns(ctx)) habits else TypedWords.None) }
+        return synchronized(m) { rank(t, m, heads(before, committed), amount(ctx), habits, personalize = personalize && learns(ctx)) }
     }
 
     /** 点了联想出来的词 */
@@ -353,7 +375,7 @@ object NextWords {
 
     /** 打出来一个词。引擎自己也会记，但要等下次导出才读得到，这里先记着 */
     fun onWord(ctx: Context, word: String) {
-        if (word.length !in 2..MAX_HEAD + 2 || !word.all(::isHan) || !learns(ctx)) return
+        if (word.length !in 2..MAX_HEAD + 2 || !word.all(::isHan) || !learns(ctx) || WordLearner.isBlocked(word)) return
         val m = memory(ctx)
         synchronized(m) { m.typed(word, System.currentTimeMillis()) }
         dirty = true
@@ -361,17 +383,22 @@ object NextWords {
 
     /** 自己接着打出来的词 */
     fun onTyped(ctx: Context, previous: String, word: String) {
-        if (previous.length !in 1..MAX_HEAD || word.length !in 1..MAX_HEAD) return
-        if (!previous.all(::isHan) || !word.all(::isHan)) return
+        if (previous.length !in 1..MAX_HEAD || !previous.all(::isHan) || word.isEmpty()) return
+        if (word.all(::isHan)) {
+            if (word.length > MAX_HEAD) return
+        } else if (word.length > 32 || WordLearner.preferred(word) == null) return
         // 单字接单字说明不了什么，只会记下一堆零碎
         if (previous.length + word.length < 3) return
         learn(ctx, previous, word, 1)
     }
 
     private fun learn(ctx: Context, head: String, word: String, by: Int) {
-        if (!learns(ctx)) return
+        if (!learns(ctx) || WordLearner.isBlocked(word) || WordLearner.isBlocked(head + word)) return
         val m = memory(ctx)
-        synchronized(m) { if (!m.isHidden(word)) m.note(head, word, by) }
+        val value = WordLearner.preferred(word) ?: word
+        synchronized(m) {
+            if (!m.isHidden(value) && !m.isHidden(head + value) && !m.isForgotten(head, value)) m.note(head, value, by)
+        }
         dirty = true
     }
 
@@ -385,8 +412,8 @@ object NextWords {
         save(ctx)
     }
 
-    fun hide(ctx: Context, s: Suggestion) = edit(ctx) { forget(s.head, s.word); hide(s.hideKey) }
-    fun forget(ctx: Context, s: Suggestion) = edit(ctx) { forget(s.head, s.word) }
+    fun forget(ctx: Context, s: Suggestion) = edit(ctx) { forgetPair(s.head, s.word) }
+    fun clearWord(ctx: Context, word: String) = edit(ctx) { clearWord(word) }
     fun unhide(ctx: Context, words: Collection<String>) = edit(ctx) { words.forEach(::unhide) }
     fun clearLearned(ctx: Context) = edit(ctx) { clearLearned() }
     fun hidden(ctx: Context): List<String> = memory(ctx).let { synchronized(it) { it.hiddenWords } }

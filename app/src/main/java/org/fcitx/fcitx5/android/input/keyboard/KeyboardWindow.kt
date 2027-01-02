@@ -296,6 +296,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
 
     private fun replaceGlidedWord(alt: String) {
         val old = glideAltWord ?: return
+        if (WordLearner.isBlocked(alt)) return
         GlideUndo.clear()
         glideAltWord = null
         bar.clearGlideCandidates()
@@ -308,6 +309,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         ic.endBatchEdit()
         // 滑行猜错被改选：记住，下次同样的手势更偏向这个词
         GlideLearner.onPicked(GlideTyping.Mode.English, GlideTyping.englishCode(alt), alt)
+        if (englishAssist.enabled && GlideLearner.allowed) WordLearner.learn(alt)
     }
 
     private val popupActionListener: PopupActionListener by lazy {
@@ -531,7 +533,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(), Essentia
         EmailSuffix.onLeave(context)
         GlideLearner.reset()
         GlideUndo.clear()
-        GlideLearner.allowed = GlideLearner.enabled(context) && WordLearner.allowedFor(info)
+        GlideTyping.personalAllowed = WordLearner.allowedFor(info)
+        GlideLearner.allowed = GlideLearner.enabled(context) && GlideTyping.personalAllowed
         if (glideAltWord != null) {
             glideAltWord = null
             bar.clearGlideCandidates()

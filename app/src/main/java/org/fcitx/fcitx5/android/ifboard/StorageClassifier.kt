@@ -416,7 +416,7 @@ object StorageClassifier {
         }
         if ('/' !in tail) {
             when (fileName) {
-                WordLearner.LEARN_FILE, WordLearner.BLOCK_FILE ->
+                WordLearner.LEARN_FILE, WordLearner.BLOCK_FILE, WordLearner.CLEAR_FILE ->
                     return FileClassification(StorageCategory.LEARNED_AND_PERSONAL, SUB_LEARNED_WORDS)
                 WordLearner.MANUAL_FILE, CandidateOrder.FILE ->
                     return FileClassification(StorageCategory.LEARNED_AND_PERSONAL, SUB_PERSONAL_PHRASES)

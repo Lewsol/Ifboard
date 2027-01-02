@@ -465,7 +465,9 @@ class TextKeyboard(
             action is KeyAction.FcitxKeyAction && action.act.length == 1 && action.act[0].lowercaseChar() in 'a'..'z' ->
                 GlideLearner.settle()
             else -> {
-                GlideLearner.settle()
+                // 空格由 EnglishAssist 统一学词，其他情况等确定没被撤回再记。
+                val space = action is KeyAction.SymAction && action.sym.sym == FcitxKeyMapping.FcitxKey_space
+                GlideLearner.settle(learnWord = !space)
                 if (KeyboardCatalog.isEnglish(imeName) && englishTyped.length >= 2 && glideMode != null) {
                     GlideLearner.onTyped(GlideTyping.Mode.English, englishTyped.toString(), englishCased.toString())
                 }
@@ -515,7 +517,7 @@ class TextKeyboard(
             }
             val cands = results.map { r ->
                 if (mode == GlideTyping.Mode.English) applyCapsToEnglishWord(r.output, caps) else r.output
-            }.filter { it.isNotEmpty() && (mode == GlideTyping.Mode.English || !WordLearner.isBlocked(it)) }.distinct()
+            }.filter { it.isNotEmpty() && !WordLearner.isBlocked(it) }.distinct()
             post {
                 if (seq == glidePreviewSeq.get()) {
                     keyActionListener?.onKeyAction(
@@ -571,7 +573,8 @@ class TextKeyboard(
         val best = results.firstOrNull() ?: return
         GlideLearner.onGlide(
             if (latinDict != null) null
-            else GlideLearner.Gesture(mode, xy.copyOf(2 * n), n, geometry, best.code, android.os.SystemClock.elapsedRealtime())
+            else GlideLearner.Gesture(mode, xy.copyOf(2 * n), n, geometry, best.code,
+                android.os.SystemClock.elapsedRealtime(), best.output)
         )
         when (mode) {
             GlideTyping.Mode.Pinyin, GlideTyping.Mode.Flypy -> {

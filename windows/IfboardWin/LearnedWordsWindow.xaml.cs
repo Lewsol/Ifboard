@@ -6,9 +6,7 @@ using IfboardWin.Services;
 namespace IfboardWin;
 
 /// <summary>
-/// 管理自动学到的词：分「中文」「英文」「已忘记」三页，前两页可以删除，第三页可以恢复。
-/// · 中文：来自 Rime 用户词库快照（ChineseUserDictService），删除靠负次数快照合并；
-/// · 英文：来自 ifb_learn 快照（LearnedWordsService），删除后写入共享屏蔽表，跨设备同步不会恢复。
+/// 清除词频后允许重新学习。屏蔽和恢复只改共享屏蔽表，中英文都保留原有词频。
 /// </summary>
 public partial class LearnedWordsWindow : Window
 {
@@ -18,16 +16,17 @@ public partial class LearnedWordsWindow : Window
         public required int Count { get; init; }
         public bool Forgotten { get; init; }
         public string Detail => $"用过 {Count} 次";
-        public Visibility DetailVisibility => Forgotten ? Visibility.Collapsed : Visibility.Visible;
-        public Visibility DeleteVisibility => Forgotten ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility LearnedVisibility => Forgotten ? Visibility.Collapsed : Visibility.Visible;
         public Visibility RestoreVisibility => Forgotten ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    private enum Refresh { Cached, IfStale, Force }
 
     private readonly ObservableCollection<WordRow> _visible = new();
     private List<WordRow> _all = new();
     private bool _isChinese = true;
     private bool _isForgotten;
-    private bool _deleting;
+    private bool _saving;
     private int _loadSeq;
 
     public LearnedWordsWindow()
@@ -49,16 +48,26 @@ public partial class LearnedWordsWindow : Window
         _isChinese = chinese;
         _isForgotten = forgotten;
         TabHintText.Text = forgotten
-            ? "选词时按 Ctrl+Delete 忘记的词，还有在「英文」页删掉的词。它们不再出现在候选里，点「恢复」就能重新用。"
+            ? "屏蔽的词不会主动推荐。恢复后，原来学到的写法和次数仍可使用。"
             : chinese
-            ? "打过的中文词会越用越靠前。删掉后不再优先出现，其他设备同步后也会删掉；以后再打会重新学。"
-            : "英文和字母数字词打过 2 次就会出现在补全里。删掉后不再学习，其他设备同步后也一样。";
+            ? "清除学习记录后，词会回到原来的排序，以后能重新学。选「不再推荐」可以屏蔽这个词。"
+            : "英文词打过两次就能补全。清除后可以重新学。屏蔽会暂停学习和推荐。";
         _all = [];
         ApplyFilter();
-        _ = ReloadAsync(allowStaleSync: chinese);
+        _ = ReloadAsync(Refresh.IfStale);
     }
 
-    private async Task ReloadAsync(bool allowStaleSync)
+    private async Task ReloadAsync(Refresh refresh)
+    {
+        try { await LoadAsync(refresh); }
+        catch (Exception ex)
+        {
+            ApplyFilter();
+            if (IsLoaded) MessageBox.Show(this, $"读取词库失败：{ex.Message}", "学到的词", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async Task LoadAsync(Refresh refresh)
     {
         var seq = ++_loadSeq;
         var zh = _isChinese;
@@ -86,26 +95,32 @@ public partial class LearnedWordsWindow : Window
         _all = loaded;
         ApplyFilter();
 
-        if (zh && allowStaleSync && await Task.Run(() => ChineseUserDictService.IsStale(Paths.RimeUserDir, ownDir)))
+        if (refresh == Refresh.Force || refresh == Refresh.IfStale &&
+            await Task.Run(() => ChineseUserDictService.IsStale(Paths.RimeUserDir, ownDir, english: !zh)))
         {
-            if (seq != _loadSeq || !_isChinese) return;
+            if (seq != _loadSeq) return;
             CountText.Text = "正在整理最近打的词…";
             await App.OperationGate.WaitAsync();
             try
             {
-                await RimeProcessService.SyncAsync();
+                if (seq != _loadSeq || !IsLoaded) return;
+                if (await RimeProcessService.SyncAsync() != 0 && refresh == Refresh.Force)
+                    throw new InvalidOperationException("未能导出最近打的词，请稍后再试。");
             }
-            catch
+            catch when (refresh != Refresh.Force)
             {
-                // 导出失败时保留已有列表
+                // 自动整理失败时保留已有列表，手动刷新时再提示。
             }
             finally
             {
                 App.OperationGate.Release();
             }
 
-            if (seq != _loadSeq || !_isChinese) return;
-            _all = await Task.Run(() => LoadRows(true, syncRoot, ownDir));
+            if (seq != _loadSeq) return;
+            ownDir = ChineseUserDictService.OwnDir(syncRoot);
+            loaded = await Task.Run(() => LoadRows(zh, syncRoot, ownDir));
+            if (seq != _loadSeq) return;
+            _all = loaded;
             ApplyFilter();
         }
     }
@@ -114,7 +129,9 @@ public partial class LearnedWordsWindow : Window
     {
         if (chinese)
         {
+            var blocked = LearnedWordsService.ReadBlocked(Paths.RimeUserDir);
             return ChineseUserDictService.List(ownDir)
+                .Where(w => !blocked.Contains(w.Text))
                 .Select(w => new WordRow { Word = w.Text, Count = w.Count })
                 .ToList();
         }
@@ -137,7 +154,7 @@ public partial class LearnedWordsWindow : Window
 
         var canClear = !_isChinese && !_isForgotten && _all.Count > 0;
         ClearAllBtn.Visibility = canClear ? Visibility.Visible : Visibility.Collapsed;
-        ClearAllBtn.IsEnabled = canClear && !_deleting;
+        ClearAllBtn.IsEnabled = canClear && !_saving;
         CountText.Text = _all.Count == 0
             ? "共 0 个词"
             : (query.Length > 0 ? $"显示 {_visible.Count} / {_all.Count} 个" : _isForgotten ? $"共 {_all.Count} 个词" : $"共 {_all.Count} 个词，常用的在前");
@@ -147,7 +164,7 @@ public partial class LearnedWordsWindow : Window
             EmptyHint.Text = _all.Count > 0
                 ? "没有找到匹配的词"
                 : _isForgotten
-                    ? "没有忘记过的词\n选词时把高亮移到不想要的词上，按 Ctrl+Delete"
+                    ? "还没有屏蔽的词\n在中文或英文页选「不再推荐」即可屏蔽"
                 : (_isChinese
                     ? "还没有中文词\n打几句话再回来看看"
                     : "还没有英文词\n常打的新词（如 Ifboard）会自动记在这里");
@@ -161,106 +178,71 @@ public partial class LearnedWordsWindow : Window
 
     private void FilterBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
 
-    private void Refresh_Click(object sender, RoutedEventArgs e) => _ = ReloadAsync(allowStaleSync: _isChinese);
+    private void Refresh_Click(object sender, RoutedEventArgs e) => _ = ReloadAsync(Refresh.Force);
 
-    private async void DeleteWord_Click(object sender, RoutedEventArgs e)
+    private async Task SaveAsync(Func<Task> action)
     {
-        if (_deleting) return;
-        if (sender is not Button { Tag: string word } || string.IsNullOrWhiteSpace(word)) return;
-
-        _deleting = true;
-        var zh = _isChinese;
-        RefreshBtn.IsEnabled = false;
-        ClearAllBtn.IsEnabled = false;
-        if (zh) CountText.Text = $"正在删除「{word}」…";
-
+        if (_saving) return;
+        _saving = true;
+        ++_loadSeq;
+        WordList.IsEnabled = RefreshBtn.IsEnabled = ClearAllBtn.IsEnabled = false;
+        CountText.Text = "正在更新…";
         try
         {
-            bool ok;
-            if (zh)
-            {
-                var syncRoot = IfboardSync.GetSyncRoot();
-                var deviceId = IfboardSync.ResolveDeviceId(syncRoot);
-                await App.OperationGate.WaitAsync();
-                try
-                {
-                    ok = await ChineseUserDictService.DeleteAsync(syncRoot, deviceId, word);
-                }
-                finally
-                {
-                    App.OperationGate.Release();
-                }
-            }
-            else
-            {
-                LearnedWordsService.BlockWords(Paths.RimeUserDir, [word]);
-                ok = true;
-            }
-
-            if (zh == _isChinese && !_isForgotten)
-            {
-                if (ok)
-                {
-                    _all.RemoveAll(x => string.Equals(x.Word, word, zh ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase));
-                    ApplyFilter();
-                }
-                else
-                {
-                    ApplyFilter();
-                    if (IsLoaded) MessageBox.Show(this, $"没能删掉「{word}」，请稍后再试。", "学到的词", MessageBoxButton.OK, MessageBoxImage.Warning);
-                }
-            }
+            // 和轻量同步共用锁，避免刚收到的其他设备改动被本次写回覆盖。
+            await App.OperationGate.WaitAsync();
+            try { await action(); }
+            finally { App.OperationGate.Release(); }
         }
         catch (Exception ex)
         {
-            if (zh == _isChinese) ApplyFilter();
-            if (IsLoaded) MessageBox.Show(this, $"删除失败：{ex.Message}", "学到的词", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (IsLoaded) MessageBox.Show(this, $"更新失败：{ex.Message}", "学到的词", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally
         {
-            _deleting = false;
-            RefreshBtn.IsEnabled = true;
-            ClearAllBtn.IsEnabled = !_isChinese && !_isForgotten && _all.Count > 0;
+            _saving = false;
+            WordList.IsEnabled = RefreshBtn.IsEnabled = true;
+            if (IsLoaded) await ReloadAsync(Refresh.Cached);
         }
     }
 
-    private void RestoreWord_Click(object sender, RoutedEventArgs e)
+    private async void ClearWord_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string word } || string.IsNullOrWhiteSpace(word)) return;
-        try
+        if (sender is not Button { Tag: string word }) return;
+        var zh = _isChinese;
+        await SaveAsync(async () =>
         {
-            LearnedWordsService.UnblockWord(Paths.RimeUserDir, word);
-            if (!_isForgotten) return;
-            _all.RemoveAll(x => string.Equals(x.Word, word, StringComparison.OrdinalIgnoreCase));
-            ApplyFilter();
-        }
-        catch (Exception ex)
-        {
-            if (IsLoaded)
-                if (IsLoaded) MessageBox.Show(this, $"恢复失败：{ex.Message}", "学到的词", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+            if (zh)
+            {
+                var root = IfboardSync.GetSyncRoot();
+                if (!await ChineseUserDictService.DeleteAsync(root, IfboardSync.ResolveDeviceId(root), word))
+                    throw new InvalidOperationException($"没能清除「{word}」的学习记录，请稍后再试。");
+            }
+            else
+                await Task.Run(() => LearnedWordsService.ClearWords(Paths.RimeUserDir, [word]));
+        });
     }
 
-    private void ClearAll_Click(object sender, RoutedEventArgs e)
+    private async void BlockWord_Click(object sender, RoutedEventArgs e)
     {
-        if (_isChinese || _isForgotten || _all.Count == 0 || _deleting) return;
-        var res = MessageBox.Show(
-            this,
-            $"确定清除全部 {_all.Count} 个英文词吗？\n\n清除后这些词以后都不再学习和补全，并会同步到其他设备。中文词不受影响。",
-            "清除全部英文词",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
-        if (res != MessageBoxResult.Yes) return;
+        if (sender is not Button { Tag: string word }) return;
+        await SaveAsync(() => Task.Run(() => LearnedWordsService.BlockWords(Paths.RimeUserDir, [word])));
+    }
 
-        try
-        {
-            LearnedWordsService.ClearAllLearned(Paths.RimeUserDir, IfboardSync.GetSyncRoot());
-            _all.Clear();
-            ApplyFilter();
-        }
-        catch (Exception ex)
-        {
-            if (IsLoaded) MessageBox.Show(this, $"清除失败：{ex.Message}", "学到的词", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+    private async void RestoreWord_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string word }) return;
+        await SaveAsync(() => Task.Run(() => LearnedWordsService.UnblockWord(Paths.RimeUserDir, word)));
+    }
+
+    private async void ClearAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isChinese || _isForgotten || _all.Count == 0 || _saving) return;
+        var words = _all.Select(w => w.Word).ToArray();
+        var res = MessageBox.Show(this,
+            $"清除这 {words.Length} 个英文词的学习记录吗？\n\n同步后其他设备也会清除这些记录。以后还能重新学习。中文词和屏蔽表不受影响。",
+            "清除英文学习记录", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (res == MessageBoxResult.Yes)
+            await SaveAsync(() => Task.Run(() => LearnedWordsService.ClearWords(Paths.RimeUserDir, words)));
     }
 }

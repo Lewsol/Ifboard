@@ -21,7 +21,8 @@ internal static class TestRime
     [DllImport("rime")] private static extern void RimeInitialize(ref Traits t);
     [DllImport("rime")] private static extern void RimeFinalize();
     [DllImport("rime")] private static extern int RimeStartMaintenance(int full);
-    [DllImport("rime")] private static extern void RimeJoinMaintenanceThread();
+    [DllImport("rime")] internal static extern void RimeJoinMaintenanceThread();
+    [DllImport("rime")] internal static extern int RimeSyncUserData();
     [DllImport("rime")] internal static extern UIntPtr RimeCreateSession();
     [DllImport("rime")] internal static extern int RimeDestroySession(UIntPtr s);
     [DllImport("rime")] internal static extern int RimeProcessKey(UIntPtr s, int key, int mask);

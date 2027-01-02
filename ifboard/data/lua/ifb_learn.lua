@@ -7,6 +7,7 @@
 -- · 个人补全词条：用户目录里的 ifb_completions.txt（随设置同步），邮箱之类的内容，
 --   打到前 4 个字母就出现在候选里。每行一条；也可以写「缩写 = 内容」或「缩写<Tab>内容」。
 -- · 安卓英文键盘学到的词由 App 写进 ifb_learn_en.txt，这里定期导入用户库，好让它跟着同步。
+-- · 清除学词用 ifb_learn_clear.txt 的版本隔离旧快照，屏蔽则只暂停推荐和学习。
 --
 -- 用法：engine/filters 里加 lua_filter@*ifb_learn（上屏学习也由它挂上）；
 --       Windows 再在 ascii_composer 之前加 lua_processor@*ifb_learn_processor，学习英文模式下直接打出的词。
@@ -25,6 +26,9 @@ local CASE_WEIGHT = 4        -- 特意打的大写（Ifboard）只要有小写�
 M.refs = 0
 M.db = nil
 M.manual = {}           -- { {trigger=lower, value=text}, ... }
+local forms = {}        -- 非别名的英文个人词条优先于学到的大小写
+local revisions = {}    -- [小写词] = 最近一次清除的版本号
+local revision_text, manual_text
 M.manual_stamp = -1000
 M.blocked = {}          -- { [lower] = true }
 M.block_stamp = -1000
@@ -67,10 +71,12 @@ local function is_pinyin(s)
   return false
 end
 
--- 能学的词：字母开头，只含字母数字和 ' - _，3~32 个字符，且不是纯数字串
+local function valid_word(word)
+  return #word >= 3 and #word <= MAX_WORD and word:match("^[a-zA-Z][a-zA-Z0-9'%-_]*$") ~= nil
+end
+
 local function learnable(word, schema_id)
-  if #word < 3 or #word > MAX_WORD then return false end
-  if not string.match(word, "^%a[%w'%-_]*$") then return false end
+  if not valid_word(word) then return false end
   local lower = string.lower(word)
   local has_upper = word ~= lower
   if string.match(schema_id or "", "^double_pinyin") or schema_id == "ifb_moqi_xh" then
@@ -85,7 +91,12 @@ M.learnable = learnable
 
 -- ---------------------------------------------------------------- 用户库
 
-local function key_of(word) return string.lower(word) .. " \t" .. word end
+-- 首次清除以前沿用旧的 code。之后每次清除都换一个 code，避免 Rime 合并
+-- 离线旧快照时用旧的较高次数覆盖从零开始的新次数。词条正文始终是原写法。
+local function code_of(key)
+  local rev = revisions[key]
+  return rev and (key .. "~" .. rev) or key
+end
 
 local function parse_count(v)
   return tonumber(string.match(v or "", "c=(%-?%d+)")) or 0
@@ -118,10 +129,22 @@ end
 
 -- ---------------------------------------------------------------- 共享屏蔽表（ifb_learn_block.txt）
 
-local function reload_block(force)
+local function reload_preferences(force)
   local now = os.time()
-  if not force and now - M.block_stamp < 15 then return end
+  if not force and M.block_stamp == now then return end
   M.block_stamp = now
+  local clear = read_file(user_dir() .. "/ifb_learn_clear.txt")
+  if clear ~= revision_text then
+    revision_text, revisions = clear, {}
+    for line in (clear or ""):gsub("^\239\187\191", ""):gmatch("[^\r\n]+") do
+      local key, rev = line:match("^([^\t]+)\t(%d+)$")
+      rev = tonumber(rev)
+      if rev and valid_word(key) and key == key:lower() and rev > 0 and rev < 9007199254740991 then
+        revisions[key] = math.max(revisions[key] or 0, rev)
+      end
+    end
+    prefixes, cached, M.import_text = {}, 0, nil
+  end
   local text = read_file(user_dir() .. "/ifb_learn_block.txt")
   if text == M.block_text then return end
   M.block_text = text
@@ -136,7 +159,7 @@ local function reload_block(force)
     end
   end
   M.blocked = set
-  prefixes, cached = {}, 0
+  prefixes, cached, M.import_text = {}, 0, nil
 end
 
 local function is_blocked(word)
@@ -154,8 +177,8 @@ function M.add(word, inc, at_least)
   if is_blocked(word) then return end
   local db = open_db()
   if not db then return end
-  local key = key_of(word)
-  local c = parse_count(db:fetch(key))
+  local key = code_of(word:lower()) .. " \t" .. word
+  local c = math.max(0, parse_count(db:fetch(key)))
   local nc = c + (inc or 1)
   if at_least and at_least > nc then nc = at_least end
   if nc > 9999 then nc = 9999 end
@@ -163,7 +186,8 @@ function M.add(word, inc, at_least)
 end
 
 function M.learn(word, schema_id)
-  reload_block(false)
+  -- Windows 英文直输不经过候选过滤器，记词前也要检查屏蔽和清除。
+  reload_preferences(true)
   if is_blocked(word) then return end
   if learnable(word, schema_id) then M.add(word, 1) end
 end
@@ -179,8 +203,9 @@ local function lookup_learned(prefix, limit)
     for k, v in acc:iter() do
       n = n + 1
       if n > 400 then break end
-      local code, phrase = string.match(k, "^(.-) \t(.+)$")
-      if code and phrase and not M.blocked[code] then
+      local raw, phrase = string.match(k, "^(.-) \t(.+)$")
+      local code = phrase and string.lower(phrase)
+      if code and valid_word(phrase) and not M.blocked[code] and raw == code_of(code) then
         local c = parse_count(v)
         if c > 0 then
           local g = groups[code]
@@ -190,8 +215,8 @@ local function lookup_learned(prefix, limit)
             order[#order + 1] = code
           end
           g.total = g.total + c
-          local w = phrase ~= string.lower(phrase) and c * CASE_WEIGHT or c
-          if w > g.bestw or (w == g.bestw and phrase ~= string.lower(phrase)) then g.best = phrase; g.bestw = w end
+          local w = phrase ~= code and c * CASE_WEIGHT or c
+          if w > g.bestw or (w == g.bestw and phrase < g.best) then g.best = phrase; g.bestw = w end
         end
       end
     end
@@ -200,15 +225,14 @@ local function lookup_learned(prefix, limit)
   local out = {}
   for _, code in ipairs(order) do
     local g = groups[code]
-    if g.total >= MIN_LEARNED_SHOW and #code > #prefix then
-      out[#out + 1] = { text = g.best, total = g.total, exact = false }
-    elseif g.total >= MIN_LEARNED_SHOW and code == prefix then
-      out[#out + 1] = { text = g.best, total = g.total, exact = true }
+    if g.total >= MIN_LEARNED_SHOW then
+      out[#out + 1] = { text = forms[code] or g.best, total = g.total, exact = code == prefix }
     end
   end
   -- 完整匹配保留一个位置，否则两个更常用的长词就会挤掉它，无法再改选。
   table.sort(out, function(a, b)
     if a.exact ~= b.exact then return a.exact end
+    if a.total == b.total then return a.text < b.text end
     return a.total > b.total
   end)
   while #out > limit do table.remove(out) end
@@ -219,7 +243,7 @@ local function mixed_words(prefix)
   if #prefix < MIN_PREFIX then return {} end
   if prefixes[prefix] then return prefixes[prefix] end
   if cached >= 128 then prefixes, cached = {}, 0 end
-  local words = {}
+  local words = setmetatable({}, { __index = forms })
   for _, w in ipairs(lookup_learned(prefix, 64)) do words[w.text:lower()] = w.text end
   prefixes[prefix], cached = words, cached + 1
   return words
@@ -229,9 +253,12 @@ end
 
 local function reload_manual(force)
   local now = os.time()
-  if not force and now - M.manual_stamp < 15 then return end
+  if not force and M.manual_stamp == now then return end
   M.manual_stamp = now
   local text = read_file(user_dir() .. "/ifb_completions.txt")
+  if text == manual_text then return end
+  manual_text, forms = text, {}
+  prefixes, cached = {}, 0
   local list = {}
   if text then
     text = string.gsub(text, "^\239\187\191", "")
@@ -247,7 +274,9 @@ local function reload_manual(force)
         if trig and trig ~= "" then
           list[#list + 1] = { trigger = string.lower(trig), value = value, alias = true }
         else
-          list[#list + 1] = { trigger = string.lower(s), value = s, alias = false }
+          local key = string.lower(s)
+          list[#list + 1] = { trigger = key, value = s, alias = false }
+          if valid_word(s) and not forms[key] then forms[key] = s end
         end
       end
     end
@@ -266,7 +295,7 @@ local function lookup_manual(prefix)
     else
       hit = #prefix >= MIN_PREFIX_MANUAL and #t > #prefix and string.sub(t, 1, #prefix) == prefix
     end
-    if hit then
+    if hit and not is_blocked(e.value) then
       out[#out + 1] = e.value
       if #out >= 3 then break end
     end
@@ -274,18 +303,37 @@ local function lookup_manual(prefix)
   return out
 end
 
--- 安卓英文键盘学到的词（App 写的 ifb_learn_en.txt：词<Tab>次数）并进用户库
+-- 安卓英文键盘已经区分了拼音与英文。第 3 列为时间，第 4 列为清除版本，旧版未写版本。
 local function import_android(force)
   local now = os.time()
-  if not force and now - M.import_stamp < 60 then return end
+  if not force and M.import_stamp == now then return end
   M.import_stamp = now
   local text = read_file(user_dir() .. "/ifb_learn_en.txt")
-  if not text or text == M.import_text then return end
+  if text == M.import_text then return end
   M.import_text = text
-  for line in string.gmatch(text, "[^\r\n]+") do
-    local w, c = string.match(line, "^([^\t]+)\t(%d+)")
-    if w and c and not is_blocked(w) and learnable(w, nil) then M.add(w, 0, tonumber(c)) end
+  for line in string.gmatch(text or "", "[^\r\n]+") do
+    local w, c, tail = string.match(line, "^([^\t]+)\t([^\t]+)(.*)$")
+    local rev = (tail or ""):match("^\t[^\t]*\t([^\t]*)")
+    if w and valid_word(w) and c:match("^%d+$") and (revisions[w:lower()] or 0) == tonumber(rev or "0") then
+      M.add(w, 0, tonumber(c))
+    end
   end
+end
+
+function M.refresh()
+  reload_preferences(true)
+  reload_manual(true)
+  import_android(true)
+end
+
+-- Windows 输入数字时，由按键处理器和分段器一起检查。与实际补全共用相同的
+-- 屏蔽、清除版本和最小次数，避免把数字选词键接走后却给不出候选。
+function M.has_completion_prefix(prefix)
+  if not prefix or #prefix < 2 or #prefix > MAX_WORD or not prefix:match("^[%a][%w%-_'@%.]*$") then return false end
+  reload_preferences(false)
+  reload_manual(false)
+  if #lookup_manual(prefix) > 0 then return true end
+  return #prefix >= MIN_PREFIX and (forms[prefix] and not is_blocked(prefix) or #lookup_learned(prefix, 1) > 0)
 end
 
 -- ---------------------------------------------------------------- 常用英文词的使用频率（补全排序用，第一次用到才读）
@@ -356,7 +404,7 @@ end
 -- 放在 LevelDB 的元数据区，不让它混入英文前缀查询或学词列表。
 local SWITCH_AFTER = 3
 local function read_choice(schema, code)
-  local key = "\1/ifb_choice/" .. (schema or "") .. "/" .. code
+  local key = "\1/ifb_choice/" .. (schema or "") .. "/" .. code_of(code)
   local value = M.db and M.db:fetch(key) or ""
   local lang, count = value:match("^([ce])(%d+)$")
   return { key = key, code = code, lang = lang, count = tonumber(count) or 0 }
@@ -394,6 +442,12 @@ local function rank(input, env, yield)
   local manual, learned, exact = nil, nil, nil   -- 个人词条 / 学到的补全 / 学到的、已经打全的词
   local ambiguous = false
   local seen = {}
+  local function reserve(text)
+    local key = valid_word(text) and text:lower() or text
+    if seen[key] then return false end
+    seen[key] = true
+    return true
+  end
   local plain = false     -- 整串是一个分段，没有选过字
   env.choice = nil
 
@@ -403,17 +457,20 @@ local function rank(input, env, yield)
     plain = true
     reload_manual(false)
     import_android(false)
+    if forms[lowcode] and not is_blocked(lowcode) then
+      exact = forms[lowcode]
+      ambiguous = not learnable(exact, schema_id)
+      reserve(exact)
+    end
     for _, v in ipairs(lookup_manual(lowcode)) do
-      if not seen[v] then
-        seen[v] = true
+      if reserve(v) then
         manual = manual or {}
         manual[#manual + 1] = v
       end
     end
     if #lowcode >= MIN_PREFIX then
       for _, w in ipairs(lookup_learned(lowcode, 2)) do
-        if not seen[w.text] then
-          seen[w.text] = true
+        if reserve(w.text) then
           if w.exact then
             exact = w.text
             ambiguous = not learnable(w.text, schema_id)
@@ -427,7 +484,6 @@ local function rank(input, env, yield)
   end
 
   local choice
-  local learned_exact = exact ~= nil
   if plain and #code >= MIN_PREFIX and code:match("^%l+$") and not is_blocked(code) then
     choice = read_choice(schema_id, code)
   end
@@ -462,10 +518,9 @@ local function rank(input, env, yield)
     if s ~= 0 or e ~= #code or not seg then return end
     local text, preedit, promote = mixed.suggest(env, code, top, mixed_words, word_rank, is_blocked)
     if not text and (top or not mixed.supported(schema_id) or not mixed.numeric(code)) then return end
-    if not seen[code] and not is_blocked(code) then
+    if not is_blocked(code) and reserve(code) then
       raw = Candidate("ifb_raw", s, e, code, "")
       raw.preedit = code
-      seen[code] = true
     end
     if not text or seen[text] then return end
     seen[text] = true
@@ -541,9 +596,15 @@ local function rank(input, env, yield)
 
   local function take(cand)
     local text = cand.text
-    if seen[text] or (learned_exact and string.lower(text) == lowcode) then return end
+    if seen[text] or (valid_word(text) and seen[text:lower()]) then return end
     if next(M.blocked) then
       if is_forgotten(text, lowcode) then return end
+      -- 打全了已屏蔽的英文时只允许原样输入，不把词典大小写当作推荐。
+      if is_blocked(text) and text:lower() == lowcode then
+        cand = Candidate("ifb_raw", s, e, code, "")
+        cand.preedit = code
+        reserve(code)
+      end
       -- 词忘掉了，跟着它出来的表情也不留
       if is_emoji(cand) and is_forgotten(cand:get_genuine().text, lowcode) then return end
     end
@@ -602,7 +663,8 @@ local function filter(input, env)
     end
     return
   end
-  reload_block(false)
+  -- 管理页面和跨端同步可能刚改过词表。新词首键立即检查，连续按键每秒至多一次。
+  reload_preferences(#ctx.input == 1)
   local put, finish = order.output(env, is_blocked)
   rank(input, env, put)
   if finish then finish() end
@@ -635,7 +697,7 @@ end
 --
 -- 安卓长按候选「忘记词汇」、电脑按 Ctrl+Delete 都会走到 Rime 的 delete_notifier：
 --   · 自己打过的中文词：清掉学习记录（Rime 自己做），回到词库原来的位置；
---   · 词库自带的中文词、英文词、学到的词、表情：记进共享屏蔽表，以后不再出现，随设置同步；
+--   · 词库自带的中文词、英文词、常用语、表情：记进共享屏蔽表，恢复后沿用原来的学习记录；
 --   · 单字：不屏蔽，只清学习记录，免得某个字再也打不出来。
 -- Rime 的词典会在我们之后收到同一个通知并重排候选，所以要由处理器（先于词典创建）来挂这个回调。
 
@@ -646,52 +708,37 @@ local BLOCK_HEADER = "# Ifboard 已屏蔽的词（安卓与电脑共用，随设
 local HIDDEN_INDEX = 2000
 
 local function block_word(text)
+  -- 屏蔽表一行一个词，不能把多行短语拆成多个无关的屏蔽项。
+  if text:find("[%c]") or text:match("^%s*#") then return false end
   local low = string.lower(text)
-  reload_block(true)
+  reload_preferences(true)
   if M.blocked[low] then return true end
   local path = user_dir() .. "/ifb_learn_block.txt"
-  local old = read_file(path)
-  if not old or old == "" then old = BLOCK_HEADER end
-  if string.sub(old, -1) ~= "\n" then old = old .. "\n" end
-  local f = io.open(path, "wb")
+  local old = M.block_text or ""
+  local prefix = old == "" and BLOCK_HEADER or old:sub(-1) ~= "\n" and "\n" or ""
+  local f = io.open(path, "ab")
   if not f then return false end
-  f:write(old, low, "\n")
-  f:close()
-  reload_block(true)
-  return true
-end
-
-local function erase_learned(word)
-  invalidate(word)
-  local db = open_db()
-  if not db then return end
-  local low = string.lower(word)
-  local keys = {}
-  pcall(function()
-    for k in db:query(low .. " \t"):iter() do keys[#keys + 1] = k end
-  end)
-  for _, k in ipairs(keys) do pcall(function() db:update(k, "c=-1 d=0 t=1") end) end
+  local written = f:write(prefix, low, "\n")
+  local closed = f:close()
+  if not written or not closed then return false end
+  reload_preferences(true)
+  return is_blocked(text)
 end
 
 -- 返回 true 表示已经处理完，不用再交给 Rime 的词典
 function M.forget(cand)
   local text = cand and cand.text or ""
   if text == "" then return false end
-  if cand.type == "ifb_learn" then
-    for _, m in ipairs(M.manual) do
-      if m.value == text then return true end  -- 个人词条是自己写的，到设置里删
-    end
-  elseif not is_emoji(cand) and not is_ascii(text) then
+  if not is_emoji(cand) and not is_ascii(text) then
     if commit_count(cand) > 0 or cand.type == "sentence" or utf8.len(text) == 1 then return false end
   end
-  erase_learned(text)
   return block_word(text)
 end
 
 -- 处理器（先于词典创建）挂这个：词典收到通知时看不到菜单，表情、英文词背后那个字的学习记录就不会被连累
-function M.on_delete_first(ctx)
+function M.on_delete_first(ctx, clear_only)
   M.delete_handled = false
-  if not ctx:has_menu() then return end
+  if clear_only or not ctx:has_menu() then return end
   local seg = ctx.composition:back()
   local cand = seg and seg:get_selected_candidate()
   if not cand then return end
@@ -705,11 +752,7 @@ end
 local function on_delete_last(env, ctx)
   if not M.delete_handled then return end
   M.delete_handled = false
-  local choice = env.choice
-  if choice and M.blocked[choice.code] and M.db then
-    M.db:erase(choice.key)
-    env.choice = nil
-  end
+  env.choice = nil
   ctx:refresh_non_confirmed_composition()
 end
 
@@ -740,9 +783,7 @@ local function init(env)
   end
   M.refs = M.refs + 1
   open_db()
-  reload_manual(true)
-  reload_block(true)
-  import_android(true)
+  M.refresh()
   env.ifb_conn = env.engine.context.commit_notifier:connect(function(ctx)
     pcall(on_commit, env, ctx)
   end)

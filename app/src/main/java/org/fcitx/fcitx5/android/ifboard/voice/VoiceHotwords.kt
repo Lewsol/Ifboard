@@ -7,6 +7,7 @@ package org.fcitx.fcitx5.android.ifboard.voice
 import android.content.Context
 import org.fcitx.fcitx5.android.ifboard.ChineseUserDict
 import org.fcitx.fcitx5.android.ifboard.WordLearner
+import org.fcitx.fcitx5.android.ifboard.CompletionsStore
 import timber.log.Timber
 import java.io.File
 import java.nio.ByteBuffer
@@ -26,17 +27,34 @@ internal object VoiceHotwords {
             val vocab = File(model.tokens.parentFile, "bpe.vocab")
             if (vocab.length() == 0L) vocab.writeText(vocabText(bpe.readBytes()))
             val tokens = model.tokens.useLines { l -> l.map { it.substringBefore(' ') }.toHashSet() }
-            val lines = lines(
+            val lines = personalLines(
+                WordLearner.rimeDir(ctx),
                 ChineseUserDict.list(ctx).asSequence().filter { it.count >= MIN_COUNT }.map { it.text },
-                WordLearner.listLearned(ctx).asSequence().filter { it.count >= MIN_COUNT }.map { it.word },
                 tokens
             )
-            if (lines.isEmpty()) null
-            else File(dir, "hotwords.txt").apply { writeText(lines.joinToString("\n", postfix = "\n")) } to vocab
+            val file = File(dir, "hotwords.txt")
+            if (lines.isEmpty()) {
+                file.delete()
+                null
+            } else file.apply { writeText(lines.joinToString("\n", postfix = "\n")) } to vocab
         }
     } catch (e: Exception) {
         Timber.w(e, "voice hotwords skipped")
         null
+    }
+
+    internal fun personalLines(rimeDir: File, chinese: Sequence<String>, tokens: Set<String>): List<String> {
+        val blocked = WordLearner.readBlocked(rimeDir)
+        val text = File(rimeDir, WordLearner.MANUAL_FILE).takeIf { it.isFile }?.readText().orEmpty()
+        val manual = CompletionsStore.parse(text.removePrefix("\uFEFF")).entries.asSequence()
+            .filterNot { it.isAlias }.map { it.value }
+        val english = WordLearner.listLearned(rimeDir).asSequence().filter { it.count >= MIN_COUNT }.map { it.word }
+        // 先按词去重和屏蔽，再分词、截断，避免大小写变体或超额词挤掉真正可用的热词。
+        return lines(
+            (manual + chinese).filterNot { it.lowercase() in blocked }.distinct(),
+            (manual + english).filterNot { it.lowercase() in blocked }.distinctBy { it.lowercase() },
+            tokens
+        )
     }
 
     /**
@@ -51,6 +69,34 @@ internal object VoiceHotwords {
             .filter { w -> w.length in 3..24 && w.all { it in 'a'..'z' || it in 'A'..'Z' } }
             .take(MAX_ENGLISH)
         return (zh + en).distinct().toList()
+    }
+
+    private val englishToken = Regex("""(?<![A-Za-z0-9_@./'-])[A-Za-z]{2,24}(?![A-Za-z0-9_@/'-]|\.[A-Za-z0-9])""")
+
+    /** 精准模型偶尔仍会把专名听成两个词。只对本次加载的、带大写的热词恢复写法。 */
+    fun restoreNames(text: String, hotwords: String?): String {
+        if (hotwords.isNullOrEmpty()) return text
+        val names = hotwords.lineSequence().filter { it.any { c -> c in 'A'..'Z' } }.associateBy { it.lowercase() }
+        if (names.isEmpty()) return text
+        val parts = englishToken.findAll(text).toList()
+        return buildString {
+            var start = 0
+            for ((index, part) in parts.withIndex()) {
+                if (part.range.first < start) continue
+                val key = part.value.lowercase()
+                val next = parts.getOrNull(index + 1)
+                val end = part.range.last + 1
+                // 只合并两个完整片段，中间恰好一个空格。保留标点、网址、邮箱、数字型号和换行。
+                val joined = if (next != null && next.range.first == end + 1 && text[end] == ' ')
+                    names[key + next.value.lowercase()]?.takeIf { it.length >= 6 }
+                else null
+                val name = joined ?: names[key] ?: continue
+                append(text, start, part.range.first)
+                append(name)
+                start = if (joined == null) end else checkNotNull(next).range.last + 1
+            }
+            append(text, start, text.length)
+        }
     }
 
     /** 从 sentencepiece 的 bpe.model（protobuf）里取出「片段 分数」表，识别库要的是这种文本格式 */

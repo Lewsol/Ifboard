@@ -46,6 +46,7 @@ import androidx.autofill.inline.common.ViewStyle
 import androidx.autofill.inline.v1.InlineSuggestionUi
 import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 import org.fcitx.fcitx5.android.ifboard.handwriting.HandwritingEngine
 import org.fcitx.fcitx5.android.ifboard.handwriting.HandwritingPrefs
 import org.fcitx.fcitx5.android.input.handwriting.PenBar
@@ -1150,6 +1151,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     /** 引擎提交和键盘直接提交的中文候选都在写入后通知联想，粘贴和联想词自身不走这里。 */
     fun commitCandidate(text: String, cursor: Int = -1) {
         if (cursor == -1) commitTyped(text) else commitText(text, cursor)
+        if (textInterceptor == null && currentInputConnection != null && WordLearner.allowedFor(currentInputEditorInfo)
+            && editorAllowsAutoSpace()) {
+            WordLearner.rimeWord(text)?.let { word ->
+                // 英文键盘由 EnglishAssist / 候选栏计数。这里只镜像 Rime 词，导出时按最大值合并。
+                if (fcitx.runImmediately { inputMethodEntryCached }.uniqueName == "rime") WordLearner.learn(word)
+            }
+        }
         if (inputDeviceMgr.isVirtualKeyboard) inputView?.onCommitted(text)
     }
 

@@ -28,11 +28,11 @@ public static partial class ChineseUserDictService
     }
 
     /// <summary>快照还没有，或本地 .userdb 在上次导出之后又变过（超过 60 秒）</summary>
-    public static bool IsStale(string rimeUserDir, string ownDir)
+    public static bool IsStale(string rimeUserDir, string ownDir, bool english = false)
     {
         if (!Directory.Exists(rimeUserDir)) return false;
         var dbs = Directory.EnumerateDirectories(rimeUserDir, "*.userdb")
-            .Where(d => !string.Equals(Path.GetFileName(d), "ifb_learn.userdb", StringComparison.OrdinalIgnoreCase))
+            .Where(d => string.Equals(Path.GetFileName(d), "ifb_learn.userdb", StringComparison.OrdinalIgnoreCase) == english)
             .ToList();
         if (dbs.Count == 0) return false;
 

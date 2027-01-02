@@ -45,6 +45,11 @@ import org.fcitx.fcitx5.android.core.FormattedText
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.InputFeedbacks
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.fcitx.fcitx5.android.ifboard.IfboardSync
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 import org.fcitx.fcitx5.android.ifboard.predict.NextWords
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
@@ -437,11 +442,11 @@ class InputView(
     }
 
     /** 长句子不用全读回来，够查前文就行 */
-    private fun textBefore() = service.currentInputConnection?.getTextBeforeCursor(8, 0)?.toString()
+    private fun textBefore() = service.currentInputConnection?.getTextBeforeCursor(36, 0)?.toString()
 
     private fun predictAfter(text: String, before: String) {
         if (!windowManager.isAttached(keyboardWindow)) return
-        val list = NextWords.suggest(context, before, text)
+        val list = NextWords.suggest(context, before, text, personalize = predictLearns)
         if (list.isEmpty()) return
         val bar = predictBarLazy.value
         bar.show(list)
@@ -479,8 +484,12 @@ class InputView(
 
     private fun pickPredicted(s: NextWords.Suggestion) {
         endPredict()
+        if (WordLearner.isBlocked(s.word) || WordLearner.isBlocked(s.head + s.word)) return
         service.commitText(s.word)
-        if (predictLearns) NextWords.onPicked(context, s)
+        if (predictLearns) {
+            NextWords.onPicked(context, s)
+            if (WordLearner.isKnown(s.word)) WordLearner.learn(s.word)
+        }
         lastCommitted = s.word
         predictAfter(s.word, textBefore() ?: return)
     }
@@ -490,13 +499,21 @@ class InputView(
         removeCallbacks(predictTimeout)
         KeyboardPopupMenu(service, anchor).apply {
             menu.add(s.word).isEnabled = false
-            if (s.learned) menu.item("忘掉这个接法") {
+            menu.item("忘掉这个接法") {
                 NextWords.forget(context, s)
                 if (!predictBarLazy.value.drop(s)) endPredict()
             }
-            menu.item("以后不再显示") {
-                NextWords.hide(context, s)
-                if (!predictBarLazy.value.drop(s)) endPredict()
+            menu.item("不再推荐「${s.hideKey}」") {
+                service.lifecycleScope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching { WordLearner.blockWords(WordLearner.rimeDir(context), listOf(s.hideKey)) > 0 }
+                            .getOrDefault(false)
+                    }
+                    if (saved) {
+                        IfboardSync.requestLightPush(context)
+                        if (predicting && !predictBarLazy.value.drop(s)) endPredict()
+                    } else android.widget.Toast.makeText(context, "未能保存屏蔽设置", android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
             menu.item("关掉自动联想") {
                 NextWords.setEnabled(context, false)
@@ -1972,7 +1989,7 @@ class InputView(
     fun startInput(info: EditorInfo, capFlags: CapabilityFlags, restarting: Boolean = false) {
         if (!restarting) endPredict()
         predictAllowed = !capFlags.has(CapabilityFlag.Password)
-        predictLearns = !capFlags.has(CapabilityFlag.Sensitive)
+        predictLearns = !capFlags.has(CapabilityFlag.Sensitive) && WordLearner.allowedFor(info)
         broadcaster.onStartInput(info, capFlags)
         returnKeyDrawable.updateDrawableOnEditorInfo(info)
         keyboardWindow.refreshLayoutSettings()

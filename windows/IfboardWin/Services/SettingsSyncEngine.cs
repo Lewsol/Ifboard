@@ -44,7 +44,7 @@ public static class SettingsSyncEngine
     [
         new("windows", ["default.custom.yaml", "double_pinyin_flypy.custom.yaml", "rime_ice.custom.yaml",
             .. RimeSchemaCatalog.OtherDoublePinyin.Select(id => id + ".custom.yaml")]),
-        new("shared", ["custom_phrase.txt", "custom_phrase_double.txt", LearnLua.CompletionsFile, LearnLua.BlockFile, CandidateOrder.FileName])
+        new("shared", ["custom_phrase.txt", "custom_phrase_double.txt", LearnLua.CompletionsFile, LearnLua.BlockFile, LearnedWordsService.ClearFile, CandidateOrder.FileName])
     ];
 
     public sealed record RemoteBlob(byte[] Bytes, long LastModifiedMs);
@@ -219,7 +219,7 @@ public static class SettingsSyncEngine
     internal static bool ShouldMerge(string fileName, byte[]? local, byte[]? remote, LocalSyncRecord? lastSync)
     {
         if (!IfboardSync.LightFiles.Contains(fileName) || local == null || remote == null) return false;
-        if (fileName == CandidateOrder.FileName) return !local.AsSpan().SequenceEqual(remote);
+        if (fileName is CandidateOrder.FileName or LearnedWordsService.ClearFile) return !local.AsSpan().SequenceEqual(remote);
         // 一边是用户清空的：只去掉清空时已经有的词，另一边后来新加的留下。新装、还没有词的不算清空
         bool Counts(byte[] b) => !IsEffectivelyEmpty(fileName, b) || (lastSync != null && IsCleared(fileName, b));
         if (!Counts(local) || !Counts(remote)) return false;
@@ -404,6 +404,11 @@ public static class SettingsSyncEngine
         return total;
     }
 
+    // 等网络期间词表可能在管理页或输入引擎中被改写。留到下一轮重新合并，避免覆盖最新操作。
+    private static bool LocalEditPending(string path, byte[]? expected) =>
+        IfboardSync.LightFiles.Contains(Path.GetFileName(path)) &&
+        (expected == null ? File.Exists(path) : !File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(expected));
+
     public static async Task<SyncOutcome> SyncAllAsync(
         string rimeDir,
         string stateFile,
@@ -471,15 +476,20 @@ public static class SettingsSyncEngine
                             var b = await File.ReadAllBytesAsync(basePath, ct);
                             if (Sha256Hex(b) == state.GetValueOrDefault(stateKey)?.Sha256) baseText = StripBomUtf8(b);
                         }
-                        var merged = new UTF8Encoding(false).GetBytes(fileName == CandidateOrder.FileName
-                            ? CandidateOrder.Merge(StripBomUtf8(localBytes!), StripBomUtf8(remoteBytes!))
-                            : CompletionsService.Merge(baseText, StripBomUtf8(localBytes!), StripBomUtf8(remoteBytes!)));
+                        var localText = StripBomUtf8(localBytes!);
+                        var remoteText = StripBomUtf8(remoteBytes!);
+                        var merged = Encoding.UTF8.GetBytes(fileName switch
+                        {
+                            CandidateOrder.FileName => CandidateOrder.Merge(localText, remoteText),
+                            LearnedWordsService.ClearFile => LearnedWordsService.MergeClears(localText, remoteText),
+                            _ => CompletionsService.Merge(baseText, localText, remoteText)
+                        });
                         var mergedSha = Sha256Hex(merged);
                         BackupBytes(rimeDir, fileName, localBytes!, "local", nowMs);
                         backedUp++;
                         if (mergedSha != Sha256Hex(localBytes!))
                         {
-                            if (fileName == CandidateOrder.FileName && !File.ReadAllBytes(localPath).AsSpan().SequenceEqual(localBytes)) continue;
+                            if (LocalEditPending(localPath, localBytes)) continue;
                             WriteAtomically(localPath, merged, 0L);
                             downloaded++;
                         }
@@ -494,7 +504,7 @@ public static class SettingsSyncEngine
                         state[stateKey] = new LocalSyncRecord(mergedSha, mergedMtime, mergedMtime);
                         stateDirty = true;
                         changed.Add(fileName);
-                        if (fileName != CandidateOrder.FileName)
+                        if (fileName is not (CandidateOrder.FileName or LearnedWordsService.ClearFile))
                             try { WriteAtomically(basePath, merged, 0L); } catch { }
                         continue;
                     }
@@ -573,6 +583,7 @@ public static class SettingsSyncEngine
                             var bytes = remoteBytes!;
                             var sha = remoteSha!;
                             // 保留当前写入时间而不回拨旧的远端 mtime，确保 /deploy 识别源文件变更并重编译 build/*
+                            if (LocalEditPending(localPath, localBytes)) continue;
                             WriteAtomically(localPath, bytes, 0L);
                             var newLocalMtime = new DateTimeOffset(File.GetLastWriteTimeUtc(localPath)).ToUnixTimeMilliseconds();
                             state[stateKey] = new LocalSyncRecord(sha, newLocalMtime, remoteEffectiveMtime);
@@ -591,6 +602,7 @@ public static class SettingsSyncEngine
                             }
                             var bytes = remoteBytes!;
                             var sha = remoteSha!;
+                            if (LocalEditPending(localPath, localBytes)) continue;
                             WriteAtomically(localPath, bytes, 0L);
                             var newLocalMtime = new DateTimeOffset(File.GetLastWriteTimeUtc(localPath)).ToUnixTimeMilliseconds();
                             state[stateKey] = new LocalSyncRecord(sha, newLocalMtime, remoteEffectiveMtime);
@@ -601,7 +613,7 @@ public static class SettingsSyncEngine
                         }
                     }
 
-                    if (fileName != CandidateOrder.FileName && IfboardSync.LightFiles.Contains(fileName) && File.Exists(localPath))
+                    if (fileName is not (CandidateOrder.FileName or LearnedWordsService.ClearFile) && IfboardSync.LightFiles.Contains(fileName) && File.Exists(localPath))
                     {
                         try
                         {

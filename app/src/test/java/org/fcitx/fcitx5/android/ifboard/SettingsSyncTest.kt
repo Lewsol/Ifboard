@@ -86,6 +86,43 @@ class SettingsSyncTest {
     }
 
     @Test
+    fun learningResetsSurviveOfflineEditsAndReplayedSnapshots() {
+        val store = InMemoryRemoteStore()
+        val a = tmp.newFolder("mobile")
+        val b = tmp.newFolder("desktop")
+        fun sync(dir: File) = SettingsSync.syncAll(dir, File(dir, "state.json"), store, "Ifboard",
+            dir.name, only = IfboardSync.LIGHT_FILES)
+        val name = WordLearner.CLEAR_FILE
+        File(a, name).writeText("ifboard\t11\nkotlin\t15\n")
+        File(b, name).writeText("ifboard\t19\nswift\t16\n")
+        File(a, "sync/PC").mkdirs()
+        val old = File(a, "sync/PC/ifb_learn.userdb.txt")
+        old.writeText("ifboard \tIfboard\tc=12 d=1 t=1\nifboard~11 \tIFBOARD\tc=5 d=1 t=1\n")
+        sync(a)
+        sync(b)
+        sync(a)
+        val merged = "ifboard\t19\nkotlin\t15\nswift\t16\n"
+        assertEquals(merged, File(a, name).readText())
+        assertEquals(merged, File(b, name).readText())
+        assertTrue(WordLearner.listLearned(a).isEmpty())
+        old.appendText("ifboard~19 \tIfboard\tc=2 d=1 t=1\n")
+        assertEquals("Ifboard", WordLearner.listLearned(a).single().word)
+        WordLearner.blockWords(b, listOf("IFBOARD", "中国"))
+        sync(b)
+        sync(a)
+        assertTrue(WordLearner.listLearned(a).isEmpty())
+        assertTrue(WordLearner.unblock(a, "ifboard"))
+        WordLearner.blockWords(b, listOf("别的词"))
+        sync(b)
+        sync(a)
+        sync(b)
+        assertEquals(setOf("中国", "别的词"), WordLearner.readBlocked(b))
+        assertEquals("Ifboard", WordLearner.listLearned(a).single().word)
+        assertEquals(0, sync(a).uploaded)
+        assertEquals(0, sync(b).uploaded)
+    }
+
+    @Test
     fun candidate_order_survives_offline_edits_and_resync() {
         val store = InMemoryRemoteStore()
         val a = tmp.newFolder("deviceA")
@@ -154,7 +191,7 @@ class SettingsSyncTest {
         val out = SettingsSync.syncAll(rimeDir, stateFile, store, "Ifboard", "Android-test", nowMs = 1000L)
         assertEquals(2, out.uploaded)
         assertEquals(0, out.downloaded)
-        assertEquals(6, out.skipped) // 两份默认设置、一份占位短语、三份不存在的共享词表
+        assertEquals(7, out.skipped) // 两份默认设置、一份占位短语、四份不存在的共享词表
         assertTrue(store.files.containsKey("Ifboard/_settings/android/default.custom.yaml"))
         assertFalse(store.files.containsKey("Ifboard/_settings/android/double_pinyin_flypy.custom.yaml"))
         assertFalse(store.files.containsKey("Ifboard/_settings/android/rime_ice.custom.yaml"))

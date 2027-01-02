@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: LGPL-2.1-or-later
- * Ifboard: 管理自动学到的词，以及忘记过的词（长按候选忘记的、在这里删掉的英文词）。中文来自 Rime 用户词库（[ChineseUserDict]），英文来自 [WordLearner]（删除后写入共享屏蔽表）。
+ * Ifboard: 中英文词频可以清除并重新学习，跨入口屏蔽的词可以恢复。
  */
 package org.fcitx.fcitx5.android.ifboard
 
@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.ifboard.predict.NextWords
 import org.fcitx.fcitx5.android.ui.common.MonetBackgroundView
 import org.fcitx.fcitx5.android.ui.common.WarmPaperUi
 import org.fcitx.fcitx5.android.ui.common.showWarm
@@ -37,10 +38,9 @@ class LearnedWordsActivity : AppCompatActivity() {
 
     private class Item(val word: String, val meta: String)
 
-    private enum class Tab(val label: String) { Chinese("中文"), English("英文"), Forgotten("已忘记") }
+    private enum class Tab(val label: String) { Chinese("中文"), English("英文"), Blocked("已屏蔽") }
 
     private var tab = Tab.Chinese
-    private val chinese get() = tab == Tab.Chinese
     private var all: List<Item> = emptyList()
     private val items = ArrayList<Item>()
     private var loadJob: kotlinx.coroutines.Job? = null
@@ -193,9 +193,9 @@ class LearnedWordsActivity : AppCompatActivity() {
             view.setTextColor(if (on) p.brandInk else p.textSecondary)
         }
         hintView.text = when (to) {
-            Tab.Chinese -> "打过的词会越用越靠前。删掉以后不再优先出现，其他设备同步后也会删掉；以后再打会重新学。"
-            Tab.English -> "英文和字母数字词打过 2 次就会出现在补全里。删掉以后不再学习，其他设备同步后也一样。"
-            Tab.Forgotten -> "这些词不会再出现在候选里。打字时长按候选词就能忘记它；点「恢复」可以重新打出来。"
+            Tab.Chinese -> "清除学习记录后，词库里的词仍可正常使用。选「不再推荐这个词」可在各输入方式中屏蔽它。"
+            Tab.English -> "英文词用过两次就能补全。清除记录后可以重新学习。屏蔽的词可在「已屏蔽」中恢复。"
+            Tab.Blocked -> "这些词不参与推荐和学习。恢复后可以再次推荐。屏蔽与恢复随词库和设置同步。"
         }
         all = emptyList()
         applyFilter()
@@ -222,11 +222,15 @@ class LearnedWordsActivity : AppCompatActivity() {
     }
 
     private fun load(t: Tab): List<Item> = when (t) {
-        Tab.Chinese -> ChineseUserDict.list(this).map { Item(it.text, "用过 ${it.count} 次") }
+        Tab.Chinese -> {
+            val blocked = WordLearner.readBlocked(WordLearner.rimeDir(this))
+            ChineseUserDict.list(this).filterNot { it.text.lowercase() in blocked }
+                .map { Item(it.text, "用过 ${it.count} 次") }
+        }
         Tab.English -> WordLearner.listLearned(this).map {
             Item(it.word, "用过 ${it.count} 次" + if (it.fromSync) " · 已同步" else "")
         }
-        Tab.Forgotten -> WordLearner.readBlocked(WordLearner.rimeDir(this)).sorted().map { Item(it, "") }
+        Tab.Blocked -> WordLearner.readBlocked(WordLearner.rimeDir(this)).sorted().map { Item(it, "") }
     }
 
     private fun applyFilter() {
@@ -242,68 +246,80 @@ class LearnedWordsActivity : AppCompatActivity() {
         emptyView.text = if (all.isNotEmpty()) "没有找到" else when (tab) {
             Tab.Chinese -> "还没有中文词\n打几句话再回来看看"
             Tab.English -> "还没有英文词\n常打的新词（如 Ifboard）会自动记在这里"
-            Tab.Forgotten -> "没有忘记过的词"
+            Tab.Blocked -> "没有屏蔽的词"
         }
         emptyView.visibility = if (empty) View.VISIBLE else View.GONE
         recycler.visibility = if (empty) View.GONE else View.VISIBLE
-        summaryView.text = if (empty) "" else "共 ${items.size} 个词" + if (tab == Tab.Forgotten) "" else "，常用的在前"
+        summaryView.text = if (empty) "" else "共 ${items.size} 个词" + if (tab == Tab.Blocked) "" else "，常用的在前"
         clearMenuItem?.isVisible = tab == Tab.English && all.isNotEmpty()
     }
 
-    private fun deleteItem(position: Int) {
+    private enum class Action(val label: String) {
+        Clear("清除学习记录"), Block("不再推荐这个词"), Restore("恢复")
+    }
+
+    private fun chooseAction(position: Int) {
         val item = items.getOrNull(position) ?: return
-        if (deleting) return
-        deleting = true
         val now = tab
-        val zh = now == Tab.Chinese
-        if (zh) summaryView.text = "正在删除「${item.word}」…"
+        if (now == Tab.Blocked) return changeWord(now, item, Action.Restore)
+        val options = listOf(Action.Clear, Action.Block)
+        AlertDialog.Builder(this)
+            .setTitle(item.word)
+            .setItems(options.map { it.label }.toTypedArray()) { _, i -> changeWord(now, item, options[i]) }
+            .setNegativeButton("取消", null)
+            .create().showWarm()
+    }
+
+    private fun changeWord(now: Tab, item: Item, action: Action) {
+        if (deleting || now != tab) return
+        deleting = true
+        val clearChinese = now == Tab.Chinese && action == Action.Clear
+        if (clearChinese) summaryView.text = "正在清除「${item.word}」的学习记录…"
         lifecycleScope.launch {
+            val ctx = this@LearnedWordsActivity
             val ok = withContext(Dispatchers.IO) {
+                val dir = WordLearner.rimeDir(ctx)
                 runCatching {
-                    val ctx = this@LearnedWordsActivity
-                    when (now) {
-                        Tab.Chinese -> ChineseUserDict.delete(ctx, item.word)
-                        Tab.English -> { WordLearner.deleteLearned(ctx, item.word); true }
-                        Tab.Forgotten -> { WordLearner.unblock(WordLearner.rimeDir(ctx), item.word); true }
+                    when (action) {
+                        Action.Clear -> if (clearChinese) {
+                            ChineseUserDict.delete(ctx, item.word).also { if (it) NextWords.clearWord(ctx, item.word) }
+                        } else WordLearner.clearLearned(dir, listOf(item.word)) > 0
+                        Action.Block -> WordLearner.blockWords(dir, listOf(item.word)) > 0
+                        Action.Restore -> WordLearner.unblock(dir, item.word)
                     }
                 }.getOrDefault(false)
             }
             deleting = false
-            if (ok && !zh) IfboardSync.requestLightPush(this@LearnedWordsActivity)
-            if (now == tab) {
-                if (ok) all = all.filter { it !== item }
-                val idx = items.indexOf(item)
-                if (ok && idx >= 0) {
-                    items.removeAt(idx)
-                    adapter.notifyItemRemoved(idx)
-                }
-                renderState()
-            }
-            Toast.makeText(this@LearnedWordsActivity, when {
+            if (ok && !clearChinese) IfboardSync.requestLightPush(ctx)
+            reload()
+            Toast.makeText(ctx, when {
                 !ok -> "没有成功，请稍后再试"
-                now == Tab.Forgotten -> "「${item.word}」可以重新打出来了"
-                else -> "已删除「${item.word}」"
+                action == Action.Restore -> "已恢复「${item.word}」"
+                action == Action.Block -> "不再推荐「${item.word}」"
+                else -> "已清除「${item.word}」的学习记录"
             }, Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun confirmClearAll() {
-        if (tab != Tab.English || all.isEmpty()) return
+        if (deleting || tab != Tab.English || all.isEmpty()) return
+        val words = all.map { it.word }
         AlertDialog.Builder(this)
-            .setTitle("清除全部英文词？")
-            .setMessage("这 ${all.size} 个词以后都不再学习和补全，并会同步到其他设备。中文词不受影响。")
+            .setTitle("清除英文学习记录？")
+            .setMessage("清除这 ${words.size} 个词的使用记录，同步后其他设备也会清除。以后输入可以重新学习。常用语和屏蔽设置会保留。")
             .setPositiveButton("全部清除") { _, _ ->
+                deleting = true
                 lifecycleScope.launch {
                     val removed = withContext(Dispatchers.IO) {
-                        runCatching { WordLearner.clearAllLearned(this@LearnedWordsActivity) }.getOrDefault(-1)
+                        runCatching { WordLearner.clearLearned(WordLearner.rimeDir(this@LearnedWordsActivity), words) }.getOrDefault(-1)
                     }
+                    deleting = false
                     if (removed >= 0) {
-                        all = emptyList()
-                        applyFilter()
+                        reload()
                         IfboardSync.requestLightPush(this@LearnedWordsActivity)
                         Toast.makeText(
                             this@LearnedWordsActivity,
-                            "已清除 $removed 个词，正在同步到其他设备",
+                            "已清除 $removed 个词的学习记录",
                             Toast.LENGTH_SHORT
                         ).show()
                     } else {
@@ -353,8 +369,8 @@ class LearnedWordsActivity : AppCompatActivity() {
             textCol.addView(wordTv)
             textCol.addView(metaTv, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2f) })
 
-            val deleteBtn = TextView(ctx).apply {
-                text = "删除"
+            val manageBtn = TextView(ctx).apply {
+                text = "管理"
                 textSize = 13f
                 gravity = Gravity.CENTER
                 setPadding(dp(14f), dp(6f), dp(14f), dp(6f))
@@ -363,8 +379,8 @@ class LearnedWordsActivity : AppCompatActivity() {
             }
 
             card.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(12f) })
-            card.addView(deleteBtn, LinearLayout.LayoutParams(-2, -2))
-            return WordHolder(card, wordTv, metaTv, deleteBtn)
+            card.addView(manageBtn, LinearLayout.LayoutParams(-2, -2))
+            return WordHolder(card, wordTv, metaTv, manageBtn)
         }
 
         override fun getItemCount(): Int = items.size
@@ -374,19 +390,19 @@ class LearnedWordsActivity : AppCompatActivity() {
             holder.wordTv.text = item.word
             holder.metaTv.text = item.meta
             holder.metaTv.visibility = if (item.meta.isEmpty()) View.GONE else View.VISIBLE
-            val restore = tab == Tab.Forgotten
-            holder.deleteBtn.text = if (restore) "恢复" else "删除"
-            val tint = if (restore) p.brandInk else p.error
-            holder.deleteBtn.setTextColor(tint)
-            holder.deleteBtn.background = WarmPaperUi.pillRipple(
-                holder.deleteBtn.context,
+            val restore = tab == Tab.Blocked
+            holder.manageBtn.text = if (restore) "恢复" else "管理"
+            val tint = p.brandInk
+            holder.manageBtn.setTextColor(tint)
+            holder.manageBtn.background = WarmPaperUi.pillRipple(
+                holder.manageBtn.context,
                 fillColor = (tint and 0x00FFFFFF) or 0x1A000000,
                 strokeColor = (tint and 0x00FFFFFF) or 0x4D000000,
                 strokeDp = 1f
             )
-            holder.deleteBtn.setOnClickListener {
+            holder.manageBtn.setOnClickListener {
                 val pos = holder.bindingAdapterPosition
-                if (pos != RecyclerView.NO_POSITION) deleteItem(pos)
+                if (pos != RecyclerView.NO_POSITION) chooseAction(pos)
             }
         }
     }
@@ -395,7 +411,7 @@ class LearnedWordsActivity : AppCompatActivity() {
         root: View,
         val wordTv: TextView,
         val metaTv: TextView,
-        val deleteBtn: TextView
+        val manageBtn: TextView
     ) : RecyclerView.ViewHolder(root)
 
     companion object {

@@ -126,7 +126,6 @@ class HorizontalCandidateComponent :
     }
 
     fun showActions(holder: CandidateViewHolder, index: Int) {
-        if (index < 0 && index != -2 && index != -3) return
         val word = holder.candidate
         val position = if (index >= 0) index else adapter.candidates.indexOfFirst { it.text == word.text }
         inputView.showCandidateActionMenu(index, word, holder.ui.root, position) {
@@ -137,6 +136,7 @@ class HorizontalCandidateComponent :
 
     /** 首行和展开面板按同一份引擎索引处理点选。 */
     fun selectCandidate(engineIndex: Int, word: String) {
+        if (engineIndex < 0 && WordLearner.isBlocked(word)) return
         if (engineIndex >= 0) {
             if (typoCorrection) TypoCorrector.onEngineCandidateSelected(word)
             if (english && WordLearner.allowedFor(service.currentInputEditorInfo)) WordLearner.learn(word)
@@ -158,11 +158,12 @@ class HorizontalCandidateComponent :
             commitCorrection(word)
         } else if (engineIndex == -4) {
             // 学到的词 / 个人补全词条：整个替换正在打的词
-            WordLearner.learn(word)
+            if (WordLearner.allowedFor(service.currentInputEditorInfo)) WordLearner.learn(word)
             service.commitText(if ('\n' in word) word else "$word ")
             fcitx.launchOnReady { it.reset() }
         } else {
             // Gboard style correction from the system spell checker
+            if (WordLearner.allowedFor(service.currentInputEditorInfo)) WordLearner.learn(word)
             service.commitText("$word ")
             fcitx.launchOnReady { it.reset() }
         }
@@ -203,7 +204,8 @@ class HorizontalCandidateComponent :
 
     fun expandedSource(shown: Int) = CandidatesPagingSource(
         adapter.candidates, engineIdx, shown, fetched,
-        total = if (exhausted) fetched else lastEngineData?.total ?: 0
+        total = if (exhausted) fetched else lastEngineData?.total ?: 0,
+        english = english
     ) { from, limit -> fcitx.runOnReady { getCandidates(from, limit) } }
 
     private fun hasMore(): Boolean {
@@ -222,7 +224,12 @@ class HorizontalCandidateComponent :
             val have = adapter.candidates.mapTo(HashSet()) { it.text }
             val words = ArrayList<CandidateWord>(more.size)
             val idx = ArrayList<Int>(more.size)
-            more.forEachIndexed { i, c -> if (have.add(c.text)) { words.add(c); idx.add(from + i) } }
+            more.forEachIndexed { i, c ->
+                if ((!english || !WordLearner.isBlocked(c.text)) && have.add(c.text)) {
+                    words.add(c)
+                    idx.add(from + i)
+                }
+            }
             fetched = from + more.size
             if (more.size < MORE) exhausted = true
             // 序号要和显示的位置一一对应
@@ -468,7 +475,7 @@ class HorizontalCandidateComponent :
         val code = GlideAlternates.bestCode.ifEmpty { if (typoCorrection) TypoCorrector.typedNow() else "" }
         fun adjusted(word: String) = WordLearner.adjusted(schema, code, word) ||
             (fixedEnd > 0 && (0 until fixedEnd).any { data.candidates[it].text == word })
-        val alts = GlideAlternates.current.filterNot { adjusted(it.word) }
+        val alts = GlideAlternates.current.filterNot { adjusted(it.word) || WordLearner.isBlocked(it.word) }
         if (alts.isNotEmpty() && data.candidates.isNotEmpty()) {
             // 滑行输入：Rime 首选之后插入解码器的其他候选词（Gboard 式一键改选）
             lastEngineData = data
@@ -533,38 +540,42 @@ class HorizontalCandidateComponent :
         // 英文键盘：学到的词与个人补全词条插在首选之后（像 Gboard 那样补全整个词）
         val allowLearn = WordLearner.allowedFor(service.currentInputEditorInfo)
         val typed = if (allowLearn) cachedClientPreedit.toString().trim() else ""
-        val comps = if (typed.isNotEmpty()) WordLearner.complete(typed) else emptyList()
+        val comps = if (typed.isNotEmpty()) buildList {
+            WordLearner.preferred(typed)?.takeIf { it != typed }?.let(::add)
+            addAll(WordLearner.complete(typed))
+        } else emptyList()
         val baseCands = ArrayList<CandidateWord>(data.candidates.size + comps.size)
         val baseIdx = ArrayList<Int>(data.candidates.size + comps.size)
-        if (comps.isNotEmpty()) {
-            val compSet = comps.mapTo(HashSet()) { it.lowercase() }
-            var start = 0
-            if (data.candidates.isNotEmpty() && data.candidates[0].text.lowercase() !in compSet) {
-                baseCands.add(data.candidates[0]); baseIdx.add(0); start = 1
-            }
-            comps.forEach { baseCands.add(CandidateWord("", it, "")); baseIdx.add(-4) }
-            for (i in start until data.candidates.size) {
-                val c = data.candidates[i]
-                if (c.text.lowercase() !in compSet) { baseCands.add(c); baseIdx.add(i) }
-            }
-            engineIdx = baseIdx.toIntArray()
-            show(baseCands.toTypedArray())
-        } else {
-            data.candidates.forEachIndexed { i, c -> baseCands.add(c); baseIdx.add(i) }
-            show(data.candidates)
+        val seen = comps.mapTo(HashSet()) { it.lowercase() }
+        fun addBase(i: Int) {
+            val c = data.candidates[i]
+            // 屏蔽只影响推荐，完整手打的原文仍可上屏。
+            if (c.text != typed && WordLearner.isBlocked(c.text)) return
+            if (!seen.add(c.text.lowercase())) return
+            baseCands.add(c)
+            baseIdx.add(i)
         }
+        if (data.candidates.isNotEmpty()) addBase(0)
+        comps.forEach { baseCands.add(CandidateWord("", it, "")); baseIdx.add(-4) }
+        for (i in 1 until data.candidates.size) addBase(i)
+        engineIdx = baseIdx.toIntArray()
+        show(baseCands.toTypedArray())
+        if (!allowLearn) return
         val word = data.candidates.firstOrNull()?.text ?: return
         if (word.length < 2 || !word.all { it.isLetter() || it == '\'' }) return
         // 用户自己常打的词不当成拼错
-        if (WordLearner.isKnown(word)) return
+        if (WordLearner.isKnown(word) || WordLearner.isBlocked(word) || WordLearner.isKnown(typed)) return
         spell.query(word) { r ->
             if (lastEngineData !== data || !r.looksLikeTypo || r.suggestions.isEmpty()) return@query
-            val sugs = r.suggestions.take(3).filter { s -> baseCands.none { it.text.equals(s, ignoreCase = true) } }
+            val sugs = r.suggestions.asSequence().filterNot(WordLearner::isBlocked)
+                .map { WordLearner.preferred(it) ?: it }
+                .filter { seen.add(it.lowercase()) }.take(3).toList()
             if (sugs.isEmpty() || baseCands.isEmpty()) return@query
-            val merged = mutableListOf(baseCands[0])
-            val idx = mutableListOf(baseIdx[0])
+            val keep = maxOf(1, baseIdx.indexOfLast { it == -4 } + 1)
+            val merged = baseCands.take(keep).toMutableList()
+            val idx = baseIdx.take(keep).toMutableList()
             sugs.forEach { merged.add(CandidateWord("", it, "")); idx.add(-1) }
-            for (i in 1 until baseCands.size) { merged.add(baseCands[i]); idx.add(baseIdx[i]) }
+            for (i in keep until baseCands.size) { merged.add(baseCands[i]); idx.add(baseIdx[i]) }
             engineIdx = idx.toIntArray()
             show(merged.toTypedArray())
         }

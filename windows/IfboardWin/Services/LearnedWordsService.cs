@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -7,11 +8,16 @@ namespace IfboardWin.Services;
 /// <summary>
 /// 管理自动学到的英文/字母数字词：从 Rime 同步快照（sync/*/ifb_learn.userdb.txt）读取词条与次数，
 /// 同一个词的多种大小写按 PreferredForm 选择（与安卓 WordLearner.preferredForm 一致）；
-/// 删除 / 全部清除时写入共享屏蔽表 ifb_learn_block.txt（跨设备同步后不会恢复）。
+/// 清除学习记录时更换词条版本，屏蔽时只隐藏，恢复后仍保留原次数。
 /// </summary>
 public static partial class LearnedWordsService
 {
     public const int CaseWeight = 4;
+    internal const string ClearFile = "ifb_learn_clear.txt";
+    private const long RevisionLimit = 9007199254740991L;
+
+    [GeneratedRegex(@"\A[a-z][a-z0-9'_-]{2,31}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex WordKey();
 
     public sealed record LearnedWordEntry(string Word, int Count);
 
@@ -37,7 +43,8 @@ public static partial class LearnedWordsService
         {
             if (form.Any(char.IsUpper))
             {
-                if (bestUpper == null || count > bestUpperCount)
+                if (bestUpper == null || count > bestUpperCount ||
+                    count == bestUpperCount && string.CompareOrdinal(form, bestUpper) < 0)
                 {
                     bestUpper = form;
                     bestUpperCount = count;
@@ -62,7 +69,7 @@ public static partial class LearnedWordsService
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (string.IsNullOrEmpty(text)) return set;
-        foreach (var raw in text.Split('\n'))
+        foreach (var raw in text.TrimStart('\uFEFF').Split('\n'))
         {
             var s = raw.Trim();
             if (s.Length == 0 || s.StartsWith('#')) continue;
@@ -74,15 +81,8 @@ public static partial class LearnedWordsService
     public static HashSet<string> ReadBlocked(string rimeUserDir)
     {
         var path = Path.Combine(rimeUserDir, LearnLua.BlockFile);
-        if (!File.Exists(path)) return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            return ParseBlocked(File.ReadAllText(path, Encoding.UTF8));
-        }
-        catch
-        {
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        }
+        // 读失败时中止写入，不能用空表覆盖已有屏蔽项。
+        return File.Exists(path) ? ParseBlocked(File.ReadAllText(path, Encoding.UTF8)) : new(StringComparer.OrdinalIgnoreCase);
     }
 
     public static void WriteBlocked(string rimeUserDir, IEnumerable<string> words)
@@ -107,6 +107,53 @@ public static partial class LearnedWordsService
         SettingsSyncEngine.WriteAtomically(path, new UTF8Encoding(false).GetBytes(sb.ToString()), 0L);
     }
 
+    // 版本 0 沿用旧格式。每次清除都生成新版本，旧快照即使又被同步回来也不会恢复词频。
+    private static Dictionary<string, long> ParseClears(string text)
+    {
+        var result = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var line in text.TrimStart('\uFEFF').Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = line.Split('\t');
+            if (parts.Length != 2 || !WordKey().IsMatch(parts[0]) ||
+                !long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var revision) ||
+                revision is <= 0 or >= RevisionLimit) continue;
+            result[parts[0]] = Math.Max(result.GetValueOrDefault(parts[0]), revision);
+        }
+        return result;
+    }
+
+    private static Dictionary<string, long> ReadClears(string rimeUserDir)
+    {
+        var path = Path.Combine(rimeUserDir, ClearFile);
+        return File.Exists(path) ? ParseClears(File.ReadAllText(path, Encoding.UTF8)) : new(StringComparer.Ordinal);
+    }
+
+    private static string EncodeClears(Dictionary<string, long> clears) => string.Concat(
+        clears.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => FormattableString.Invariant($"{kv.Key}\t{kv.Value}\n")));
+
+    internal static string MergeClears(string a, string b) =>
+        EncodeClears(ParseClears(a + "\n" + b.TrimStart('\uFEFF')));
+
+    internal static int ClearWords(string rimeUserDir, IEnumerable<string> words, long? now = null)
+    {
+        var clears = ReadClears(rimeUserDir);
+        var revision = now ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var count = 0;
+        foreach (var key in words.Select(w => w.Trim().ToLowerInvariant()).Distinct(StringComparer.Ordinal))
+        {
+            if (!WordKey().IsMatch(key)) continue;
+            var next = Math.Max(revision, clears.GetValueOrDefault(key) + 1);
+            if (next >= RevisionLimit) throw new InvalidDataException($"「{key}」的词条版本超出范围");
+            clears[key] = next;
+            count++;
+        }
+        if (count == 0) return 0;
+        Directory.CreateDirectory(rimeUserDir);
+        SettingsSyncEngine.WriteAtomically(Path.Combine(rimeUserDir, ClearFile), Encoding.UTF8.GetBytes(EncodeClears(clears)), 0L);
+        return count;
+    }
+
     /// <summary>
     /// 解析 Rime 同步目录中各设备快照（*/ifb_learn.userdb.txt）里未被屏蔽的英文学词条目（按使用次数降序）。
     /// 同一种大小写跨设备取最大值（避免合并后的快照重复相加），不同大小写计数合并并按 PreferredForm 选显示写法。
@@ -117,6 +164,7 @@ public static partial class LearnedWordsService
         var syncDir = string.IsNullOrWhiteSpace(syncRoot) ? Path.Combine(rimeUserDir, "sync") : syncRoot;
         if (!Directory.Exists(syncDir)) return [];
 
+        var clears = ReadClears(rimeUserDir);
         var grouped = new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
         foreach (var devDir in Directory.EnumerateDirectories(syncDir))
         {
@@ -134,7 +182,9 @@ public static partial class LearnedWordsService
                     var m = CountRegex().Match(parts[2]);
                     if (!m.Success || !int.TryParse(m.Groups[1].Value, out var count) || count <= 0) continue;
                     var key = word.ToLowerInvariant();
-                    if (blocked.Contains(key)) continue;
+                    if (blocked.Contains(key) || !WordKey().IsMatch(key)) continue;
+                    var code = clears.TryGetValue(key, out var rev) ? FormattableString.Invariant($"{key}~{rev}") : key;
+                    if (parts[0].TrimEnd() != code) continue;
 
                     if (!grouped.TryGetValue(key, out var forms))
                     {
@@ -152,7 +202,7 @@ public static partial class LearnedWordsService
         }
 
         return grouped.Values
-            .Select(forms => new LearnedWordEntry(PreferredForm(forms), forms.Values.Sum()))
+            .Select(forms => new LearnedWordEntry(PreferredForm(forms), (int)Math.Min(int.MaxValue, forms.Values.Sum(c => (long)c))))
             .OrderByDescending(x => x.Count)
             .ThenBy(x => x.Word, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -189,8 +239,6 @@ public static partial class LearnedWordsService
     public static int ClearAllLearned(string rimeUserDir, string? syncRoot = null)
     {
         var all = ListLearned(rimeUserDir, syncRoot);
-        if (all.Count == 0) return 0;
-        BlockWords(rimeUserDir, all.Select(e => e.Word));
-        return all.Count;
+        return ClearWords(rimeUserDir, all.Select(e => e.Word));
     }
 }

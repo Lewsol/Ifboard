@@ -83,6 +83,42 @@ class NextWordsTest {
     }
 
     @Test
+    fun wordPreferencesApplyToPairsFreshHabitsAndBuiltInSuggestions() {
+        val m = NextWordMemory()
+        m.note("今天", "ifboard", 3)
+        m.note("今天", "开会", 2)
+        repeat(2) { m.typed("今天工作", 1L) }
+        val habits = TypedWords(mapOf("今天上班" to 5f))
+        var blocked = setOf("ifboard", "开会", "今天工作", "今天上班", "天气")
+        fun predict(personal: Boolean = true) = NextWords.rank(table, m, listOf("今天"), PredictAmount.Many,
+            habits, personal, { it.lowercase() in blocked }, { "Ifboard" }).map { it.word }
+
+        assertEquals(listOf("晚上", "有点", "上午"), predict())
+        blocked = emptySet()
+        assertEquals(listOf("上班", "Ifboard", "工作", "开会", "天气", "晚上", "有点", "上午"), predict())
+        assertEquals(listOf("天气", "晚上", "有点", "上午"), predict(personal = false))
+        m.clearWord("今天工作")
+        assertFalse("工作" in predict())
+        assertTrue("开会" in predict())
+    }
+
+    @Test
+    fun forgettingOnePairSurvivesRestartAndDoesNotBlockTheWord() {
+        val m = NextWordMemory()
+        m.note("今天", "天气", 2)
+        m.note("明天", "天气", 2)
+        m.forgetPair("今天", "天气")
+        val back = NextWordMemory(m.lines().lineSequence())
+        assertFalse(back.knows("今天", "天气"))
+        assertFalse("天气" in words(back, PredictAmount.Many, "今天"))
+        assertTrue("天气" in words(back, PredictAmount.Many, "明天"))
+        assertFalse(back.isHidden("天气"))
+        back.unhide(back.hiddenWords.single())
+        assertTrue("天气" in words(back, PredictAmount.Many, "今天"))
+        assertFalse(back.knows("今天", "天气"))
+    }
+
+    @Test
     fun keepsMemorySmall() {
         val m = NextWordMemory()
         repeat(NextWordMemory.MAX + 50) { m.note("前$it", "后", 1) }

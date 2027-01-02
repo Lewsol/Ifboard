@@ -17,9 +17,6 @@ local mixed = require("ifb_mixed")
 local context = require("ifb_context")
 
 local IDLE_RESET = 8  -- 秒：两次按键隔太久就当作换了地方打字
-local MIN_LEARNED_SHOW = 2
-local MIN_PREFIX = 3
-local MIN_PREFIX_MANUAL = 4
 local MAX_WORD = 32
 
 local function reset(env)
@@ -43,70 +40,6 @@ end
 local function is_alpha(c)
   return (c >= 0x41 and c <= 0x5a) or (c >= 0x61 and c <= 0x7a)
 end
-
-local function parse_count(v)
-  return tonumber(string.match(v or "", "c=(%-?%d+)")) or 0
-end
-
--- 与 ifb_learn.lua 保持相同的触发阈值，确保接住数字后过滤器一定能给出候选
-local function has_manual_prefix(prefix)
-  local list = core.manual
-  if not list then return false end
-  for _, e in ipairs(list) do
-    local t = e.trigger
-    if t then
-      if e.alias then
-        if t == prefix or (#prefix >= MIN_PREFIX and string.sub(t, 1, #prefix) == prefix) then
-          return true
-        end
-      else
-        if #prefix >= MIN_PREFIX_MANUAL and #t > #prefix and string.sub(t, 1, #prefix) == prefix then
-          return true
-        end
-      end
-    end
-  end
-  return false
-end
-
-local function has_learned_prefix(prefix)
-  if #prefix < MIN_PREFIX then return false end
-  local db = core.db
-  if not db or not db:loaded() then return false end
-  local blocked = core.blocked or {}
-  local totals = {}
-  local found = false
-  pcall(function()
-    local acc = db:query(prefix)
-    local n = 0
-    for k, v in acc:iter() do
-      n = n + 1
-      if n > 400 then break end
-      local code = string.match(k, "^(.-) \t.+$")
-      if code and not blocked[code] then
-        local c = parse_count(v)
-        if c > 0 then
-          local t = (totals[code] or 0) + c
-          totals[code] = t
-          if t >= MIN_LEARNED_SHOW and (#code > #prefix or code == prefix) then
-            found = true
-            break
-          end
-        end
-      end
-    end
-  end)
-  return found
-end
-
-local function has_completion_prefix(prefix)
-  if not prefix or #prefix < 2 or #prefix > MAX_WORD then return false end
-  if not string.match(prefix, "^[%a][%w%-_'@%.]*$") then return false end
-  return has_manual_prefix(prefix) or has_learned_prefix(prefix)
-end
-
--- 供 ifb_learn_segmentor 复用，保持分段判断与按键拦截一致
-core.has_completion_prefix = has_completion_prefix
 
 -- Ctrl+Shift 加 Home / End / ↑ / ↓ / Delete / Enter / → 操作高亮词。
 local commands = { [0xff50]=1, [0xff57]=2, [0xff52]=3, [0xff54]=4,
@@ -148,7 +81,7 @@ local function func(key, env)
       local cur = ctx.input or ""
       if #cur >= 1 and #cur < MAX_WORD and string.match(cur, "^[%a][%w%-_'@%.]*$") then
         local ch = string.char(code)
-        local ok, hit = pcall(has_completion_prefix, string.lower(cur .. ch))
+        local ok, hit = pcall(core.has_completion_prefix, string.lower(cur .. ch))
         if ok and hit then
           ctx:push_input(ch)
           return 1

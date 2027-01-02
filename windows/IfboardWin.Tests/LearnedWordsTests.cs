@@ -62,6 +62,12 @@ public class LearnedWordsTests : IDisposable
             ["hello"] = 30,
             ["Hello"] = 2
         }));
+        // 同频时不依赖设备目录的枚举顺序。
+        Assert.Equal("IfBoard", LearnedWordsService.PreferredForm(new Dictionary<string, int>
+        {
+            ["Ifboard"] = 2,
+            ["IfBoard"] = 2
+        }));
         // 多种大写写法取次数最多的那一种
         Assert.Equal("Ifboard", LearnedWordsService.PreferredForm(new Dictionary<string, int>
         {
@@ -112,14 +118,42 @@ public class LearnedWordsTests : IDisposable
         var afterSingle = LearnedWordsService.ListLearned(_tempDir);
         Assert.Equal(["Kotlin", "Weasel"], afterSingle.Select(x => x.Word).ToArray());
 
-        // 全部清除
+        // 清除仅重置当前学到的词，不会把它们加入屏蔽表。
         var cleared = LearnedWordsService.ClearAllLearned(_tempDir);
         Assert.Equal(2, cleared);
         Assert.Empty(LearnedWordsService.ListLearned(_tempDir));
         var blocked = LearnedWordsService.ReadBlocked(_tempDir);
         Assert.Contains("ifboard", blocked);
-        Assert.Contains("kotlin", blocked);
-        Assert.Contains("weasel", blocked);
+        Assert.Single(blocked);
+        Assert.True(LearnedWordsService.UnblockWord(_tempDir, "IFboard"));
+        Assert.Equal(new LearnedWordsService.LearnedWordEntry("Ifboard", 9), Assert.Single(LearnedWordsService.ListLearned(_tempDir)));
+    }
+
+    [Fact]
+    public void ClearMergesByRevisionAndRelearningUsesOnlyTheCurrentVersion()
+    {
+        var a = "xyz\t40\nifboard\t20\nifboard\t10\n";
+        var b = "\uFEFFifboard\t30\r\nother\t50\nxyz\t1\nabc\t9007199254740991\nmalformed\t-1\n!\t2\n";
+        var merged = LearnedWordsService.MergeClears(a, b);
+        Assert.Equal("ifboard\t30\nother\t50\nxyz\t40\n", merged);
+        Assert.Equal(merged, LearnedWordsService.MergeClears(b, a));
+        Assert.Equal(merged, LearnedWordsService.MergeClears(merged, b));
+        var clearPath = Path.Combine(_tempDir, LearnedWordsService.ClearFile);
+        File.WriteAllText(clearPath, merged);
+        var pc = Directory.CreateDirectory(Path.Combine(_tempDir, "sync", "pc")).FullName;
+        var phone = Directory.CreateDirectory(Path.Combine(_tempDir, "sync", "phone")).FullName;
+        var file = Path.Combine(pc, "ifb_learn.userdb.txt");
+        File.WriteAllText(file, "ifboard \tifboard\tc=90\nifboard~20 \tIFBOARD\tc=82\n" +
+            "ifboard~40 \tIfBoard\tc=99\nifboard~30 \tIfboard\tc=2\n");
+        File.WriteAllText(Path.Combine(phone, "ifb_learn.userdb.txt"),
+            "ifboard~30 \tIfboard\tc=1\nifboard~30 \tifboard\tc=6\n");
+        Assert.Equal(new LearnedWordsService.LearnedWordEntry("Ifboard", 8), Assert.Single(LearnedWordsService.ListLearned(_tempDir)));
+        Assert.Equal(1, LearnedWordsService.ClearWords(_tempDir, ["Ifboard", "IFBOARD"], 25));
+        Assert.Equal("ifboard\t31\nother\t50\nxyz\t40\n", File.ReadAllText(clearPath));
+        Assert.Empty(LearnedWordsService.ListLearned(_tempDir));
+        Assert.Empty(LearnedWordsService.ReadBlocked(_tempDir));
+        File.AppendAllText(file, "ifboard~31 \tIfBoard\tc=1\n");
+        Assert.Equal(new LearnedWordsService.LearnedWordEntry("IfBoard", 1), Assert.Single(LearnedWordsService.ListLearned(_tempDir)));
     }
 
     [Fact]

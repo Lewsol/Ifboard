@@ -7,6 +7,7 @@ package org.fcitx.fcitx5.android.input.candidates.expanded
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import org.fcitx.fcitx5.android.core.CandidateWord
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 
 /** 首行和展开面板共用合并后的候选。分页键只记录已经从引擎读到了哪里。 */
 class CandidatesPagingSource(
@@ -15,10 +16,12 @@ class CandidatesPagingSource(
     private val shown: Int,
     private val fetched: Int,
     private val total: Int,
+    private val english: Boolean = false,
     private val fetch: suspend (Int, Int) -> Array<CandidateWord>
 ) : PagingSource<Int, IndexedValue<CandidateWord>>() {
 
-    private val injected = words.indices.filter { indices[it] < 0 }.mapTo(HashSet()) { words[it].text }
+    private fun key(word: CandidateWord) = if (english) word.text.lowercase() else word.text
+    private val injected = words.indices.filter { indices[it] < 0 }.mapTo(HashSet()) { key(words[it]) }
 
     override suspend fun load(params: LoadParams<Int>): LoadResult.Page<Int, IndexedValue<CandidateWord>> {
         val page = mutableListOf<IndexedValue<CandidateWord>>()
@@ -33,7 +36,8 @@ class CandidatesPagingSource(
 
         val more = fetch(from, limit)
         more.forEachIndexed { i, word ->
-            if (word.text !in injected) page.add(IndexedValue(from + i, word))
+            if (key(word) !in injected && (!english || !WordLearner.isBlocked(word.text)))
+                page.add(IndexedValue(from + i, word))
         }
         val next = from + more.size
         val hasMore = more.size == limit && (total < 0 || next < total)

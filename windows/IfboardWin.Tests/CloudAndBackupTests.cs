@@ -288,6 +288,41 @@ public class CloudAndBackupTests
     }
 
     [Fact]
+    public async Task WordResetsAndRestoresMergeAcrossOfflineDevices()
+    {
+        var root = Directory.CreateTempSubdirectory("ifb-words");
+        try
+        {
+            var store = new MemoryStore();
+            var a = root.CreateSubdirectory("mobile").FullName;
+            var b = root.CreateSubdirectory("desktop").FullName;
+            string FileOf(string d) => Path.Combine(d, LearnedWordsService.ClearFile);
+            Task<SettingsSyncEngine.SyncOutcome> Sync(string d) => SettingsSyncEngine.SyncAllAsync(
+                d, Path.Combine(d, "state.json"), store, "test", only: IfboardSync.LightFiles);
+            File.WriteAllText(FileOf(a), "ifboard\t11\nkotlin\t15\n");
+            File.WriteAllText(FileOf(b), "ifboard\t19\nswift\t16\n");
+            await Sync(a);
+            await Sync(b);
+            await Sync(a);
+            const string merged = "ifboard\t19\nkotlin\t15\nswift\t16\n";
+            Assert.Equal(merged, File.ReadAllText(FileOf(a)));
+            Assert.Equal(merged, File.ReadAllText(FileOf(b)));
+            LearnedWordsService.BlockWords(b, ["IFBOARD", "中国"]);
+            await Sync(b);
+            await Sync(a);
+            Assert.True(LearnedWordsService.UnblockWord(a, "ifboard"));
+            LearnedWordsService.BlockWords(b, ["别的词"]);
+            await Sync(b);
+            await Sync(a);
+            await Sync(b);
+            Assert.Equal(new[] { "中国", "别的词" }, LearnedWordsService.ReadBlocked(b).Order(StringComparer.Ordinal));
+            Assert.Equal(0, (await Sync(a)).Uploaded);
+            Assert.Equal(0, (await Sync(b)).Uploaded);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
     public async Task CandidateOrderMergesOfflineDragAndUnpinAcrossDevices()
     {
         var root = Directory.CreateTempSubdirectory("ifb-candidates");

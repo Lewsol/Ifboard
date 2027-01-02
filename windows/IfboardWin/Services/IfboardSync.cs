@@ -188,7 +188,8 @@ public static class IfboardSync
                 var tmp = localPath + ".tmp";
                 await File.WriteAllBytesAsync(tmp, blob.Bytes, ct);
                 File.Move(tmp, localPath, overwrite: true);
-                if (store is MoveSettings.MemStore) MoveSettings.PrepareDict(Paths.RimeUserDir, name);
+                if (store is MoveSettings.MemStore || name == "ifb_learn.userdb.txt")
+                    MoveSettings.PrepareDict(Paths.RimeUserDir, name);
                 downloaded++;
             }
         }
@@ -278,9 +279,9 @@ public static class IfboardSync
     /// <summary>同步正在写个人词条 / 屏蔽表：这段时间里的文件变动是自己造成的</summary>
     public static DateTime LightFilesIgnoreUntilUtc = DateTime.MinValue;
 
-    /// <summary>轻量同步个人补全词条、学词屏蔽表和候选偏好，无需重新部署。</summary>
+    /// <summary>轻量同步个人补全词条、屏蔽和清除记录、候选偏好，无需重新部署。</summary>
     public static readonly IReadOnlySet<string> LightFiles =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { LearnLua.CompletionsFile, LearnLua.BlockFile, CandidateOrder.FileName };
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { LearnLua.CompletionsFile, LearnLua.BlockFile, LearnedWordsService.ClearFile, CandidateOrder.FileName };
 
     public static async Task<SettingsSyncEngine.SyncOutcome?> SyncLightAsync(CancellationToken ct = default)
     {

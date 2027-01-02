@@ -181,6 +181,7 @@ public static class BackupService
                         "custom_phrase_double.txt",
                         LearnLua.CompletionsFile,
                         LearnLua.BlockFile,
+                        LearnedWordsService.ClearFile,
                         CandidateOrder.FileName
                     }.Select(n => Path.Combine(rimeDir, n)))
                     .Distinct(StringComparer.OrdinalIgnoreCase);

@@ -11,6 +11,7 @@ package org.fcitx.fcitx5.android.input.keyboard
 import android.content.Context
 import android.os.SystemClock
 import androidx.preference.PreferenceManager
+import org.fcitx.fcitx5.android.ifboard.WordLearner
 
 object GlideLearner {
     const val PREF = "ifb_glide_learn"
@@ -18,7 +19,7 @@ object GlideLearner {
     class Gesture(
         val mode: GlideTyping.Mode, val xy: FloatArray, val n: Int, val geometry: GlideTyping.Geometry,
         /** 这条手势当时给出的编码 */
-        val best: String, val at: Long
+        val best: String, val at: Long, val word: String = ""
     )
 
     /** 删掉之后多久内打出来的词还算是在改刚才那次滑行 */
@@ -59,9 +60,10 @@ object GlideLearner {
     }
 
     /** 接着打别的了：上一次滑行没被删，就是对的。如果它是重滑，前一次没认出来的手势也学会了 */
-    fun settle() {
+    fun settle(learnWord: Boolean = true) {
         val g = pending ?: return
         pending = null
+        if (allowed && learnWord && g.mode == GlideTyping.Mode.English && g.word.isNotEmpty()) WordLearner.learn(g.word)
         resolve(g.mode, g.best, "")
     }
 
